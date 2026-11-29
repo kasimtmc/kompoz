@@ -38,6 +38,7 @@
 #include "number_field.hpp"
 #include "otp_field.hpp"
 #include "pager.hpp"
+#include "placeholder.hpp"
 #include "platform.hpp"
 #include "preview.hpp"
 #include "reorderable.hpp"

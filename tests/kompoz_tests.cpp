@@ -23389,6 +23389,51 @@ TEST(disclosure_opens_and_closes_its_content) {
     CHECK(open.peek());
 }
 
+// ---- Placeholder and shimmer ----------------------------------------------------------------
+
+// compose-placeholder's highlights: a fade (its color at the progress as its alpha) and a shimmer (a radial glow from
+// the top start corner, twice the longer side at the end, brightest at progressForMaxAlpha); Material 3's defaults.
+TEST(placeholder_highlights_and_defaults) {
+    PlaceholderHighlight fade = PlaceholderHighlight::fade(colors::White);
+    CHECK(fade.alpha(0.25f) == 0.25f && fade.animationSpec == PlaceholderDefaults::fadeAnimationSpec());
+    PlaceholderHighlight shimmer = PlaceholderHighlight::shimmer(colors::White, PlaceholderDefaults::shimmerAnimationSpec(), 0.6f);
+    CHECK(near(shimmer.alpha(0.3f), 0.5f) && near(shimmer.alpha(0.6f), 1.f) && near(shimmer.alpha(0.8f), 0.5f) && near(shimmer.alpha(1.f), 0.f));
+    CHECK(shimmer == PlaceholderHighlight::shimmer(colors::White, PlaceholderDefaults::shimmerAnimationSpec(), 0.6f) && !(shimmer == fade));
+    CHECK(PlaceholderDefaults::shimmerAnimationSpec() == infiniteRepeatable(tween(1700, 200), RepeatMode::Restart));
+    // A shimmer's sweep: 0 to 1 in 800 ms, then 1 for 1.5 s.
+    AnimationSpec sweep = shimmerSpec(800, 1500);
+    bool done = false;
+    CHECK(near(sweep.valueAt(400, 0, 1, done), 0.5f) && near(sweep.valueAt(800, 0, 1, done), 1.f) && near(sweep.valueAt(2000, 0, 1, done), 1.f));
+    CHECK(defaultShimmerTheme().blendMode == BlendMode::DstIn && defaultShimmerTheme().rotation == 15 && defaultShimmerTheme().shimmerWidth == 400);
+    // Material 3's colors: the surface's content at 10% over it; the shimmer's inverseSurface at 75%.
+    KompozTestRule rule([&] {
+        ColorScheme cs = colorScheme();
+        CHECK(PlaceholderDefaults::color() == cs.onSurface.copy(0.1f).compositeOver(cs.surface));
+        CHECK(PlaceholderDefaults::shimmerHighlightColor() == cs.inverseSurface.copy(0.75f));
+        Text("x");
+    });
+}
+
+// A placeholder over a node while visible, its content back as it goes; a shimmer over a skeleton (each node its own,
+// and a window's shared).
+TEST(placeholder_and_shimmer_compose_and_go) {
+    auto loading = mutableStateOf(true);
+    KompozTestRule rule([&] {
+        Column([&] {
+            Text("Ada Lovelace", Modifier().testTag("ad").placeholder(arg::visible = loading.get(), arg::highlight = PlaceholderHighlight::shimmer()));
+            Box(Modifier().size(80, 20).placeholder(loading.get()));
+            Shimmer shared = rememberShimmer(arg::shimmerBounds = ShimmerBounds::Window);
+            Box(Modifier().size(120, 16).shimmer(shared).background(colors::LightGray));
+            Box(Modifier().size(60, 16).shimmer().background(colors::LightGray));
+        });
+    }, {400, 800});
+    CHECK(rule.onNodeWithTag("ad").exists());  // (laid out as it will be: the placeholder takes its room)
+    rule.advanceTimeBy(500);
+    loading.set(false);
+    rule.advanceTimeBy(1000);
+    CHECK(rule.onNodeWithText("Ada Lovelace").exists());
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

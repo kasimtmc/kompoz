@@ -324,6 +324,31 @@ LinearWavyProgressIndicator(progress = { progress }, amplitude = { 0.5f })  // a
 ContainedLoadingIndicator(progress = { progress }, containerColor = MaterialTheme.colorScheme.tertiaryContainer)
 ```
 
+### Placeholders while loading
+
+While content loads, its place can show a placeholder (a skeleton). Compose has none since Accompanist's was retired; Kompoz has the two APIs Compose apps took up. `Modifier.placeholder` (eygraber's compose-placeholder, Accompanist's API with Material 3's defaults) draws the node as a shape of one color while `visible`, its content faded out, with a highlight moving over it; `Modifier.shimmer` (valentinilk's compose-shimmer) masks the content, a skeleton's grey boxes, with a band sweeping across it:
+
+```kotlin
+@Kompozable
+fun Profile(loading: Boolean) {
+    Column {
+        Text("Ada Lovelace", modifier = Modifier.placeholder(visible = loading, highlight = PlaceholderHighlight.shimmer()))
+        Text("Mathematician", modifier = Modifier.placeholder(visible = loading, highlight = PlaceholderHighlight.fade()))
+    }
+}
+
+@Kompozable
+fun Skeleton() {
+    val shimmer = rememberShimmer(shimmerBounds = ShimmerBounds.Window)   // all in step
+    Row(modifier = Modifier.shimmer(shimmer)) {
+        Box(modifier = Modifier.size(48.dp).background(Color.LightGray, CircleShape))
+        Box(modifier = Modifier.size(160.dp, 16.dp).background(Color.LightGray))
+    }
+}
+```
+
+A placeholder's `color` is the surface's content at 10% over the surface unless given, its `shape` Material 3's small (8 dp); the placeholder and the content cross-fade (`placeholderFadeAnimationSpec`, `contentFadeAnimationSpec`). `PlaceholderHighlight.fade()` fades a color in and out over it; `PlaceholderHighlight.shimmer()` grows a glow from its top start corner (`progressForMaxAlpha`); both take `highlightColor` and `animationSpec`, and `PlaceholderDefaults` has the defaults. A shimmer's band sweeps over each node on its own (`ShimmerBounds.View`, `Modifier.shimmer()`), over the window (`Window`: every node of one `rememberShimmer` in step) or over a rect you give (`Custom`, `shimmer.updateBounds(rect)`: nothing drawn until then). `ShimmerTheme` (`LocalShimmerTheme`, `defaultShimmerTheme`) has its animation (`shimmerSpec`: 800 ms across, 1.5 s still), blend mode (DstIn), rotation (15°), colors and width (400 dp).
+
 ## Other components
 
 Badges (`BadgedBox`, `Badge`), dividers (`HorizontalDivider`, `VerticalDivider`), carousels (see [Lists and grids](lists.md#carousels)), pull to refresh, swipe to dismiss (`SwipeToDismissBox`), floating toolbars, and more. The [API page](api.md) has the complete list.

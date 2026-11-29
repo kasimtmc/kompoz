@@ -295,6 +295,41 @@ fun DisclosureSection() {
     }
 }
 
+// Placeholders while a profile "loads" (a button reloads it), and a shimmering skeleton list in step.
+@Kompozable
+fun PlaceholderSection() {
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(loading) {
+        if (loading) {
+            delay(2500)
+            loading = false
+        }
+    }
+    val shimmer = rememberShimmer(shimmerBounds = ShimmerBounds.Window)
+    Section("placeholder, shimmer") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(48.dp).placeholder(visible = loading, shape = CircleShape, highlight = PlaceholderHighlight.shimmer())
+                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape))
+            Column(modifier = Modifier.padding(12.dp, 0.dp, 0.dp, 0.dp)) {
+                Text("Ada Lovelace", style = MaterialTheme.typography.titleMedium,
+                     modifier = Modifier.placeholder(visible = loading, highlight = PlaceholderHighlight.shimmer()))
+                Text("Matematikçi, ilk programcı", style = MaterialTheme.typography.bodyMedium,
+                     modifier = Modifier.padding(0.dp, 4.dp, 0.dp, 0.dp).placeholder(visible = loading, highlight = PlaceholderHighlight.fade()))
+            }
+        }
+        TextButton(onClick = { loading = true }) { Text("Yeniden yükle") }
+        for (i in 0 until 3) {
+            Row(modifier = Modifier.shimmer(shimmer).padding(0.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.size(40.dp).background(Color.LightGray, CircleShape))
+                Column(modifier = Modifier.padding(12.dp, 0.dp, 0.dp, 0.dp)) {
+                    Box(modifier = Modifier.size(160.dp, 14.dp).background(Color.LightGray, RoundedCornerShape(4.dp)))
+                    Box(modifier = Modifier.padding(0.dp, 6.dp, 0.dp, 0.dp).size(100.dp, 12.dp).background(Color.LightGray, RoundedCornerShape(4.dp)))
+                }
+            }
+        }
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

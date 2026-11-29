@@ -1178,6 +1178,8 @@ struct SemanticsElement final : ModifierElement {
 };
 class Modifier;
 enum class ExposedDropdownMenuAnchorType;  // (material.hpp)
+struct PlaceholderOptions;  // (placeholder.hpp)
+class Shimmer;
 namespace detail {
 // All of a node's semantics modifiers as one (a toggleable's role and state with the
 // description given after it): descriptions joined, the first role, state and state
@@ -2145,6 +2147,24 @@ public:
     // A custom menu's size in an ExposedDropdownMenuBox (ExposedDropdownMenu applies it itself):
     // the anchor's width (matchAnchorWidth), and no taller than the room under or above it.
     Modifier exposedDropdownSize(bool matchAnchorWidth = true) const;
+    // A placeholder while content loads (placeholder.hpp: compose-placeholder's): drawn as a shape
+    // of one color, its content faded out, while visible; a highlight moving over it.
+    Modifier placeholder(const PlaceholderOptions& options, CallSite site = CallSite::current()) const;
+    Modifier placeholder(bool visible, CallSite site = CallSite::current()) const;
+    template <class... A>
+        requires(detail::anyNamedArgument<A...>)
+    Modifier placeholder(A&&... args) const;  // placeholder(visible = …, color = …, shape = …, highlight = …, …)
+    // The content masked by a band sweeping across it (placeholder.hpp: compose-shimmer's); a
+    // Shimmer of rememberShimmer's: its bounds and theme, in step with the others of it.
+    Modifier shimmer(CallSite site = CallSite::current()) const;
+    Modifier shimmer(const Shimmer& customShimmer, CallSite site = CallSite::current()) const;
+    template <class... A>
+        requires(detail::anyNamedArgument<A...>)
+    Modifier shimmer(A&&... args) const {  // shimmer(customShimmer = …)
+        using P = detail::Params<detail::names::CustomShimmer>;
+        static_assert(P::check<A...>());
+        return shimmer(P::arg<detail::names::CustomShimmer>(args...));
+    }
     // The resize cursor over it (Compose Multiplatform's SplitPane names).
     Modifier cursorForHorizontalResize() const { return pointerHoverIcon(Cursor::ResizeHorizontal); }
     Modifier cursorForVerticalResize() const { return pointerHoverIcon(Cursor::ResizeVertical); }

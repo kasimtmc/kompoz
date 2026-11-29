@@ -4,6 +4,11 @@
 
 ## Yayımlanmadı
 
+- **Yer tutucular ve parıltı**: eygraber'ın compose-placeholder API'siyle `Modifier.placeholder` (Accompanist'inki,
+  Material 3 varsayılanlarıyla: `PlaceholderHighlight.fade()`/`shimmer()`, `PlaceholderDefaults`), içerik ile yer
+  tutucu çapraz geçişle; valentinilk'in compose-shimmer API'siyle `Modifier.shimmer` (`rememberShimmer`,
+  `ShimmerBounds.View`/`Window`/`Custom`, `ShimmerTheme`, `shimmerSpec`), içerik eğik bir bantla maskelenir, pencerede
+  hepsi aynı anda.
 - **Açılıp kapanan bölümler**: Compose Unstyled'ın API'siyle (ve `Unstyled…` adlarıyla) `Disclosure`, `DisclosureButton`
   ve `DisclosedContent`: `expanded` uygulamanın (akordeon: bir seferde biri açık), düğme tıklama, Enter ya da Boşluk ile
   açıp kapatır ve erişilebilirlik hizmetlerine açık ya da kapalı olduğunu söyler, içerik `enter` ve `exit` ile gelip

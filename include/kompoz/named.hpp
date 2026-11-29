@@ -632,6 +632,14 @@ struct ObscureText {};
 struct KeyboardType {};
 struct OnComplete {};
 struct DecorationBox {};
+struct HighlightColor {};
+struct ProgressForMaxAlpha {};
+struct Highlight {};
+struct PlaceholderFadeAnimationSpec {};
+struct ContentFadeAnimationSpec {};
+struct CustomShimmer {};
+struct ShimmerBounds {};
+struct Theme {};
 struct InnerModifier {};
 struct ReadOnlyChips {};
 struct ChipStyle {};
@@ -1223,6 +1231,14 @@ inline constexpr Param<detail::names::KeyboardType> keyboardType;
 inline constexpr Param<detail::names::OnComplete> onComplete;
 // (ChipTextField's, and ChipTextFieldDefaults.chipStyle's)
 inline constexpr Param<detail::names::DecorationBox> decorationBox;
+// (placeholder's, PlaceholderHighlight's, shimmer's and rememberShimmer's)
+inline constexpr Param<detail::names::HighlightColor> highlightColor;
+inline constexpr Param<detail::names::ProgressForMaxAlpha> progressForMaxAlpha;
+inline constexpr Param<detail::names::Highlight> highlight;
+inline constexpr Param<detail::names::PlaceholderFadeAnimationSpec> placeholderFadeAnimationSpec;
+inline constexpr Param<detail::names::ContentFadeAnimationSpec> contentFadeAnimationSpec;
+inline constexpr Param<detail::names::CustomShimmer> customShimmer;
+inline constexpr Param<detail::names::ShimmerBounds> shimmerBounds;
 inline constexpr Param<detail::names::InnerModifier> innerModifier;
 inline constexpr Param<detail::names::ReadOnlyChips> readOnlyChips;
 inline constexpr Param<detail::names::ChipStyle> chipStyle;
@@ -1299,6 +1315,8 @@ inline constexpr Param<detail::names::Directory> directory;
 inline constexpr Param<detail::names::Step> step;
 // (a name too common to take from you: OtpField's length = …)
 inline constexpr Param<detail::names::Length> length;
+// (a name too common to take from you: rememberShimmer's theme = …)
+inline constexpr Param<detail::names::Theme> theme;
 // (Markdown's: markdownColor's, markdownTypography's, markdownPadding's, markdownComponents' and Markdown's names)
 inline constexpr Param<detail::names::CodeText> codeText;
 inline constexpr Param<detail::names::InlineCodeText> inlineCodeText;

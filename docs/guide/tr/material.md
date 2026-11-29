@@ -324,6 +324,31 @@ LinearWavyProgressIndicator(progress = { progress }, amplitude = { 0.5f })  // d
 ContainedLoadingIndicator(progress = { progress }, containerColor = MaterialTheme.colorScheme.tertiaryContainer)
 ```
 
+### Yüklenirken yer tutucular
+
+İçerik yüklenirken yerinde bir yer tutucu (iskelet) görünebilir. Accompanist'inki kaldırıldığından beri Compose'da yoktur; Kompoz'da Compose uygulamalarının benimsediği iki API vardır. `Modifier.placeholder` (eygraber'ın compose-placeholder'ı, Material 3 varsayılanlarıyla Accompanist'in API'si), `visible` iken düğümü tek renkli bir şekil olarak çizer, içeriği soluklaşır, üzerinde bir vurgu hareket eder; `Modifier.shimmer` (valentinilk'in compose-shimmer'ı) içeriği, bir iskeletin gri kutularını, üzerinden geçen bir bantla maskeler:
+
+```kotlin
+@Kompozable
+fun Profile(loading: Boolean) {
+    Column {
+        Text("Ada Lovelace", modifier = Modifier.placeholder(visible = loading, highlight = PlaceholderHighlight.shimmer()))
+        Text("Matematikçi", modifier = Modifier.placeholder(visible = loading, highlight = PlaceholderHighlight.fade()))
+    }
+}
+
+@Kompozable
+fun Skeleton() {
+    val shimmer = rememberShimmer(shimmerBounds = ShimmerBounds.Window)   // hepsi aynı anda
+    Row(modifier = Modifier.shimmer(shimmer)) {
+        Box(modifier = Modifier.size(48.dp).background(Color.LightGray, CircleShape))
+        Box(modifier = Modifier.size(160.dp, 16.dp).background(Color.LightGray))
+    }
+}
+```
+
+Bir yer tutucunun `color`'ı verilmezse yüzeyin üzerindeki içerik renginin %10'unun yüzeyle karışımıdır, `shape`'i Material 3'ün küçük şeklidir (8 dp); yer tutucu ile içerik çapraz geçişle birbirine dönüşür (`placeholderFadeAnimationSpec`, `contentFadeAnimationSpec`). `PlaceholderHighlight.fade()` üzerinde bir rengi belirip söndürür; `PlaceholderHighlight.shimmer()` sol üst köşesinden büyüyen bir parıltı çizer (`progressForMaxAlpha`); ikisi de `highlightColor` ve `animationSpec` alır, varsayılanlar `PlaceholderDefaults`'tadır. Bir parıltının bandı her düğümün üzerinden kendi başına (`ShimmerBounds.View`, `Modifier.shimmer()`), pencerenin üzerinden (`Window`: bir `rememberShimmer`'ın bütün düğümleri aynı anda) ya da verdiğiniz bir dikdörtgenin üzerinden geçer (`Custom`, `shimmer.updateBounds(rect)`: o zamana kadar hiçbir şey çizilmez). `ShimmerTheme` (`LocalShimmerTheme`, `defaultShimmerTheme`) animasyonu (`shimmerSpec`: 800 ms boyunca geçer, 1,5 s durur), karışım kipini (DstIn), açısını (15°), renklerini ve genişliğini (400 dp) tutar.
+
 ## Diğer bileşenler
 
 Rozetler (`BadgedBox`, `Badge`), ayırıcılar (`HorizontalDivider`, `VerticalDivider`), carousel'ler (bkz. [Listeler ve ızgaralar](lists.md#carouseller)), çekip yenileme, kaydırarak kapatma (`SwipeToDismissBox`), yüzen araç çubukları ve daha fazlası. Tam listesi [API sayfasında](api.md).

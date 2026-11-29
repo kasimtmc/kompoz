@@ -3351,6 +3351,31 @@ TEST(accordion_as_kotlin_writes_it) {
     CHECK(!rule.onNodeWithText("C++ için bir UI kütüphanesi.").exists() && rule.onNodeWithText("Apache 2.0.").exists());
 }
 
+// A placeholder and a shimmer as Kotlin writes them (compose-placeholder's and compose-shimmer's).
+@Kompozable
+fun Profile(loading: Boolean) {
+    val shimmer = rememberShimmer(shimmerBounds = ShimmerBounds.Window)
+    Column {
+        Text("Ada Lovelace", modifier = Modifier.placeholder(visible = loading, highlight = PlaceholderHighlight.shimmer()))
+        Text("Matematikçi", modifier = Modifier.placeholder(visible = loading, color = Color.LightGray, shape = RoundedCornerShape(4.dp),
+                                                             highlight = PlaceholderHighlight.fade(highlightColor = Color.White)))
+        Row(modifier = Modifier.shimmer(shimmer)) {
+            Box(modifier = Modifier.size(48.dp).background(Color.LightGray, CircleShape))
+            Box(modifier = Modifier.size(120.dp, 16.dp).background(Color.LightGray))
+        }
+        Box(modifier = Modifier.size(80.dp, 12.dp).shimmer().background(Color.LightGray))
+    }
+}
+
+TEST(placeholder_and_shimmer_as_kotlin_writes_them) {
+    auto loading = mutableStateOf(true);
+    KompozTestRule rule([&] { Profile(loading.get()); }, {400, 800});
+    CHECK(rule.onNodeWithText("Ada Lovelace").exists() && rule.onNodeWithText("Matematikçi").exists());
+    loading.set(false);
+    rule.advanceTimeBy(1000);
+    CHECK(rule.onNodeWithText("Ada Lovelace").exists());
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

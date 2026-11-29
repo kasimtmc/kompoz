@@ -80,6 +80,7 @@ add_library(kompoz_core STATIC
     src/exposed_dropdown.cpp
     src/number_field.cpp
     src/otp_field.cpp
+    src/placeholder.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp

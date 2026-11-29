@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Placeholders and shimmer**: `Modifier.placeholder` with eygraber's compose-placeholder API (Accompanist's, Material
+  3's defaults: `PlaceholderHighlight.fade()`/`shimmer()`, `PlaceholderDefaults`), the content and the placeholder
+  cross-fading; `Modifier.shimmer` with valentinilk's compose-shimmer API (`rememberShimmer`, `ShimmerBounds.View`/
+  `Window`/`Custom`, `ShimmerTheme`, `shimmerSpec`), the content masked by a rotated band, in step over a window.
 - **Sections that open and close**: `Disclosure`, `DisclosureButton` and `DisclosedContent` with Compose Unstyled's
   API (and its `Unstyled…` names): the app's `expanded` (an accordion: one open at a time), the button toggling it by
   click, Enter or Space and telling accessibility services it is expanded or collapsed, the content coming in and
