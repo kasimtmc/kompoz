@@ -687,6 +687,17 @@ struct OnDone {};
 struct LeadingLabel {};
 struct TrailingLabel {};
 struct IsCollapsible {};
+struct OverflowAction {};
+struct ChevronVisible {};
+struct Inactive {};
+struct ChevronColors {};
+struct Interaction {};
+struct ItemContent {};
+struct Default_ {};
+struct Hovered {};
+struct Pressed {};
+struct Disabled {};
+struct Count {};
 struct ShimmerBounds {};
 struct Theme {};
 struct InnerModifier {};
@@ -1343,6 +1354,13 @@ inline constexpr Param<detail::names::OnDone> onDone;
 inline constexpr Param<detail::names::LeadingLabel> leadingLabel;
 inline constexpr Param<detail::names::TrailingLabel> trailingLabel;
 inline constexpr Param<detail::names::IsCollapsible> isCollapsible;
+// (BreadcrumbBar's, its items', OverflowRowScope.items')
+inline constexpr Param<detail::names::OverflowAction> overflowAction;
+inline constexpr Param<detail::names::ChevronVisible> chevronVisible;
+inline constexpr Param<detail::names::Inactive> inactive;
+inline constexpr Param<detail::names::ChevronColors> chevronColors;
+inline constexpr Param<detail::names::Interaction> interaction;
+inline constexpr Param<detail::names::ItemContent> itemContent;
 inline constexpr Param<detail::names::ReadOnlyChips> readOnlyChips;
 inline constexpr Param<detail::names::ChipStyle> chipStyle;
 inline constexpr Param<detail::names::ChipVerticalSpacing> chipVerticalSpacing;
@@ -1398,6 +1416,13 @@ inline constexpr Param<detail::names::SplitPaneState> splitPaneState;
 // else of Kompoz's too (colors: the colors' namespace).
 namespace arg {
 using namespace args;
+// (names too common to take from you: BreadcrumbBarDefaults' colors (default = …: C++'s keyword, default_ here),
+// OverflowRowScope.items' count)
+inline constexpr Param<detail::names::Default_> default_;
+inline constexpr Param<detail::names::Hovered> hovered;
+inline constexpr Param<detail::names::Pressed> pressed;
+inline constexpr Param<detail::names::Disabled> disabled;
+inline constexpr Param<detail::names::Count> count;
 inline constexpr Param<detail::names::Colors> colors;
 inline constexpr Param<detail::names::Saver> saver;
 // (kompoz::key(id) { … } is the composable that gives an identity: these are a lazy item's)

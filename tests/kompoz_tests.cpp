@@ -23810,6 +23810,54 @@ TEST(kotstep_shows_states_progress_and_labels) {
     CHECK(near(a.y, b.y) && b.x > a.right() && label.y >= a.bottom() - 0.5f);
 }
 
+// ---- Breadcrumb bar ----------------------------------------------------------------------------
+
+TEST(breadcrumb_bar_folds_what_does_not_fit_into_a_menu) {
+    static const std::vector<std::string> path = {"Home", "Documents", "Design", "Northwind", "Images", "Folder1", "Folder2", "Folder3"};
+    auto width = mutableStateOf(1200.f);
+    auto overflow = mutableStateOf(OverflowPosition::Start);
+    auto opened = std::make_shared<std::vector<int>>();
+    std::optional<VisualStateScheme<Color>> scheme;
+    KompozTestRule rule([&] {
+        scheme = BreadcrumbBarDefaults::breadcrumbItemColors(arg::hovered = colors::Red);
+        Box(Modifier().width(width.get()), [&] {
+            detail::BreadcrumbBar(Modifier().testTag("yol"), overflow.get(), Arrangement::Start, Alignment::CenterVertically,
+                                  detail::defaultOverflowAction, [opened](OverflowRowScope& s) {
+                s.items(int(path.size()), [opened](const OverflowRowItemScope& scope, int i) {
+                    if (scope.isOverflow) OverflowBreadcrumbBarItem(arg::onClick = [opened, i] { opened->push_back(i); }, arg::content = [i] { Text(path[size_t(i)]); });
+                    else BreadcrumbBarItem(arg::onClick = [opened, i] { opened->push_back(i); }, arg::content = [i] { Text(path[size_t(i)]); },
+                                           arg::chevronVisible = i < int(path.size()) - 1);
+                });
+            });
+        });
+    }, {1200, 800});
+    // Room for all: every crumb, no "…".
+    for (const auto& p : path) CHECK(rule.onNodeWithText(p).exists());
+    CHECK(!rule.onNodeWithContentDescription("More options").exists());
+    rule.onNodeWithText("Design").performClick();
+    CHECK(opened->back() == 2);
+    // Narrow: the last ones kept, the first folded behind "…" at the start, which opens them in a menu.
+    width.set(260);
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("Folder3").exists() && !rule.onNodeWithText("Home").exists() && rule.onNodeWithContentDescription("More options").exists());
+    Rect tag = rule.onNodeWithContentDescription("More options").node()->bounds(), last = rule.onNodeWithText("Folder3").node()->bounds();
+    CHECK(tag.x < last.x && rule.onNodeWithTag("yol").node()->bounds().width <= 260.5f);
+    rule.onNodeWithContentDescription("More options").performClick();
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("Home").exists() && rule.onNodeWithText("Documents").exists());
+    rule.onNodeWithText("Home").performClick();
+    CHECK(opened->back() == 0);
+    // At the end: the first ones kept.
+    rule.host().keyDown(Key::Escape);
+    overflow.set(OverflowPosition::End);
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("Home").exists() && !rule.onNodeWithText("Folder3").exists());
+    CHECK(rule.onNodeWithContentDescription("More options").node()->bounds().x > rule.onNodeWithText("Home").node()->bounds().x);
+    // The defaults' colors: the theme's text, the variant for the tag.
+    CHECK(scheme && scheme->hovered == colors::Red && scheme->schemeFor(VisualState::Hovered) == colors::Red &&
+          scheme->schemeFor(VisualState::Focused) == scheme->default_ && scheme->default_ == lightColorScheme().onSurface);
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

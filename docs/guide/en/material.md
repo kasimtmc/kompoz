@@ -106,6 +106,24 @@ fun ExpressiveApp() {
 
 For moving between screens with a back stack, see [Navigation](navigation.md).
 
+### Breadcrumbs
+
+A breadcrumb bar shows the path to where the user is, each crumb a way back up. Material has none; Kompoz has compose-fluent-ui's `BreadcrumbBar` (the one Compose library with one), in Material's colors, type and menus. What doesn't fit is folded into a "…" tag at the start (`overflow = OverflowPosition.Start`; `End` or `Center` too), which opens the folded crumbs in a menu; each item is composed in the bar or in that menu, `isOverflow` saying which:
+
+```kotlin
+@Kompozable
+fun Path(folders: List<String>, open: (Int) -> Unit) {
+    BreadcrumbBar {
+        items(folders.size) { index ->
+            if (isOverflow) OverflowBreadcrumbBarItem(onClick = { open(index) }) { Text(folders[index]) }
+            else BreadcrumbBarItem(onClick = { open(index) }, chevronVisible = index < folders.lastIndex) { Text(folders[index]) }
+        }
+    }
+}
+```
+
+`BreadcrumbBarItem` puts a chevron after its content (`chevronVisible`), colored by its state (`colorScheme`: `BreadcrumbBarDefaults.breadcrumbItemColors(default, hovered, pressed, disabled)`; `inactive` for the parent crumbs); `LargeBreadcrumbBarItem` is the same in headline text. `overflowAction` replaces the "…": `OverflowFlyoutContainer { BreadcrumbBarDefaults.LargeOverflowTag { isFlyoutVisible = true } }` (or `LazyOverflowFlyoutContainer`, its menu a lazy column).
+
 ## Buttons
 
 | Component | Emphasis |

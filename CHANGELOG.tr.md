@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **Sayfa yolları**: compose-fluent-ui'nın API'siyle, Material görünümünde `BreadcrumbBar`: yolun okla ayrılan
+  parçaları, duruma göre renkli, sığmayanlar bir "…"nın ardına (başta, sonda ya da ortada) bir menüye katlanır; büyük
+  öğeler; kendi taşma eylemi. kompozc: `default = …` adlı argümanlar, çağrılan üyeye göre alıcılar, bir yerel
+  değişkenle aynı adlı en üst düzey işlevden önce alıcının üyesi. Kotlin'in `lastIndex`'i. `Icons.Filled.MoreHoriz`.
 - **Adım göstergeleri**: binayshaw7777'nin KotStep 3 API'siyle `KotStep`: bir akışın adımları, dikey ya da yatay,
   bir `currentStep` lambdasından tamamlanan, şimdiki ve yapılacak (kesri çizgiyi doldurur), başlıklar, simgeler ya da
   içerik, iki yanda hizalı etiketler, katlanabilir adımlar, zaman çizelgeleri, düz, kesikli ya da noktalı çizgiler ve

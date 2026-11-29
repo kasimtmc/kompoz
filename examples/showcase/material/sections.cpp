@@ -458,6 +458,30 @@ fun StepperSection() {
     }
 }
 
+// BreadcrumbBar (compose-fluent-ui's, in Material's look): a folder's path; narrow it and the first
+// crumbs fold behind "…", which opens them in a menu; clicking a crumb goes back up to it.
+@Kompozable
+fun BreadcrumbSection() {
+    var path by remember { mutableStateOf(listOf("Ana sayfa", "Belgeler", "Tasarım", "Kuzeyrüzgârı", "Görseller", "2026", "Kasım")) }
+    var narrow by remember { mutableStateOf(true) }
+    Section("BreadcrumbBar") {
+        BreadcrumbBar(modifier = Modifier.width(if (narrow) 280.dp else 640.dp)) {
+            items(path.size) { index ->
+                if (isOverflow) {
+                    OverflowBreadcrumbBarItem(onClick = { path = path.take(index + 1) }) { Text(path[index]) }
+                } else {
+                    BreadcrumbBarItem(onClick = { path = path.take(index + 1) }, chevronVisible = index < path.size - 1,
+                                      inactive = index < path.size - 1) { Text(path[index]) }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { narrow = !narrow }) { Text(if (narrow) "Genişlet" else "Daralt") }
+            OutlinedButton(onClick = { path = path + "Klasör ${path.size}" }) { Text("İçeri gir") }
+        }
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

@@ -3500,6 +3500,54 @@ TEST(kotstep_as_kotlin_writes_it) {
     CHECK(std::abs(rule.onNodeWithTag("kotstep_indicator_2").node()->bounds().width - 28) < 0.5f);
 }
 
+// A breadcrumb bar as compose-fluent-ui's gallery writes one: items by count, the folded ones as
+// overflow items (isOverflow), the last one without a chevron; large items with the inactive ones
+// and a large overflow tag in its flyout container.
+@Kompozable
+fun Breadcrumbs(narrow: Boolean) {
+    val items = remember { listOf("Home", "Documents", "Design", "Northwind", "Images", "Folder1", "Folder2", "Folder3") }
+    var opened by remember { mutableStateOf("") }
+    Column {
+        BreadcrumbBar(modifier = Modifier.width(if (narrow) 260.dp else 1200.dp)) {
+            items(items.size) {
+                val item = items[it]
+                if (isOverflow) {
+                    OverflowBreadcrumbBarItem(onClick = { opened = item }) { Text(item) }
+                } else {
+                    BreadcrumbBarItem(onClick = { opened = item }, content = { Text(item) }, chevronVisible = it < items.lastIndex)
+                }
+            }
+        }
+        BreadcrumbBar(
+            modifier = Modifier.width(300.dp),
+            overflowAction = {
+                OverflowFlyoutContainer {
+                    BreadcrumbBarDefaults.LargeOverflowTag { isFlyoutVisible = true }
+                }
+            },
+        ) {
+            items(3) { index ->
+                LargeBreadcrumbBarItem(onClick = {}, content = { Text("Büyük $index") }, chevronVisible = index < 2, inactive = index != 2,
+                                       colorScheme = BreadcrumbBarDefaults.largeBreadcrumbItemColors(default = Color.Red))
+            }
+        }
+        Text("açılan: $opened", modifier = Modifier.testTag("açılan"))
+    }
+}
+
+TEST(breadcrumb_bar_as_kotlin_writes_it) {
+    auto narrow = mutableStateOf(false);
+    KompozTestRule rule([&] { Breadcrumbs(narrow.get()); }, {1200, 800});
+    CHECK(rule.onNodeWithText("Home").exists() && rule.onNodeWithText("Büyük 2").exists());
+    narrow.set(true);
+    rule.waitForIdle();
+    CHECK(!rule.onNodeWithText("Home").exists() && rule.onNodeWithText("Folder3").exists());
+    rule.onAllNodesWithContentDescription("More options")[0].performClick();
+    rule.waitForIdle();
+    rule.onNodeWithText("Home").performClick();
+    CHECK(rule.onNodeWithTag("açılan").text() == "açılan: Home");
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

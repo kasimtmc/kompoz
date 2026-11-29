@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Breadcrumbs**: `BreadcrumbBar` with compose-fluent-ui's API, in Material's look: the path's crumbs with chevrons,
+  colored by state, those that don't fit folded behind a "…" (at the start, end or center) into a menu; large
+  items; a custom overflow action. kompozc: `default = …` named arguments, receivers by the member called, a
+  receiver's member before a top-level function of a local's name. Kotlin's `lastIndex`. `Icons.Filled.MoreHoriz`.
 - **Steppers**: `KotStep` with binayshaw7777's KotStep 3 API: a flow's steps, vertical or horizontal, done, current
   and to do from a `currentStep` lambda (its fraction filling the line), titles, icons or content, labels lined up
   on both sides, collapsible steps, timelines, solid, dashed or dotted lines and a style per state. `Icons.Filled.Done`.

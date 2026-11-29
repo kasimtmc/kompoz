@@ -106,6 +106,24 @@ fun ExpressiveApp() {
 
 Ekranlar arasında bir geri yığınıyla geçiş için bkz. [Gezinme](navigation.md).
 
+### Sayfa yolları
+
+Bir sayfa yolu (breadcrumb) çubuğu, kullanıcının bulunduğu yere giden yolu gösterir; her parça geri dönmenin bir yoludur. Material'da yok; Kompoz'da compose-fluent-ui'nın `BreadcrumbBar`'ı (bunu sunan tek Compose kitaplığı) Material'ın renkleri, yazı tipleri ve menüleriyle var. Sığmayanlar baştaki bir "…" etiketine katlanır (`overflow = OverflowPosition.Start`; `End` ya da `Center` de olur), etiket katlanan parçaları bir menüde açar; her öğe ya çubukta ya o menüde kompoze edilir, hangisi olduğunu `isOverflow` söyler:
+
+```kotlin
+@Kompozable
+fun Path(folders: List<String>, open: (Int) -> Unit) {
+    BreadcrumbBar {
+        items(folders.size) { index ->
+            if (isOverflow) OverflowBreadcrumbBarItem(onClick = { open(index) }) { Text(folders[index]) }
+            else BreadcrumbBarItem(onClick = { open(index) }, chevronVisible = index < folders.lastIndex) { Text(folders[index]) }
+        }
+    }
+}
+```
+
+`BreadcrumbBarItem` içeriğinin ardına bir ok koyar (`chevronVisible`), rengi durumuna göredir (`colorScheme`: `BreadcrumbBarDefaults.breadcrumbItemColors(default, hovered, pressed, disabled)`; üst parçalar için `inactive`); `LargeBreadcrumbBarItem` aynısıdır, başlık boyutunda yazıyla. `overflowAction` "…" yerine geçer: `OverflowFlyoutContainer { BreadcrumbBarDefaults.LargeOverflowTag { isFlyoutVisible = true } }` (ya da menüsü tembel bir sütun olan `LazyOverflowFlyoutContainer`).
+
 ## Butonlar
 
 | Bileşen | Vurgu |

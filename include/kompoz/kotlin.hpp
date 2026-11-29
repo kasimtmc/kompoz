@@ -2371,6 +2371,14 @@ KOMPOZ_KT_DURATION_UNIT(hours, 3600000000000LL)
 KOMPOZ_KT_DURATION_UNIT(days, 86400000000000LL)
 #undef KOMPOZ_KT_DURATION_UNIT
 
+// A list's (a string's) last index, -1 when empty (Kotlin's lastIndex: index < items.lastIndex; global, as
+// above: std::vector has no namespace kompozc's KOMPOZ_KT_GET would look in).
+template <class C>
+    requires requires(const C& c) { c.size(); }
+int kompoz_kt_property_lastIndex(const C& c) {
+    return int(c.size()) - 1;
+}
+
 // Unit as a key (LaunchedEffect(Unit), LifecycleResumeEffect(Unit)): one value, one hash.
 template <>
 struct std::hash<kompoz::kt::UnitValue> {

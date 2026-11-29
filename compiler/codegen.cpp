@@ -217,7 +217,13 @@ const std::map<std::string, std::string, std::less<>> kReceiverLambdas = {
     {"group", "ImageVector::Builder"},       {"path", "PathBuilder"},
     {"HorizontalMultiBrowseCarousel", "const CarouselItemScope"}, {"HorizontalUncontainedCarousel", "const CarouselItemScope"},
     {"HorizontalCenteredHeroCarousel", "const CarouselItemScope"},
-    {"KotStep", "KotStepScope"}};  // (its steps: step(title = …))
+    {"KotStep", "KotStepScope"},  // (its steps: step(title = …))
+    {"BreadcrumbBar", "OverflowRowScope"},  // (its items: items(count) { index -> … })
+    {"OverflowFlyoutContainer", "const FlyoutContainerScope"}, {"LazyOverflowFlyoutContainer", "const FlyoutContainerScope"},
+    // ("Type.function": a member of a receiver's, its lambda's receiver: an OverflowRowScope's items' is the item's
+    // scope (isOverflow), a LazyListScope's no such one)
+    // (", it": the lambda takes a parameter after the receiver, `it` when it names none: items' index)
+    {"OverflowRowScope.items", "const OverflowRowItemScope, it"}, {"OverflowRowScope.item", "const OverflowRowItemScope"}};
 
 // Calls whose arguments by name are the fields of one C++ struct they take (Compose's parameters are
 // its fields): addPath(pathData = …, fill = …) is addPath(VectorPath{.pathData = …, .fill = …}).
@@ -247,7 +253,8 @@ const std::map<std::string, std::string, std::less<>> kReceiverArguments = {
     {"animateFloat.transitionSpec", "auto TransitionSegment"}, {"animateDp.transitionSpec", "auto TransitionSegment"},
     {"animateColor.transitionSpec", "auto TransitionSegment"},
     {"NavHost.enterTransition", "auto AnimatedContentTransitionScope"}, {"NavHost.exitTransition", "auto AnimatedContentTransitionScope"},
-    {"NavHost.popEnterTransition", "auto AnimatedContentTransitionScope"}, {"NavHost.popExitTransition", "auto AnimatedContentTransitionScope"}};
+    {"NavHost.popEnterTransition", "auto AnimatedContentTransitionScope"}, {"NavHost.popExitTransition", "auto AnimatedContentTransitionScope"},
+    {"BreadcrumbBar.overflowAction", "const OverflowActionScope"}};
 
 // Calls whose lambda is a coroutine (Kotlin's suspend lambdas): [=]() -> Task { ...; co_return; }.
 const std::set<std::string, std::less<>> kSuspendLambdas = {"LaunchedEffect", "launch", "produceState", "pointerInput", "awaitEachGesture", "flow",
@@ -3657,6 +3664,10 @@ private:
         }
         if (callee.kind == Node::Name && lookup(callee.text) && (c.lambda || named(c))) {
             if (auto f = module_.functions.find(callee.text); f != module_.functions.end()) return overloadCall(c, f->second);
+            if (size_t r = receiverOf(callee.text)) {  // (a receiver's member first, as Kotlin: items(items.size) { } in BreadcrumbBar { })
+                out_->text("(*kompoz_this_" + std::to_string(r) + ")." + cppName(callee.text));
+                return arguments(c, calleeName, false);
+            }
             out_->text("::kompoz::" + cppName(callee.text));  // (qualified: C++ would take the local)
             return arguments(c, calleeName, false);
         }
@@ -3902,7 +3913,7 @@ private:
                 if (any) out_->text(", ");
                 any = true;
                 const std::string& n = c.names[i];
-                if (!n.empty() && !positional) out_->text("::kompoz::arg::" + n + " = ");
+                if (!n.empty() && !positional) out_->text("::kompoz::arg::" + cppName(n) + " = ");  // (default = …: arg::default_)
                 auto receiver = kReceiverArguments.find(calleeName + "." + n);
                 if (c.kids[i + 1]->kind == Node::Lambda && kValueArguments.contains(n) && receiver == kReceiverArguments.end()) lambda(*c.kids[i + 1], true);
                 else if (c.kids[i + 1]->kind == Node::Lambda && receiver != kReceiverArguments.end())
@@ -3914,6 +3925,13 @@ private:
             if (any) out_->text(", ");
             auto receiver = kReceiverLambdas.find(calleeName);
             const std::string* type = receiver != kReceiverLambdas.end() ? &receiver->second : nullptr;
+            if (!type)
+                if (size_t r = receiverOf(calleeName)) {  // a receiver's member (items(…) { } in BreadcrumbBar { }): by its type
+                    std::string_view t = receivers_[r - 1];
+                    for (std::string_view prefix : {"const ", "auto "})
+                        if (t.starts_with(prefix)) t.remove_prefix(prefix.size());
+                    if (auto m = kReceiverLambdas.find(std::string(t) + "." + calleeName); m != kReceiverLambdas.end()) type = &m->second;
+                }
             // layout: Modifier.layout { measurable, constraints -> … } measures (its value the size),
             // layout(width, height) { … } in it places.
             static const std::string measureScope = "MeasureScope", placementScope = "PlacementScope";
@@ -4379,9 +4397,15 @@ private:
         Scoped inside(global_);
         scopes_.emplace_back();
         std::string self;
+        bool receiverAndIt = false;  // (", it" after the receiver's type: a parameter after it)
+        std::string receiverType = receiver ? *receiver : std::string();
+        if (receiver && receiverType.ends_with(", it")) {
+            receiverAndIt = true;
+            receiverType.resize(receiverType.size() - 4);
+        }
         if (receiver) {
-            bool isConst = receiver->starts_with("const "), isAuto = receiver->starts_with("auto ");
-            std::string bare = isConst ? receiver->substr(6) : isAuto ? receiver->substr(5) : *receiver;
+            bool isConst = receiverType.starts_with("const "), isAuto = receiverType.starts_with("auto ");
+            std::string bare = isConst ? receiverType.substr(6) : isAuto ? receiverType.substr(5) : receiverType;
             receivers_.push_back(bare);
             receiverConst_.push_back(isConst);
             receiverLabels_.push_back(label);
@@ -4423,6 +4447,9 @@ private:
             }
         } else if (l.flag) {
             named();
+        } else if (receiver && receiverAndIt) {
+            out_->text(itUsed ? ", auto&& it" : ", auto&&...");  // (its own parameter: an index)
+            if (itUsed) declare("it", Local);
         } else if (receiver) {
             // (its `it` is a lambda's around it)
         } else if (itUsed) {
