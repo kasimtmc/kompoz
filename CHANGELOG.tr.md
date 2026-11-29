@@ -4,6 +4,13 @@
 
 ## Yayımlanmadı
 
+- **Bir alana yazılan çipler**: dokar3'ün ChipTextField API'siyle `ChipTextField`, `OutlinedChipTextField` ve
+  `BasicChipTextField` (`Chip` ve ondan türetilen sınıflar, `rememberChipTextFieldState<T>()`, `onSubmit`,
+  `chipLeadingIcon`, `chipTrailingIcon`, `CloseButton`, `readOnlyChips`, `onChipClick`,
+  `ChipTextFieldDefaults.chipStyle`): Enter yazılandan bir çip yapar, Backspace sonuncuyu kaldırır, çipler yerinde
+  düzenlenir ve bir metin alanının çerçevesinde metinden önce sarılır. `TextFieldOptions::innerDecorator`, böyle bir
+  içeriği bir TextField'ın ya da OutlinedTextField'ın metin alanında tutar; kompozc'nin `onSubmit = { … }`'ı son
+  ifadesini değer olarak verir.
 - **Maskeler ve tek kullanımlık kodlar**: `MaskVisualTransformation(mask)` ve `MaskOutputTransformation(mask)`, yazılan
   metni maskenin `#` yerlerinde, maskenin öteki karakterlerini de metin nereye kadar gidiyorsa aralarında gösterir;
   imleç onların üzerinden atlar (Compose'da yok; uygulamalar bunu kendileri yazar); `OtpField(value, onValueChange,

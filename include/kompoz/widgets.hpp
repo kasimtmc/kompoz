@@ -2728,6 +2728,11 @@ struct TextFieldOptions {
     //       });
     //   });
     std::function<void(const Content& innerTextField)> decorator;
+    // Kompoz's own: what a TextField's or OutlinedTextField's text area holds around its text
+    // (ChipTextField's chips before it), called with the text itself and the padding the field
+    // would have given it (the label's room above it); the text is then a line tall, unpadded, as
+    // a BasicTextField's. The label, container, outline, icons and supporting text stay the field's.
+    std::function<void(const Content& innerTextField, PaddingValues padding)> innerDecorator;
 };
 
 // Text fields with hoisted state, like Compose's TextField(value, onValueChange): filled

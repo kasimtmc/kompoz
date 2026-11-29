@@ -123,7 +123,8 @@ const std::set<std::string, std::less<>> kValueArguments = {"key", "contentType"
                                                             "itemCount", "progress", "transitionSpec", "contentKey", "shouldStartDragAndDrop",
                                                             "enterTransition", "exitTransition", "popEnterTransition", "popExitTransition",
                                                             "initialOffsetX", "initialOffsetY", "targetOffsetX", "targetOffsetY",
-                                                            "sourceCenter", "magnifierCenter", "amplitude"};
+                                                            "sourceCenter", "magnifierCenter", "amplitude",
+                                                            "onSubmit"};  // (ChipTextField's makes a chip; a TextField's gives nothing, as void takes)
 
 // Properties of a class's own that are functions here, read by their bare name in its body (Kotlin's
 // viewModelScope in a ViewModel).

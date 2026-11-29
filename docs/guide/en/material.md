@@ -203,6 +203,8 @@ FilterChip(selected = unread, onClick = { unread = !unread }, label = { Text("Un
 AssistChip(onClick = { }, label = { Text("Help") }, leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(18.dp)) })
 ```
 
+Chips typed in a field (tags, recipients) are a `ChipTextField`: see [Text](text.md#chips-typed-in-a-field).
+
 ## Text fields
 
 `TextField` and `OutlinedTextField`, with labels, placeholders, icons, prefixes, suffixes, supporting text and errors; `SearchBar` and `DockedSearchBar` for search; `NumberField` and `OutlinedNumberField` for a number; `MaskVisualTransformation` for a phone number or a card; `OtpField` for a one-time code. See [Text](text.md#text-fields).

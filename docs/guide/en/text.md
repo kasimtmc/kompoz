@@ -216,6 +216,27 @@ fun Verify(onCode: (String) -> Unit) {
 
 Typing fills the next box and Backspace empties the last one; a code pasted fills them all at once. Only the characters `keyboardType` takes are kept (digits for `Number`, the default, and `NumberPassword`; letters and digits otherwise), as many as there are boxes. The box the next character goes in is outlined in the primary color, the caret blinking in it; `isError` outlines them in the error color, `obscureText` shows dots (a PIN). `onComplete` is told the code as the last box fills. Accessibility services read it as one text field.
 
+### Chips typed in a field
+
+Tags, recipients or topics typed one after another and shown as chips are a `ChipTextField` (or `OutlinedChipTextField`, or `BasicChipTextField` without a frame). Compose has none; Kompoz has the API of dokar3's ChipTextField, Compose Multiplatform's best known:
+
+```kotlin
+class Person(name: String, val initial: String) : Chip(name)
+
+@Kompozable
+fun Recipients() {
+    val state = rememberChipTextFieldState<Person>()
+    OutlinedChipTextField(
+        state = state,
+        onSubmit = { name -> Person(name, name.take(1)) },
+        label = { Text("To") },
+        chipLeadingIcon = { person -> Text(person.initial, modifier = Modifier.padding(4.dp)) },
+    )
+}
+```
+
+Enter gives `onSubmit` what was typed; the chip it returns is added and the text cleared (nothing typed: nothing; written in C++, `onSubmit` may return `std::nullopt` to add none). Backspace with nothing typed removes the last chip. A chip's text is edited where it is (tap it; `readOnlyChips = true` keeps chips as they are): emptied, Backspace removes it, and Enter goes on to the next chip or the text. Each chip ends with a × that removes it (`chipTrailingIcon` puts something else there; `CloseButton(state, chip)` is the ×) and may start with `chipLeadingIcon`; `onChipClick` and `onChipLongClick` hear taps on them. The chips wrap over lines before the text, in a text field's frame: `label`, `placeholder`, `leadingIcon`, `trailingIcon`, `isError`, `colors`, `shape`. A class of one's own derived from `Chip` carries what a chip needs (an avatar, a color). `ChipTextFieldState` holds the chips (`chips`, `addChip`, `removeChip`, which one has the keyboard: `focusedChipIndex`, `focusChip`, `focusTextField`); `ChipTextFieldDefaults.chipStyle(…)` sets their shape, border, text and background colors. `value` and `onValueChange` keep the text typed, as a `TextField`'s, when you need it.
+
 ### Focus
 
 A `FocusRequester` moves focus to a field from code, and `focusManager()` clears it:

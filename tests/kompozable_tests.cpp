@@ -3289,6 +3289,43 @@ TEST(code_and_mask_as_kotlin_writes_them) {
     CHECK(rule.onNodeWithTag("bitti").text() == "tamam: 4821");
 }
 
+// Chips as dokar3's ChipTextField writes them: a class of one's own derived from Chip, an icon before each, chips
+// read-only and clicked.
+class TagChip(text: String, val tint: Color) : Chip(text)
+
+@Kompozable
+fun TagField() {
+    val state = rememberChipTextFieldState<TagChip>()
+    var value by remember { mutableStateOf("") }
+    var clicked by remember { mutableStateOf("") }
+    Column {
+        ChipTextField(
+            state = state,
+            value = value,
+            onValueChange = { value = it },
+            onSubmit = { text -> TagChip(text, Color.Red) },
+            label = { Text("Etiketler") },
+            chipLeadingIcon = { chip -> Box(modifier = Modifier.size(8.dp).background(chip.tint)) },
+            readOnlyChips = true,
+            onChipClick = { chip -> clicked = chip.text },
+            modifier = Modifier.testTag("alan"),
+        )
+        Text("${state.chips.size} etiket, tıklanan: $clicked", modifier = Modifier.testTag("say"))
+    }
+}
+
+TEST(chip_text_field_as_kotlin_writes_it) {
+    KompozTestRule rule([] { TagField(); }, {400, 800});
+    rule.onNodeWithTag("alan").performTextInput("kompoz");
+    rule.host().keyDown(Key::Enter);
+    rule.host().textInput("kotlin");
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithTag("say").text() == "2 etiket, tıklanan: ");
+    rule.onNodeWithText("kompoz").performClick();
+    CHECK(rule.onNodeWithTag("say").text() == "2 etiket, tıklanan: kompoz");
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

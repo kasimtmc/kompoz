@@ -2821,7 +2821,10 @@ void textField(FieldKind kind, const std::string& value, std::function<void(std:
     Shape shape = o.shape.value_or(kind == FieldKind::Filled ? RoundedCornerShape(4, 4, 0, 0) : RoundedCornerShape(4));
     bool layoutRtl = LocalLayoutDirection.current() == LayoutDirection::Rtl;
     bool plain = kind == FieldKind::Plain;
-    float padStart = plain || o.leadingIcon ? 0.f : 16.f, padEnd = plain || o.trailingIcon ? 0.f : 16.f;
+    // A Material field whose text area holds more than its text (innerDecorator: ChipTextField's
+    // chips): its text measured and drawn as a BasicTextField's, the padding the decorator's.
+    bool bare = plain || bool(o.innerDecorator);
+    float padStart = bare || o.leadingIcon ? 0.f : 16.f, padEnd = bare || o.trailingIcon ? 0.f : 16.f;
     float textStart = o.leadingIcon ? 52.f : 16.f;  // in the field, for the label
     // The prefix and suffix, 2dp from the text, take room from it (taps and the caret follow).
     constexpr float kAffixGap = 2;
@@ -2829,7 +2832,8 @@ void textField(FieldKind kind, const std::string& value, std::function<void(std:
     float suffixWidth = o.suffix.empty() ? 0.f : measurer->measureWidth(o.suffix, font) + kAffixGap;
     padStart += prefixWidth, padEnd += suffixWidth;
     auto affixAlpha = [floated, hasLabel] { return hasLabel ? floated.value() : 1.f; };  // shown with the floated label
-    float textShift = kind == FieldKind::Filled && hasLabel ? 8.f : 0.f;  // below the floated label
+    float labelShift = kind == FieldKind::Filled && hasLabel ? 8.f : 0.f;  // the text below the floated label
+    float textShift = bare ? 0.f : labelShift;
     Display transform = secure ? (secure->visible ? nullptr : passwordDisplay(value, secure->bullet, secure->revealed))
                         : o.visualTransformation.isPassword() ? passwordDisplay(value, o.visualTransformation.mask())
                         : !o.visualTransformation.isNone() ? visualDisplay(value, o.visualTransformation)
@@ -2858,7 +2862,7 @@ void textField(FieldKind kind, const std::string& value, std::function<void(std:
     bool singleLine = o.singleLine;
     int minLines = std::max(1, o.minLines), maxLines = std::max(minLines, o.maxLines);
     // Multi-line: around the lines (a filled field's label sits in its top padding, as in Material 3).
-    float padTop = plain ? 0.f : textShift > 0 ? 24.f : 16.f, padBottom = plain ? 0.f : textShift > 0 ? 8.f : 16.f;
+    float padTop = bare ? 0.f : textShift > 0 ? 24.f : 16.f, padBottom = bare ? 0.f : textShift > 0 ? 8.f : 16.f;
 
     auto focusable = std::make_shared<FocusableElement>();
     focusable->value = value;
@@ -2985,8 +2989,8 @@ void textField(FieldKind kind, const std::string& value, std::function<void(std:
         return fromDisplay(value, nearestOffset(*measurer, text, font, all, local.x - padStart - geometry->scroll, rtl), transform);
     };
 
-    float minHeight = plain ? 0.f : 56.f;  // a decorated field is at least 56 dp tall
-    auto measureText = [font, singleLine, shown, geometry, padStart, padEnd, padTop, padBottom, minLines, maxLines, plain,
+    float minHeight = bare ? 0.f : 56.f;  // a decorated field is at least 56 dp tall
+    auto measureText = [font, singleLine, shown, geometry, padStart, padEnd, padTop, padBottom, minLines, maxLines, plain = bare,
                         minHeight, paragraphRtl, textShift, styled](LayoutNode& node, const Constraints& c) {
         FontMetrics m = node.textMeasurer().metrics(font);
         m.lineHeight = fieldLineHeight(node.textMeasurer(), font);
@@ -3507,7 +3511,14 @@ void textField(FieldKind kind, const std::string& value, std::function<void(std:
                         detail::Box(Modifier().padding(12, 0, 16, 0), [&] {
                             KompozitionLocalProvider({LocalContentColor.provides(leadingIconColor)}, o.leadingIcon);
                         });
-                    innerTextField();
+                    if (o.innerDecorator) {
+                        // (the padding its text would have had: the label's room above it)
+                        float start = o.leadingIcon ? 0.f : 16.f, end = o.trailingIcon ? 0.f : 16.f;
+                        PaddingValues padding{start, labelShift > 0 ? 24.f : 16.f, end, labelShift > 0 ? 8.f : 16.f};
+                        detail::Box(Modifier().weight(1), [&] { o.innerDecorator(innerTextField, padding); });
+                    } else {
+                        innerTextField();
+                    }
                     if (o.trailingIcon)
                         detail::Box(Modifier().padding(16, 0, 12, 0), [&] {
                             KompozitionLocalProvider({LocalContentColor.provides(trailingIconColor)}, o.trailingIcon);

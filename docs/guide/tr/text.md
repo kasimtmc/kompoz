@@ -216,6 +216,27 @@ fun Verify(onCode: (String) -> Unit) {
 
 Yazmak sıradaki kutuyu doldurur, Backspace sonuncuyu boşaltır; yapıştırılan bir kod hepsini birden doldurur. Yalnızca `keyboardType`'ın aldığı karakterler tutulur (varsayılan `Number` ve `NumberPassword` için rakamlar; öbürlerinde harfler ve rakamlar), kutu sayısı kadar. Sıradaki karakterin gideceği kutunun çerçevesi ana renktedir, imleç onun içinde yanıp söner; `isError` çerçeveleri hata renginde çizer, `obscureText` nokta gösterir (PIN). Son kutu dolunca `onComplete`'e kod bildirilir. Erişilebilirlik hizmetleri onu tek bir metin alanı olarak okur.
 
+### Bir alana yazılan çipler
+
+Birbiri ardına yazılıp çip olarak gösterilen etiketler, alıcılar ya da konular bir `ChipTextField`'dır (ya da `OutlinedChipTextField`, çerçevesiz `BasicChipTextField`). Compose'da yoktur; Kompoz'da Compose Multiplatform'un en bilineni olan dokar3'ün ChipTextField'ının API'si vardır:
+
+```kotlin
+class Person(name: String, val initial: String) : Chip(name)
+
+@Kompozable
+fun Recipients() {
+    val state = rememberChipTextFieldState<Person>()
+    OutlinedChipTextField(
+        state = state,
+        onSubmit = { name -> Person(name, name.take(1)) },
+        label = { Text("Kime") },
+        chipLeadingIcon = { person -> Text(person.initial, modifier = Modifier.padding(4.dp)) },
+    )
+}
+```
+
+Enter, yazılanı `onSubmit`'e verir; döndürdüğü çip eklenir ve metin temizlenir (hiçbir şey yazılmadıysa hiçbir şey olmaz; C++'ta yazıldığında `onSubmit` hiçbir şey eklememek için `std::nullopt` döndürebilir). Hiçbir şey yazılmamışken Backspace son çipi kaldırır. Bir çipin metni yerinde düzenlenir (ona dokunun; `readOnlyChips = true` çipleri olduğu gibi tutar): boşaltılınca Backspace onu kaldırır, Enter sıradaki çipe ya da metne geçer. Her çip, onu kaldıran bir × ile biter (`chipTrailingIcon` oraya başka bir şey koyar; × `CloseButton(state, chip)`'dir) ve `chipLeadingIcon` ile başlayabilir; `onChipClick` ve `onChipLongClick` onlara dokunuşları duyar. Çipler metinden önce satırlara sarılır, bir metin alanının çerçevesinde: `label`, `placeholder`, `leadingIcon`, `trailingIcon`, `isError`, `colors`, `shape`. `Chip`'ten türetilen kendi sınıfınız, bir çipin ihtiyaç duyduğunu taşır (bir avatar, bir renk). `ChipTextFieldState` çipleri tutar (`chips`, `addChip`, `removeChip`, klavyenin hangisinde olduğu: `focusedChipIndex`, `focusChip`, `focusTextField`); `ChipTextFieldDefaults.chipStyle(…)` onların şeklini, kenarlığını, metin ve arka plan renklerini belirler. Gerektiğinde `value` ve `onValueChange` yazılan metni bir `TextField`'ınki gibi tutar.
+
 ### Odak
 
 Bir `FocusRequester` odağı koddan bir alana taşır, `focusManager()` ise odağı temizler:

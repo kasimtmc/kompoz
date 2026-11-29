@@ -23281,6 +23281,82 @@ TEST(otp_field_takes_a_code_in_boxes) {
     CHECK(editable == 1 && boxes == 0 && fieldText(rule) == "9876");
 }
 
+// ---- Chip text field ------------------------------------------------------------------------
+
+// Enter makes a chip of what was typed (none when onSubmit makes none), clearing it; Backspace with nothing typed
+// removes the last chip; a chip's × removes it; a chip is edited where it is, and Backspace removes it emptied.
+TEST(chip_text_field_makes_chips_of_what_is_typed) {
+    std::optional<ChipTextFieldState<Chip>> state;
+    KompozTestRule rule([&] {
+        auto s = rememberChipTextFieldState<Chip>();
+        state = s;
+        OutlinedChipTextField(arg::state = s, onSubmit = [](std::string text) -> std::optional<Chip> {
+            if (text == "yok") return std::nullopt;
+            return Chip(text);
+        }, label = "Etiketler", modifier = Modifier().testTag("alan").width(360));
+    }, {400, 800});
+    auto typed = [&] {  // the text field after the chips (the last editable node: the chips are fields too)
+        std::string last = "?";
+        for (const SemanticsNode& n : rule.host().semanticsTree())
+            if (n.editable) last = n.value;
+        return last;
+    };
+    auto texts = [&] {
+        std::vector<std::string> out;
+        for (const Chip& c : state->chips()) out.push_back(c.text());
+        return out;
+    };
+    rule.onNodeWithTag("alan").performTextInput("kotlin");
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    CHECK(texts() == std::vector<std::string>{"kotlin"} && typed() == "");
+    rule.host().textInput("cpp");
+    rule.waitForIdle();
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    rule.host().textInput("yok");  // onSubmit makes none: nothing added, the text stays
+    rule.waitForIdle();
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    CHECK(texts() == (std::vector<std::string>{"kotlin", "cpp"}) && typed() == "yok");
+    rule.host().keyDown(Key::A, {.ctrl = true});
+    rule.host().keyDown(Key::Backspace);
+    rule.waitForIdle();
+    rule.host().keyDown(Key::Backspace);  // nothing typed: the last chip goes
+    rule.waitForIdle();
+    CHECK(texts() == std::vector<std::string>{"kotlin"} && state->isTextFieldFocused());
+    // Edited where it is.
+    rule.host().textInput("rust");
+    rule.waitForIdle();
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    rule.onNodeWithText("kotlin").performClick();
+    CHECK(state->focusedChipIndex() == 0);
+    rule.host().keyDown(Key::A, {.ctrl = true});
+    rule.host().textInput("java");
+    rule.waitForIdle();
+    CHECK(texts() == (std::vector<std::string>{"java", "rust"}));
+    rule.host().keyDown(Key::A, {.ctrl = true});
+    rule.host().keyDown(Key::Backspace);  // emptied...
+    rule.waitForIdle();
+    rule.host().keyDown(Key::Backspace);  // ...and removed
+    rule.waitForIdle();
+    CHECK(texts() == std::vector<std::string>{"rust"});
+    // Its ×.
+    rule.onNodeWithContentDescription("Remove").performClick();
+    CHECK(texts().empty());
+    // Typed and Enter in the same frame (an input method's commit and its Enter together): still a chip.
+    rule.onNodeWithTag("alan").performClick();
+    rule.host().textInput("hızlı");
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    CHECK(texts() == std::vector<std::string>{"hızlı"} && typed() == "");
+    // Chips set from code; the label stays up over them.
+    state->setChips({Chip("a"), Chip("b"), Chip("c")});
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("b").exists() && rule.onAllNodesWithContentDescription("Remove").size() == 3);
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

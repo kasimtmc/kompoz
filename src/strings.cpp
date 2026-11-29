@@ -40,6 +40,7 @@ Strings Strings::turkish() {
             .selectFolder = "Klasör Seç",
             .increase = "Artır",
             .decrease = "Azalt",
+            .remove = "Kaldır",
             .decimalSeparator = ",",
             .datePicker = DatePickerStrings::turkish(),
             .am = "ÖÖ",

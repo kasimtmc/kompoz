@@ -251,6 +251,22 @@ fun CodeFieldsSection() {
     }
 }
 
+// ChipTextField: tags typed one after another (Enter), each a chip edited where it is, removed with its × or
+// Backspace; chips of a class of one's own with a dot of their color before them.
+class TagChip(text: String, val tint: Color) : Chip(text)
+
+@Kompozable
+fun ChipTextFieldSection() {
+    val cs = MaterialTheme.colorScheme
+    val tags = rememberChipTextFieldState(chips = listOf(TagChip("kompoz", cs.primary), TagChip("c++", cs.tertiary)))
+    Section("ChipTextField") {
+        OutlinedChipTextField(state = tags, onSubmit = { text -> TagChip(text, cs.secondary) }, label = { Text("Etiketler") },
+                              chipLeadingIcon = { chip -> Box(modifier = Modifier.padding(4.dp).size(8.dp).background(chip.tint, CircleShape)) },
+                              modifier = Modifier.fillMaxWidth())
+        Text("${tags.chips.size} etiket", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

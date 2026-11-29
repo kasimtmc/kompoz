@@ -75,6 +75,7 @@ add_library(kompoz_core STATIC
     src/strings.cpp
     src/time_picker.cpp
     src/tooltip.cpp
+    src/chip_text_field.cpp
     src/exposed_dropdown.cpp
     src/number_field.cpp
     src/otp_field.cpp

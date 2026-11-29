@@ -7,6 +7,7 @@
 #include "app.hpp"
 #include "bidi.hpp"
 #include "carousel.hpp"
+#include "chip_text_field.hpp"
 #include "channel.hpp"
 #include "coroutines.hpp"
 #include "datatable.hpp"

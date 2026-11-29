@@ -203,6 +203,8 @@ FilterChip(selected = unread, onClick = { unread = !unread }, label = { Text("Un
 AssistChip(onClick = { }, label = { Text("Help") }, leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(18.dp)) })
 ```
 
+Bir alana yazılan çipler (etiketler, alıcılar) bir `ChipTextField`'dır: bkz. [Metin](text.md#bir-alana-yazılan-çipler).
+
 ## Metin alanları
 
 Etiketli, yer tutuculu, ikonlu, önekli, sonekli, yardımcı metinli ve hatalı `TextField` ve `OutlinedTextField`; arama için `SearchBar` ve `DockedSearchBar`; bir sayı için `NumberField` ve `OutlinedNumberField`; telefon numarası ya da kart için `MaskVisualTransformation`; tek kullanımlık kod için `OtpField`. Bkz. [Metin](text.md#metin-alanları).

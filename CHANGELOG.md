@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **Chips typed in a field**: `ChipTextField`, `OutlinedChipTextField` and `BasicChipTextField` with dokar3's
+  ChipTextField API (`Chip` and classes derived from it, `rememberChipTextFieldState<T>()`, `onSubmit`,
+  `chipLeadingIcon`, `chipTrailingIcon`, `CloseButton`, `readOnlyChips`, `onChipClick`, `ChipTextFieldDefaults.chipStyle`):
+  Enter makes a chip of what was typed, Backspace removes the last one, chips are edited where they are and wrap
+  before the text in a text field's frame. `TextFieldOptions::innerDecorator` holds such content in a TextField's or
+  an OutlinedTextField's text area; kompozc's `onSubmit = { … }` gives its last expression.
 - **Masks and one-time codes**: `MaskVisualTransformation(mask)` and `MaskOutputTransformation(mask)` show the text
   typed in a mask's `#` places, its other characters between them as far as the text goes, the caret stepping over
   them (Compose has none; apps write this one themselves); `OtpField(value, onValueChange, length, onComplete, …)`, a
