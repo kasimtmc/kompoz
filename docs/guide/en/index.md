@@ -26,7 +26,7 @@ The composable is Kotlin, the entry point below it C++. In the Kotlin a semicolo
 
 ## Get started
 
-- [Setup](setup.md): build Kompoz, add it to your CMake project with `kompozable`, and run on each platform.
+- [Setup](setup.md): new to Kompoz? Its first part takes you, one small step at a time, from nothing to your own app. Then: build Kompoz, add it to your CMake project with `kompozable`, and run on each platform.
 - [Tutorial](tutorial.md): build a first app step by step, from a line of text to a Material list.
 - [Coming from Compose](coming-from-compose.md): Kotlin code in `.cpp` files, what kompozc reads, and the C++ around it.
 - [Writing in C++](cpp.md): Kompoz's composables written in C++ itself, without kompozc.

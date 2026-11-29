@@ -2,6 +2,94 @@
 
 Build Kompoz, add it to your own CMake project, and run your app on Linux, Windows, macOS, Android and the web.
 
+## Start here: from nothing to your own app
+
+This part is for you if you have never built Kompoz. It goes slowly, one small step at a time, and two scripts do the work for you. It is for Linux (Arch, Debian, Ubuntu, Fedora and the systems made from them); for Windows, macOS, Android and the web, see [Platforms](#platforms).
+
+What you will do:
+
+1. Open a terminal.
+2. Run one command. It asks you some questions, gets everything ready, and shows you Kompoz's showcase app.
+3. Run a second command. It makes your own app and opens it.
+4. Change your app, and see the change.
+
+### Step 1: open a terminal
+
+A terminal is a window where you type commands instead of clicking. Press **Ctrl+Alt+T**, or look for "Terminal" in your applications. A window with a blinking cursor opens: that's it.
+
+### Step 2: run the installer
+
+Copy this line, paste it into the terminal (**Ctrl+Shift+V**) and press **Enter**:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/kasimtmc/kompoz/main/scripts/kompoz-install-en.sh)
+```
+
+It fetches Kompoz's installer from GitHub and starts it. (If the terminal says `curl: command not found`, install curl first: `sudo apt install curl` on Debian and Ubuntu, `sudo dnf install curl` on Fedora, `sudo pacman -S curl` on Arch. If you already have Kompoz's folder, run `scripts/kompoz-install-en.sh` in it instead.)
+
+The installer asks questions, one at a time. Answer with a number or with `y` (yes) or `n` (no), then press **Enter**. Pressing only **Enter** means no. Nothing is changed before you say yes. If you are not sure, answer like this:
+
+| The installer asks | You answer | What it means |
+|---|---|---|
+| Compiler | `1`, then `auto` | A compiler turns code into a program you can open. GCC, from your system, is a good one. |
+| Confirm compiler selection? | `y` | |
+| Target | `1` | Linux desktop: apps that open windows on this computer. |
+| Install HarfBuzz? | `y` | Text looks right in every language. |
+| Linux backend | `3` | Both Wayland and X11: your apps open in any kind of desktop session. |
+| libcurl, libwebp, libturbojpeg, D-Bus | `y` to each | Pictures from the internet, WebP and JPEG pictures, and your desktop's colors and dark mode. |
+| Proceed with installation? | `y` | Now it installs the packages. It asks for your password (that's `sudo`): type it and press **Enter**. You don't see it as you type: that's normal. |
+| Download Kompoz from GitHub now? | `y`, then **Enter** | Kompoz is put in a folder named `kompoz` in your home folder. |
+| Build Kompoz and its showcase now? | `y` | This takes a few minutes. Lots of text goes by: that's normal. |
+| Open the showcase now? | `y` | A window opens: Kompoz's showcase, with every component Kompoz has. Look around, then close it to go on. |
+| Install Kompoz for your own projects? | `y`, then **Enter** | Kompoz is put in `~/.local`, where your own apps will find it. |
+
+You have just built and opened your first Kompoz app.
+
+If something goes wrong, the installer stops and says which step failed; the lines above that say why (often a missing package). Fix it and run the same command again: it uses what is already there.
+
+### Step 3: make your own app
+
+Run the second script, from the folder where you want your app (your home folder is fine):
+
+```bash
+~/kompoz/scripts/kompoz-new-en.sh
+```
+
+It asks for your app's name (just **Enter**: `myapp`) and its folder (just **Enter**: `myapp` here). It makes the folder with three files, builds the app and offers to open it: a window with a number and an **Add** button. Each click adds one.
+
+The three files:
+
+- `main.cpp` is your app. It is written like Kotlin with Jetpack Compose: `Counter` is a screen, `Text` shows text, `Button` is a button. `createApplication` is where the app starts.
+- `CMakeLists.txt` is the recipe: which files make the app, and that it uses Kompoz.
+- `.gitignore` keeps the built files out of git, if you keep your app in git.
+
+### Step 4: change your app
+
+Open `myapp/main.cpp` in any text editor. Change `Text("Add")` to `Text("Add one")` and save the file. Then build it and open it again:
+
+```bash
+cd ~/myapp
+cmake --build build && ./build/myapp
+```
+
+The button now says **Add one**. That is all there is to it: change `main.cpp`, build, open. The [Tutorial](tutorial.md) shows what to write next, step by step. For an editor that understands the Kotlin in your `.cpp` files (VS Code, CLion, Android Studio, Kate), see [Tools](tools.md).
+
+### What the two scripts did
+
+The same, by hand, for when you want to know or do it yourself:
+
+1. **The packages:** a compiler, CMake and the libraries in [Requirements](#requirements), from your system's package manager.
+2. **Kompoz:** `git clone https://github.com/kasimtmc/kompoz.git ~/kompoz`
+3. **Building it and its showcase:**
+   ```bash
+   cmake -S ~/kompoz -B ~/kompoz/build -DCMAKE_BUILD_TYPE=Release -DKOMPOZ_BUILD_TESTS=OFF
+   cmake --build ~/kompoz/build --target showcase -j 4
+   ~/kompoz/build/showcase
+   ```
+4. **Installing it:** `cmake --install ~/kompoz/build --prefix ~/.local`. Your projects find it with `find_package(kompoz)`; kompozc goes into `~/.local/bin`.
+5. **Remembering the choices:** where Kompoz is installed and which compiler built it, in `~/.config/kompoz/setup.env`, for `kompoz-new-en.sh`. An app is built with the compiler Kompoz was built with.
+6. **Your app:** the `CMakeLists.txt` and `main.cpp` of [Use Kompoz in your project](#use-kompoz-in-your-project), built with `cmake -S myapp -B myapp/build` and `cmake --build myapp/build`.
+
 ## Requirements
 
 - A C++20 compiler: GCC 13 or newer, or Clang 17 or newer (Kompoz is tested with GCC 16 and Clang 22). GCC 13 crashes on some coroutine lambdas, with an internal compiler error that GCC 14 doesn't have.

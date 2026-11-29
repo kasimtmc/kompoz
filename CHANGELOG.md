@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Getting started on Linux**: `scripts/kompoz-install-en.sh` (Turkish: `-tr.sh`), which also runs straight from
+  GitHub, installs the packages Kompoz needs from the distribution's repositories (pacman, apt, dnf), downloads
+  Kompoz, builds it, opens its showcase and installs it for your own projects; `scripts/kompoz-new-en.sh` (`-tr.sh`)
+  makes an app of your own with it, builds it and opens it. The setup guide starts with them, step by step.
 - **Screen readers on Linux**: the semantics tree is served over AT-SPI (libdbus loaded at run time), so Orca reads
   Kompoz apps and can use them: roles, names, states, values and text, actions, and events for what changes. On when
   the desktop's accessibility is; `KOMPOZ_ATSPI=1` / `0` to force it on or off.

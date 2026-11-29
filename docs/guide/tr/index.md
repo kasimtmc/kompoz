@@ -26,7 +26,7 @@ Composable Kotlin'dir, altındaki giriş noktası C++. Kotlin kısmında bir dey
 
 ## Başlarken
 
-- [Kurulum](setup.md): Kompoz'u derleyin, `kompozable` ile kendi CMake projenize ekleyin ve her platformda çalıştırın.
+- [Kurulum](setup.md): Kompoz'da yeni misiniz? İlk bölümü sizi küçük adımlarla hiçbir şey yokken kendi uygulamanıza götürür. Sonra: Kompoz'u derleyin, `kompozable` ile kendi CMake projenize ekleyin ve her platformda çalıştırın.
 - [Eğitim](tutorial.md): tek satır metinden bir Material listesine, ilk uygulamayı adım adım kurun.
 - [Compose'dan geliyorsanız](coming-from-compose.md): `.cpp` dosyalarında Kotlin kodu, kompozc'nin okudukları ve çevresindeki C++.
 - [C++ ile yazmak](cpp.md): kompozc olmadan, Kompoz'un composable'larını doğrudan C++ ile yazmak.

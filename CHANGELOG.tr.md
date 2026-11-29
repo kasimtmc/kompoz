@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **Linux'ta başlarken**: doğrudan GitHub'dan da çalışan `scripts/kompoz-install-tr.sh` (İngilizcesi: `-en.sh`),
+  Kompoz'un ihtiyaç duyduğu paketleri dağıtımın depolarından kuruyor (pacman, apt, dnf), Kompoz'u indiriyor, derliyor,
+  vitrinini açıyor ve kendi projeleriniz için kuruyor; `scripts/kompoz-new-tr.sh` (`-en.sh`) onunla size ait bir
+  uygulama oluşturuyor, derliyor ve açıyor. Kurulum kılavuzu onlarla, adım adım başlıyor.
 - **Linux'ta ekran okuyucular**: semantik ağaç AT-SPI üzerinden sunuluyor (libdbus çalışırken yükleniyor); Orca Kompoz
   uygulamalarını okuyor ve kullanabiliyor: roller, adlar, durumlar, değerler ve metin, eylemler, değişenler için
   olaylar. Masaüstünün erişilebilirliği açıkken açık; zorla açmak ya da kapatmak için `KOMPOZ_ATSPI=1` / `0`.

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Kompoz dependency installer (Bash 4+)
+# Kompoz's installer (Bash 4+): the packages Kompoz needs, then Kompoz itself (downloaded from GitHub
+# where this isn't run in a clone of it), built, its showcase opened, and installed for your own projects
+# (scripts/kompoz-new-*.sh makes one). Each step asks first. Without a clone:
+#   bash <(curl -fsSL https://raw.githubusercontent.com/kasimtmc/kompoz/main/scripts/kompoz-install-en.sh)
 set -eo pipefail
 lang=en
 trmsg(){ if [[ $lang == tr ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
@@ -9,9 +12,9 @@ readval(){ printf '%s ' "$(trmsg "$1" "$2")" >&2; read -r REPLY || exit 1; }
 command -v sudo >/dev/null && SUDO=(sudo) || SUDO=()
 [[ $EUID == 0 ]] && SUDO=()
 if [[ $(uname -s) != Linux ]]; then say 'Only Linux hosts are supported.' 'Yalnızca Linux ana makineleri desteklenir.'; exit 1; fi
-if command -v pacman >/dev/null; then pm=arch; install=(pacman -S --needed); core=(cmake make freetype2 libpng pkgconf); vk=(vulkan-headers); wl=(libxkbcommon wayland); x11=(libxkbcommon libx11 libxi libxcursor libxrandr); hb=harfbuzz; curl=curl; webp=libwebp; jpeg=libjpeg-turbo; dbus=dbus
-elif command -v apt-get >/dev/null; then pm=apt; install=(apt-get install); core=(cmake make libfreetype-dev libpng-dev pkg-config); vk=(libvulkan-dev); wl=(libxkbcommon-dev libwayland-dev); x11=(libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev); hb=libharfbuzz-dev; curl=libcurl4-openssl-dev; webp=libwebp-dev; jpeg=libturbojpeg0-dev; dbus=libdbus-1-3
-elif command -v dnf >/dev/null; then pm=fedora; install=(dnf install); core=(cmake make freetype-devel libpng-devel pkgconf-pkg-config); vk=(vulkan-headers); wl=(libxkbcommon-devel wayland-devel); x11=(libxkbcommon-devel libX11-devel libXi-devel libXcursor-devel libXrandr-devel); hb=harfbuzz-devel; curl=libcurl-devel; webp=libwebp-devel; jpeg=libjpeg-turbo-devel; dbus=dbus-libs
+if command -v pacman >/dev/null; then pm=arch; install=(pacman -S --needed); core=(cmake make freetype2 libpng pkgconf); git=git; vk=(vulkan-headers); wl=(libxkbcommon wayland); x11=(libxkbcommon libx11 libxi libxcursor libxrandr); hb=harfbuzz; curl=curl; webp=libwebp; jpeg=libjpeg-turbo; dbus=dbus
+elif command -v apt-get >/dev/null; then pm=apt; install=(apt-get install); core=(cmake make libfreetype-dev libpng-dev pkg-config); git=git; vk=(libvulkan-dev); wl=(libxkbcommon-dev libwayland-dev); x11=(libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev); hb=libharfbuzz-dev; curl=libcurl4-openssl-dev; webp=libwebp-dev; jpeg=libturbojpeg0-dev; dbus=libdbus-1-3
+elif command -v dnf >/dev/null; then pm=fedora; install=(dnf install); core=(cmake make freetype-devel libpng-devel pkgconf-pkg-config); git=git; vk=(vulkan-headers); wl=(libxkbcommon-devel wayland-devel); x11=(libxkbcommon-devel libX11-devel libXi-devel libXcursor-devel libXrandr-devel); hb=harfbuzz-devel; curl=libcurl-devel; webp=libwebp-devel; jpeg=libjpeg-turbo-devel; dbus=dbus-libs
 else say 'Unsupported package manager.' 'Desteklenmeyen paket yöneticisi.'; exit 1; fi
 say 'Kompoz dependency installer' 'Kompoz bağımlılık kurucusu'
 say 'Uses configured repositories only; no third-party repositories are added.' 'Yalnızca yapılandırılmış depolar kullanılır; üçüncü taraf depo eklenmez.'
@@ -71,6 +74,10 @@ while true; do
  ask 'Confirm compiler selection?' 'Derleyici seçimini onaylıyor musunuz?' && break
 done
 packages+=("${compiler_pkgs[@]}" "${core[@]}")
+# A clone of Kompoz: the one this script is in, or the current directory; else none yet (git for downloading it).
+is_checkout(){ [[ -f $1/CMakeLists.txt ]] && grep -q '^project(kompoz ' "$1/CMakeLists.txt"; }
+repo=''; here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)
+if [[ -n $here ]] && is_checkout "$here"; then repo=$here; elif is_checkout "$PWD"; then repo=$PWD; else packages+=("$git"); fi
 while true; do
  say 'Target: 1) Linux desktop  2) Android  3) Web  4) Linux + Android + Web' 'Hedef: 1) Linux masaüstü  2) Android  3) Web  4) Linux + Android + Web'
  readval 'Choice:' 'Seçim:'; target=$REPLY; [[ $target =~ ^[1-4]$ ]] && break
@@ -96,15 +103,58 @@ declare -A seen; unique=(); for p in "${packages[@]}"; do [[ -n ${seen[$p]} ]] |
 cv=$(candidate cmake || true); cv=${cv#*:}; if [[ $cv =~ ^([0-9]+)\.([0-9]+) ]]; then if (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 24) )); then say 'Repository CMake is below 3.24; upgrade separately before building.' 'Depodaki CMake 3.24 altında; derlemeden önce ayrıca yükseltin.'; fi; fi
 say 'Installation command:' 'Kurulum komutu:'
 printf '%q ' "${SUDO[@]}" "${install[@]}" "${packages[@]}"; printf '\n'
-if ! ask 'Proceed with installation?' 'Kurulum başlatılsın mı?'; then exit 0; fi
-"${SUDO[@]}" "${install[@]}" "${packages[@]}"
-say 'Installed packages. Verify toolchain:' 'Paketler kuruldu. Araç zincirini doğrulayın:'
+if ask 'Proceed with installation?' 'Kurulum başlatılsın mı?'; then
+ "${SUDO[@]}" "${install[@]}" "${packages[@]}"
+ say 'Installed packages.' 'Paketler kuruldu.'
+fi
+say 'Toolchain:' 'Araç zinciri:'
 "$cxx" --version | head -n1 || true
 cmake --version | head -n1 || true
 actual=$("$cxx" -dumpversion 2>/dev/null || true)
 if [[ $(major "$actual") != "$m" ]]; then say 'Warning: installed compiler does not match the selected major version.' 'Uyarı: kurulu derleyici seçilen ana sürümle eşleşmiyor.'; fi
 actual_cmake=$(cmake --version 2>/dev/null | awk 'NR==1 {print $3}' || true)
-if [[ ! $actual_cmake =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 24) )); then say 'Warning: CMake 3.24+ is not verified; do not build yet.' 'Uyarı: CMake 3.24+ doğrulanamadı; henüz derlemeyin.'; fi
+cmake_ok=1
+if [[ ! $actual_cmake =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 24) )); then cmake_ok=0; say 'Warning: CMake 3.24+ is not verified; do not build yet.' 'Uyarı: CMake 3.24+ doğrulanamadı; henüz derlemeyin.'; fi
 printf 'CXX=%q\n' "$cxx"
 [[ -z $cc ]] || printf 'CC=%q\n' "$cc"
 say 'Pass these compiler settings to CMake on a fresh build directory.' 'Bu derleyici ayarlarını yeni bir derleme dizininde CMake komutuna aktarın.'
+
+# Kompoz itself, on Linux: downloaded, built, its showcase opened, installed.
+if [[ $target != 1 && $target != 4 ]]; then say "Next: the setup guide's Android and Web sections." 'Sırada: kurulum kılavuzunun Android ve Web bölümleri.'; exit 0; fi
+if [[ $cmake_ok != 1 ]]; then say 'Kompoz needs CMake 3.24 or newer: install one, then run this script again.' "Kompoz'un CMake 3.24 ya da daha yenisine ihtiyacı var: kurun, sonra bu betiği yeniden çalıştırın."; exit 1; fi
+if ! command -v "$cxx" >/dev/null; then say 'The compiler is not installed: run this script again and install it.' 'Derleyici kurulu değil: bu betiği yeniden çalıştırıp onu kurun.'; exit 1; fi
+if [[ -z $repo ]]; then
+ if ! ask 'Download Kompoz from GitHub now?' "Kompoz GitHub'dan şimdi indirilsin mi?"; then exit 0; fi
+ while true; do
+  readval "Folder to download it into (empty: $HOME/kompoz):" "İndirileceği klasör (boş: $HOME/kompoz):"; dir=${REPLY:-$HOME/kompoz}; dir=${dir/#\~/$HOME}
+  if is_checkout "$dir"; then repo=$dir; say 'Kompoz is already there: using it.' 'Kompoz zaten orada: o kullanılıyor.'; break; fi
+  if [[ -e $dir && ( ! -d $dir || -n $(ls -A "$dir" 2>/dev/null) ) ]]; then say 'That folder is not empty: choose another.' 'O klasör boş değil: başka birini seçin.'; continue; fi
+  git clone https://github.com/kasimtmc/kompoz.git "$dir"; repo=$dir; break
+ done
+fi
+build=$repo/build
+printf '%s: %s\n' "$(trmsg 'Kompoz' 'Kompoz')" "$repo"
+if ! ask 'Build Kompoz and its showcase now (a few minutes)?' "Kompoz ve showcase'i şimdi derlensin mi (birkaç dakika)?"; then exit 0; fi
+# (each compiler process can take some 2.5 GB: no more of them than the memory holds)
+mem_kb=$(awk '/MemAvailable/ {print $2; exit}' /proc/meminfo); jobs=$(nproc)
+if [[ $mem_kb =~ ^[0-9]+$ ]] && (( jobs > mem_kb / 2500000 )); then jobs=$(( mem_kb / 2500000 )); fi
+(( jobs >= 1 )) || jobs=1
+compilers=(CXX="$cxx"); [[ -z $cc ]] || compilers+=(CC="$cc")
+if [[ ! -f $build/CMakeCache.txt ]]; then
+ env "${compilers[@]}" cmake -S "$repo" -B "$build" -DCMAKE_BUILD_TYPE=Release -DKOMPOZ_BUILD_TESTS=OFF \
+  || { say 'Configuring failed: the messages above say what is missing.' 'Yapılandırma başarısız: yukarıdaki iletiler neyin eksik olduğunu söylüyor.'; exit 1; }
+fi
+printf '%s: %s\n' "$(trmsg 'Compiling at once' 'Aynı anda derlenen')" "$jobs"
+cmake --build "$build" --target showcase -j "$jobs" \
+ || { say 'Building failed: the messages above say why.' 'Derleme başarısız: yukarıdaki iletiler nedenini söylüyor.'; exit 1; }
+say "Built. The showcase: $build/showcase" "Derlendi. Showcase: $build/showcase"
+if [[ -n $WAYLAND_DISPLAY || -n $DISPLAY ]] && ask 'Open the showcase now (close its window to go on)?' "Showcase şimdi açılsın mı (devam etmek için penceresini kapatın)?"; then "$build/showcase" || true; fi
+if ! ask 'Install Kompoz for your own projects?' 'Kompoz kendi projeleriniz için kurulsun mu?'; then exit 0; fi
+readval "Where (empty: $HOME/.local):" "Nereye (boş: $HOME/.local):"; prefix=${REPLY:-$HOME/.local}; prefix=${prefix/#\~/$HOME}
+parent=$prefix; while [[ ! -e $parent ]]; do parent=$(dirname "$parent"); done
+if [[ -w $parent && ( ! -e $prefix || -w $prefix ) ]]; then cmake --install "$build" --prefix "$prefix"; else "${SUDO[@]}" cmake --install "$build" --prefix "$prefix"; fi
+# What scripts/kompoz-new-*.sh builds a project with: where Kompoz is, and the compilers it was built with.
+config=${XDG_CONFIG_HOME:-$HOME/.config}/kompoz; mkdir -p "$config"
+printf 'KOMPOZ_PREFIX=%s\nCXX=%s\nCC=%s\nKOMPOZ_SOURCE=%s\n' "$prefix" "$(command -v "$cxx")" "${cc:+$(command -v "$cc")}" "$repo" > "$config/setup.env"
+say "Installed in $prefix (kompozc in $prefix/bin)." "$prefix içine kuruldu (kompozc: $prefix/bin)."
+say "Next, your own app: $repo/scripts/kompoz-new-$lang.sh" "Sırada kendi uygulamanız: $repo/scripts/kompoz-new-$lang.sh"

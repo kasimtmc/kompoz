@@ -2,6 +2,94 @@
 
 Kompoz'u derleyin, kendi CMake projenize ekleyin ve uygulamanızı Linux, Windows, macOS, Android ve web'de çalıştırın.
 
+## Buradan başlayın: hiçbir şey yokken kendi uygulamanıza
+
+Bu bölüm Kompoz'u hiç derlememiş olanlar için. Yavaş gider, her seferinde küçük bir adım atar; işi de iki betik sizin yerinize yapar. Linux içindir (Arch, Debian, Ubuntu, Fedora ve onlardan türeyen sistemler); Windows, macOS, Android ve web için [Platformlar](#platformlar) bölümüne bakın.
+
+Yapacaklarınız:
+
+1. Bir terminal açmak.
+2. Tek bir komut çalıştırmak. Size birkaç soru sorar, her şeyi hazırlar ve Kompoz'un vitrin uygulamasını gösterir.
+3. İkinci bir komut çalıştırmak. Kendi uygulamanızı oluşturur ve açar.
+4. Uygulamanızı değiştirip değişikliği görmek.
+
+### Adım 1: bir terminal açın
+
+Terminal, tıklamak yerine komut yazdığınız bir penceredir. **Ctrl+Alt+T**'ye basın ya da uygulamalarınızda "Terminal"i arayın. İmlecin yanıp söndüğü bir pencere açılır: işte o.
+
+### Adım 2: kurucuyu çalıştırın
+
+Bu satırı kopyalayın, terminale yapıştırın (**Ctrl+Shift+V**) ve **Enter**'a basın:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/kasimtmc/kompoz/main/scripts/kompoz-install-tr.sh)
+```
+
+Kompoz'un kurucusunu GitHub'dan alır ve başlatır. (Terminal `curl: command not found` derse önce curl'ü kurun: Debian ve Ubuntu'da `sudo apt install curl`, Fedora'da `sudo dnf install curl`, Arch'ta `sudo pacman -S curl`. Kompoz'un klasörü zaten sizdeyse onun yerine içindeki `scripts/kompoz-install-tr.sh`'yi çalıştırın.)
+
+Kurucu soruları teker teker sorar. Bir sayıyla ya da `e` (evet) veya `h` (hayır) ile cevap verip **Enter**'a basın. Yalnızca **Enter**'a basmak hayır demektir. Siz evet demeden hiçbir şey değişmez. Emin değilseniz şöyle cevap verin:
+
+| Kurucu sorar | Siz cevap verirsiniz | Anlamı |
+|---|---|---|
+| Derleyici | `1`, sonra `auto` | Derleyici kodu açabileceğiniz bir programa çevirir. Sisteminizden gelen GCC iyi bir seçimdir. |
+| Derleyici seçimini onaylıyor musunuz? | `e` | |
+| Hedef | `1` | Linux masaüstü: bu bilgisayarda pencere açan uygulamalar. |
+| HarfBuzz kurulsun mu? | `e` | Metin her dilde doğru görünür. |
+| Linux arka ucu | `3` | Hem Wayland hem X11: uygulamalarınız her türlü masaüstü oturumunda açılır. |
+| libcurl, libwebp, libturbojpeg, D-Bus | her birine `e` | İnternetten resimler, WebP ve JPEG resimleri, masaüstünüzün renkleri ve koyu modu. |
+| Kurulum başlatılsın mı? | `e` | Şimdi paketleri kurar. Parolanızı sorar (bu `sudo`'dur): yazıp **Enter**'a basın. Yazarken göremezsiniz: bu normal. |
+| Kompoz GitHub'dan şimdi indirilsin mi? | `e`, sonra **Enter** | Kompoz, ev klasörünüzde `kompoz` adlı bir klasöre konur. |
+| Kompoz ve showcase'i şimdi derlensin mi? | `e` | Birkaç dakika sürer. Çok fazla yazı akar: bu normal. |
+| Showcase şimdi açılsın mı? | `e` | Bir pencere açılır: Kompoz'un tüm bileşenlerinin olduğu vitrin uygulaması. Göz gezdirin, sonra devam etmek için kapatın. |
+| Kompoz kendi projeleriniz için kurulsun mu? | `e`, sonra **Enter** | Kompoz, kendi uygulamalarınızın onu bulacağı `~/.local` içine konur. |
+
+İlk Kompoz uygulamanızı derleyip açtınız bile.
+
+Bir şey ters giderse kurucu durur ve hangi adımın başarısız olduğunu söyler; nedenini onun üstündeki satırlar söyler (çoğu zaman eksik bir paket). Düzeltin ve aynı komutu yeniden çalıştırın: zaten orada olanı kullanır.
+
+### Adım 3: kendi uygulamanızı oluşturun
+
+İkinci betiği, uygulamanızın olmasını istediğiniz klasörden çalıştırın (ev klasörünüz olur):
+
+```bash
+~/kompoz/scripts/kompoz-new-tr.sh
+```
+
+Uygulamanızın adını (yalnızca **Enter**: `myapp`) ve klasörünü (yalnızca **Enter**: burada `myapp`) sorar. Klasörü üç dosyayla oluşturur, uygulamayı derler ve açmayı önerir: bir sayı ve bir **Add** düğmesi olan bir pencere. Her tıklama bir ekler.
+
+Üç dosya:
+
+- `main.cpp` uygulamanızın kendisidir. Jetpack Compose'lu Kotlin gibi yazılır: `Counter` bir ekran, `Text` yazı gösterir, `Button` bir düğmedir. `createApplication` uygulamanın başladığı yerdir.
+- `CMakeLists.txt` tariftir: uygulamayı hangi dosyaların oluşturduğu ve Kompoz'u kullandığı.
+- `.gitignore`, uygulamanızı git'te tutarsanız derlenen dosyaları git'in dışında bırakır.
+
+### Adım 4: uygulamanızı değiştirin
+
+`myapp/main.cpp`'yi herhangi bir metin düzenleyicide açın. `Text("Add")`'i `Text("Bir ekle")` yapıp dosyayı kaydedin. Sonra derleyip yeniden açın:
+
+```bash
+cd ~/myapp
+cmake --build build && ./build/myapp
+```
+
+Düğme artık **Bir ekle** diyor. Hepsi bu kadar: `main.cpp`'yi değiştirin, derleyin, açın. [Eğitim](tutorial.md) sırada ne yazacağınızı adım adım gösterir. `.cpp` dosyalarınızdaki Kotlin'i anlayan bir düzenleyici için (VS Code, CLion, Android Studio, Kate) [Araçlar](tools.md)'a bakın.
+
+### İki betiğin yaptıkları
+
+Aynısı, elle; öğrenmek ya da kendiniz yapmak istediğinizde:
+
+1. **Paketler:** bir derleyici, CMake ve [Gereksinimler](#gereksinimler)'deki kütüphaneler, sisteminizin paket yöneticisinden.
+2. **Kompoz:** `git clone https://github.com/kasimtmc/kompoz.git ~/kompoz`
+3. **Onu ve vitrini derlemek:**
+   ```bash
+   cmake -S ~/kompoz -B ~/kompoz/build -DCMAKE_BUILD_TYPE=Release -DKOMPOZ_BUILD_TESTS=OFF
+   cmake --build ~/kompoz/build --target showcase -j 4
+   ~/kompoz/build/showcase
+   ```
+4. **Kurmak:** `cmake --install ~/kompoz/build --prefix ~/.local`. Projeleriniz onu `find_package(kompoz)` ile bulur; kompozc `~/.local/bin` içine gider.
+5. **Seçimleri hatırlamak:** Kompoz'un nereye kurulduğu ve hangi derleyicinin onu derlediği, `kompoz-new-tr.sh` için `~/.config/kompoz/setup.env` içinde. Bir uygulama, Kompoz'u derleyen derleyiciyle derlenir.
+6. **Uygulamanız:** [Kompoz'u projenizde kullanmak](#kompozu-projenizde-kullanmak) bölümündeki `CMakeLists.txt` ve `main.cpp`; `cmake -S myapp -B myapp/build` ve `cmake --build myapp/build` ile derlenir.
+
 ## Gereksinimler
 
 - Bir C++20 derleyicisi: GCC 13 ya da daha yenisi, veya Clang 17 ya da daha yenisi (Kompoz GCC 16 ve Clang 22 ile test ediliyor). GCC 13 bazı coroutine lambda'larında dahili derleyici hatasıyla çöküyor; GCC 14'te bu yok.
