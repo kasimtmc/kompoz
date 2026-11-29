@@ -368,6 +368,7 @@ public:
                                               : NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
         window_ = [[KompozWindow alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
         if (app.popup) window_.level = NSPopUpMenuWindowLevel;
+        focusOnHover_ = app.popup && app.popup->focusOnHover;
         // Transparent (Application::transparent): a clear, non-opaque window, the shadow its content's.
         if (app.transparent) {
             window_.opaque = NO;
@@ -532,6 +533,7 @@ public:
         return 1;
     }
     NSRect textArea() const { return textArea_; }
+    bool focusOnHover() const { return focusOnHover_; }  // (a popup's, its view's mouseEntered: asks)
     NSCursor* cursor() const {
         switch (cursor_) {
         case Cursor::Pointer: return NSCursor.pointingHandCursor;
@@ -556,6 +558,7 @@ private:
 
     AppCore* core_ = nullptr;
     bool secondary_ = false;  // a window of the app's own (Window)
+    bool focusOnHover_ = false;  // a popup with focusOnHover
     std::deque<Event> events_;
     bool quit_ = false, busy_ = false, needFrame_ = true, waitingForDue_ = false, stepping_ = false;
     int64_t dueAt_ = -1, wakeAt_ = -1;
@@ -750,6 +753,13 @@ using kompoz::platform::MouseButton;
 }
 - (void)otherMouseUp:(NSEvent*)e {
     [self pointer:e type:EventType::MouseUp button:[self otherButton:e]];
+}
+// A popup with focusOnHover: the key window, the app activated, as the pointer comes over it.
+- (void)mouseEntered:(NSEvent*)e {
+    if (platform && platform->focusOnHover() && !self.window.keyWindow) {
+        [NSApp activateIgnoringOtherApps:YES];
+        [self.window makeKeyWindow];
+    }
 }
 - (void)mouseExited:(NSEvent*)e {
     if (platform) platform->push({.type = EventType::PointerLeft});

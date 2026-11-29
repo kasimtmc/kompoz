@@ -353,6 +353,23 @@ fun TrayPanel(icon: ImageBitmap) {
 
 On Wayland the panel is a wlr-layer-shell surface (KDE Plasma, Sway, Hyprland), placed at the anchor's output edge nearer to it; where the compositor has no layer-shell (GNOME) it is a plain window. On X11 it is an undecorated window kept on top and out of the taskbar, and on Windows a `WS_POPUP` tool window, both placed inside the work area at the anchor. Elsewhere it is a normal window. The panel is read once, when the window opens.
 
+Two of `WindowPopup`'s fields change how the panel behaves. `dismissOnFocusLoss = false` (as Compose's `PopupProperties`' `dismissOnClickOutside`) keeps it open when the keyboard focus goes to another window, so a file can be dragged to it from a file manager, whose click takes the focus: Escape left unused still closes it, and the app closes it otherwise (its icon clicked again). `focusOnHover = true` gives it the keyboard as the pointer comes over it, not only when it is clicked, so its shortcuts work without a click (Ctrl+V caught by `Modifier.onKeyEvent`). On Wayland the layer surface takes the keyboard exclusively while the pointer is on it and on demand again when it leaves; on X11 the input focus is set as the pointer enters; on Windows it becomes the foreground window; on macOS the key window, the app activated. A plain window on Wayland (no layer-shell) can't take the focus this way: the compositor gives it when the window is clicked.
+
+```kotlin
+@Kompozable
+fun DropPanel(icon: ImageBitmap) {
+    var popup by remember { mutableStateOf<WindowPopup?>(null) }
+    Tray(icon = icon, tooltip = "My app", onAction = { at ->
+        popup = if (popup == null) WindowPopup(anchor = at, dismissOnFocusLoss = false, focusOnHover = true) else null
+    })
+    popup?.let { p ->
+        Window(onCloseRequest = { popup = null }, popup = p) {
+            Text("drop files here")
+        }
+    }
+}
+```
+
 A `Window` given `transparent = true` (Compose Desktop's) is see-through wherever its content draws nothing, so content of its own shape shows the desktop around it: a panel with rounded corners. A transparent window is undecorated (`undecorated = true` alone: no frame or title bar, the content draws all of it), as a popup is:
 
 ```kotlin

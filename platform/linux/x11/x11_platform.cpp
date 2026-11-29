@@ -242,6 +242,7 @@ public:
                         reinterpret_cast<unsigned char*>(app.popup ? &atoms_._NET_WM_WINDOW_TYPE_UTILITY : &atoms_._NET_WM_WINDOW_TYPE_NORMAL), 1);
         if (app.popup) makePopup(*app.popup);
         else if (app.undecorated) undecorate();
+        focusOnHover_ = app.popup && app.popup->focusOnHover;
         long xdndVersion = 5;
         XChangeProperty(display_, window_, atoms_.XdndAware, XA_ATOM, 32, PropModeReplace, reinterpret_cast<unsigned char*>(&xdndVersion), 1);
         // The pointer, touch and pinches through XInput 2 (the keyboard's events are the core
@@ -445,6 +446,7 @@ private:
     Colormap colormap_ = 0;     // a transparent window's (its 32-bit visual's)
     VisualID visual_ = 0;       // the window's
     bool transparent_ = false;  // made with a 32-bit visual, a compositing manager running
+    bool focusOnHover_ = false;  // a popup with focusOnHover: the input focus set as the pointer enters
     Atoms atoms_{};
     int xiOpcode_ = 0, xiMinor_ = 0, rrEvent_ = -1;
     std::string title_ = "Kompoz";
@@ -769,7 +771,11 @@ private:
             for (auto& [valuator, axis] : scrollAxes_[c->sourceid]) axis.last.reset();  // (it may have scrolled elsewhere)
             if (c->mode != XINotifyNormal && c->mode != XINotifyUngrab) return;
             if (type == XI_Leave) events_.push_back({.type = EventType::PointerLeft});
-            else events_.push_back(at(EventType::MouseMove, pointerX_ = c->event_x, pointerY_ = c->event_y, c->mods));
+            else {
+                // (a popup with focusOnHover: the keyboard's as the pointer comes, at the entering's time)
+                if (focusOnHover_) XSetInputFocus(display_, window_, RevertToParent, c->time);
+                events_.push_back(at(EventType::MouseMove, pointerX_ = c->event_x, pointerY_ = c->event_y, c->mods));
+            }
             return;
         }
         lastTime_ = d->time;

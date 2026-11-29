@@ -1050,9 +1050,11 @@ private:
         if ((extra & 0xFFFFFF80) == 0xFF515780) return 0;  // (a touch's, which WM_POINTER told)
         double x = short(LOWORD(l)), y = short(HIWORD(l));
         if (message == WM_MOUSEMOVE) {
-            if (!trackingLeave_) {
+            if (!trackingLeave_) {  // (the mouse come over the window)
                 TRACKMOUSEEVENT track{sizeof track, TME_LEAVE, hwnd_, 0};
                 trackingLeave_ = TrackMouseEvent(&track);
+                // A popup with focusOnHover: the keyboard's as the mouse comes (the foreground window).
+                if (popup_ && popup_->focusOnHover && GetForegroundWindow() != hwnd_) SetForegroundWindow(hwnd_);
             }
             events_.push_back(at(EventType::MouseMove, x, y));
             return 0;

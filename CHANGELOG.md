@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Tray panels that stay, and take the keyboard on hover**: `WindowPopup(dismissOnFocusLoss = false)` keeps a popup
+  window open as the keyboard focus goes to another window (a file dragged to it from a file manager), as Compose's
+  `dismissOnClickOutside`; `focusOnHover = true` gives it the keyboard as the pointer comes over it (Wayland's layer
+  surface exclusive while the pointer is on it, X11's input focus, Windows' foreground window, macOS's key window).
 - **Editor extensions 0.3.1**: where there is no kompozc, a notification says so, with the way to the setting, and
   nothing is started (CLion reported an IDE error as it couldn't start `kompozc`); kompozc built in the project is
   found in more places (`build-*/`, `out/`, CMake presets' directories under them, and Kompoz's own under FetchContent's

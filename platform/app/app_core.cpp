@@ -813,9 +813,11 @@ void handleEvent(App& app, const platform::Event& e) {
         app.focused = e.type == EventType::FocusGained;
         host.setWindowFocused(app.focused);
         updateLifecycle(app);
-        // A popup goes as the user turns elsewhere (a click outside it). Not in its first moments: the
-        // click on the tray icon that opened it may still be taking the focus back to the panel.
-        if (app.config.popup && !app.focused && app.now() - app.openedAt >= 300'000'000ull) closeRequested(app);
+        // A popup goes as the user turns elsewhere (a click outside it), unless it stays
+        // (dismissOnFocusLoss false). Not in its first moments: the click on the tray icon that
+        // opened it may still be taking the focus back to the panel.
+        if (app.config.popup && app.config.popup->dismissOnFocusLoss && !app.focused && app.now() - app.openedAt >= 300'000'000ull)
+            closeRequested(app);
         break;
     case EventType::Minimized:
     case EventType::Maximized:

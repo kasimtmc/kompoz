@@ -3167,6 +3167,34 @@ TEST(tray_panel_as_the_guide_writes_it) {
     CHECK(host.windowRequests().empty());
 }
 
+// A panel that stays as the focus goes elsewhere and takes the keyboard as the pointer comes (a file dragged to it
+// from a file manager, Ctrl+V on it): WindowPopup(anchor = at, dismissOnFocusLoss = false, focusOnHover = true).
+@Kompozable
+fun TrayPanelStaying() {
+    var popup by remember { mutableStateOf<WindowPopup?>(null) }
+    Tray(tooltip = "AirLink", onAction = { at -> popup = if (popup == null) WindowPopup(anchor = at, dismissOnFocusLoss = false, focusOnHover = true) else null })
+    popup?.let { p ->
+        Window(onCloseRequest = { popup = null }, popup = p, transparent = true) { Text("panel") }
+    }
+}
+
+TEST(tray_panel_that_stays_and_takes_the_keyboard_on_hover) {
+    KompozTestRule rule([] { TrayPanelStaying(); });
+    KompozHost& host = rule.host();
+    CHECK(host.trayRequests().size() == 1);
+    if (host.trayRequests().size() != 1) return;
+    host.trayRequests()[0]->onAction(IntOffset{40, 10});
+    rule.waitForIdle();
+    CHECK(host.windowRequests().size() == 1);
+    if (host.windowRequests().size() != 1) return;
+    const auto& popup = host.windowRequests()[0]->popup;
+    CHECK(popup && popup->anchor == (IntOffset{40, 10}) && !popup->dismissOnFocusLoss && popup->focusOnHover);
+    host.trayRequests()[0]->onAction(IntOffset{40, 10});  // (the icon clicked again closes it)
+    rule.waitForIdle();
+    CHECK(host.windowRequests().empty());
+    CHECK(WindowPopup{}.dismissOnFocusLoss && !WindowPopup{}.focusOnHover);  // (as before: closed as the focus goes, no hover)
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

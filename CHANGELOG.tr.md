@@ -4,6 +4,11 @@
 
 ## Yayımlanmadı
 
+- **Açık kalan ve üzerine gelince klavyeyi alan tepsi panelleri**: `WindowPopup(dismissOnFocusLoss = false)`, klavye
+  odağı başka bir pencereye geçince açılır pencereyi açık tutar (dosya yöneticisinden ona dosya sürüklenirken), Compose'un
+  `dismissOnClickOutside`'ı gibi; `focusOnHover = true`, işaretçi üzerine gelince klavyeyi ona verir (Wayland'in layer
+  yüzeyi işaretçi üzerindeyken tek başına alır, X11'in giriş odağı, Windows'un ön plan penceresi, macOS'un anahtar
+  penceresi).
 - **Editör eklentileri 0.3.1**: kompozc yoksa bir bildirim bunu söylüyor, ayara giden yolla birlikte, ve hiçbir şey
   başlatılmıyor (CLion `kompozc`'yi başlatamayınca bir IDE hatası bildiriyordu); projede derlenmiş kompozc daha çok
   yerde bulunuyor (`build-*/`, `out/`, bunların altındaki CMake ön ayarlarının dizinleri ve FetchContent'in

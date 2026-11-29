@@ -353,6 +353,23 @@ fun TrayPanel(icon: ImageBitmap) {
 
 Wayland'de panel bir wlr-layer-shell yüzeyidir (KDE Plasma, Sway, Hyprland) ve noktanın bulunduğu ekranın yakın kenarına yerleşir; bileşicide layer-shell yoksa (GNOME) sıradan bir penceredir. X11'de çerçevesiz, hep üstte duran ve görev çubuğunda görünmeyen bir pencere, Windows'ta ise bir `WS_POPUP` araç penceresidir; ikisi de çalışma alanı içinde noktaya yerleşir. Diğer platformlarda normal bir penceredir. Panel bilgisi pencere açılırken bir kez okunur.
 
+`WindowPopup`'ın iki alanı panelin davranışını değiştirir. `dismissOnFocusLoss = false` (Compose'un `PopupProperties`'indeki `dismissOnClickOutside` gibi), klavye odağı başka bir pencereye geçtiğinde paneli açık tutar; böylece tıklaması odağı alan bir dosya yöneticisinden panele dosya sürüklenebilir. İçeriğin kullanmadığı Escape onu yine kapatır, onun dışında uygulama kapatır (simgesine yeniden tıklanınca). `focusOnHover = true`, yalnızca tıklanınca değil işaretçi üzerine gelince de klavyeyi panele verir; böylece kısayolları tıklamadan çalışır (`Modifier.onKeyEvent`'in yakaladığı Ctrl+V). Wayland'de layer yüzeyi, işaretçi üzerindeyken klavyeyi tek başına alır, işaretçi çıkınca yeniden yalnızca istendiğinde alır; X11'de işaretçi girince giriş odağı ona verilir; Windows'ta ön plandaki pencere olur; macOS'ta anahtar pencere olur ve uygulama etkinleşir. Wayland'de sıradan bir pencere (layer-shell yoksa) odağı bu yolla alamaz: bileşici onu pencere tıklanınca verir.
+
+```kotlin
+@Kompozable
+fun DropPanel(icon: ImageBitmap) {
+    var popup by remember { mutableStateOf<WindowPopup?>(null) }
+    Tray(icon = icon, tooltip = "Uygulamam", onAction = { at ->
+        popup = if (popup == null) WindowPopup(anchor = at, dismissOnFocusLoss = false, focusOnHover = true) else null
+    })
+    popup?.let { p ->
+        Window(onCloseRequest = { popup = null }, popup = p) {
+            Text("dosyaları buraya bırakın")
+        }
+    }
+}
+```
+
 `transparent = true` verilen bir `Window` (Compose Desktop'taki gibi), içeriğinin hiçbir şey çizmediği her yerde saydamdır. Böylece kendi şekli olan bir içerik, çevresinde masaüstünü gösterir: yuvarlak köşeli bir panel gibi. Saydam bir pencere, açılır pencere gibi çerçevesizdir (yalnızca `undecorated = true` da verilebilir: çerçeve ve başlık çubuğu olmaz, pencerenin tamamını içerik çizer):
 
 ```kotlin

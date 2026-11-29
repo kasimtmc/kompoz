@@ -17,6 +17,17 @@ namespace kompoz {
 // undecorated window kept on top, out of the taskbar. Elsewhere a plain window.
 struct WindowPopup {
     std::optional<IntOffset> anchor;
+    // false: losing the keyboard's focus doesn't close it (as Compose's PopupProperties'
+    // dismissOnClickOutside), so a click in another window, as a file dragged from a file manager
+    // to it begins, leaves it open; the app closes it (its tray icon clicked again, Escape).
+    bool dismissOnFocusLoss = true;
+    // The keyboard's focus taken as the pointer comes over it, not only as it is clicked (a panel's
+    // shortcuts, Ctrl+V, without a click). Wayland's layer surface: its keyboard interactivity
+    // exclusive while the pointer is on it, on demand again as it leaves; X11: the input focus set
+    // at the pointer's entering; Windows: made the foreground window; macOS: the key window, the
+    // app activated. A plain window on Wayland (no layer-shell) can't take it: the compositor gives
+    // it as it is clicked.
+    bool focusOnHover = false;
     bool operator==(const WindowPopup&) const = default;
 };
 

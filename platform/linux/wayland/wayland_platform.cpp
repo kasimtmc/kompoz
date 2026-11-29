@@ -317,6 +317,15 @@ public:
             if (!layerSurface_ || wl_display_roundtrip(display_) < 0) return false;
         return true;
     }
+    // A popup with focusOnHover: the keyboard's while the pointer is on it (exclusive), on demand
+    // again as it leaves (the focus stays till the user turns elsewhere). Before version 4 it has
+    // all of it all along.
+    void hoverKeyboard(bool on) {
+        if (!layerSurface_ || !popup_ || !popup_->focusOnHover || zwlr_layer_surface_v1_get_version(layerSurface_) < 4) return;
+        zwlr_layer_surface_v1_set_keyboard_interactivity(
+            layerSurface_, on ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+        wl_surface_commit(surface_);
+    }
     // Its size and place for the size it has now (none anchored: the compositor centers it).
     void placeLayerSurface() {
         if (!layerSurface_) return;
@@ -1358,11 +1367,13 @@ const wl_pointer_listener WaylandPlatform::kPointer = {
         }
         p.pointerX_ = wl_fixed_to_double(x), p.pointerY_ = wl_fixed_to_double(y);
         p.showCursor();
+        if (surface == p.surface_) p.hoverKeyboard(true);
         p.events_.push_back(p.at(EventType::MouseMove, p.pointerX_, p.pointerY_));
     },
     .leave = [](void* data, wl_pointer*, uint32_t, wl_surface* surface) {
         WaylandPlatform& p = self(data);
         p.pointerOn_ = nullptr;
+        if (surface && surface == p.surface_) p.hoverKeyboard(false);
         if (p.edgeOf(surface) < 0) p.events_.push_back({.type = EventType::PointerLeft});
     },
     .motion = [](void* data, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y) {
