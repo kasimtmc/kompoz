@@ -233,13 +233,51 @@ fun DeleteButton(onDelete: () -> Unit) {
 | `AlertDialog`, `BasicAlertDialog`, `Dialog` | Asks for a decision. |
 | `ModalBottomSheet` | Content that slides up from the bottom, dismissed by dragging it down. |
 | `DropdownMenu` + `DropdownMenuItem` | A menu anchored to what opened it. |
-| `ExposedDropdownMenuBox` | A text field with a menu of choices. |
+| `ExposedDropdownMenuBox` | A text field with a menu of choices; an autocomplete (below). |
 | `DatePicker`, `DateRangePicker`, `TimePicker`, `TimeInput` | Dates and times, alone or in `DatePickerDialog` / `TimePickerDialog`. |
 | `TooltipBox` + `PlainTooltip` / `RichTooltip` | A hint on long press or hover. |
 
+### Autocomplete
+
+`ExposedDropdownMenuBox` is also Compose's autocomplete: a field the user types in, marked `Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable)`, keeps the keyboard while its menu is open, and the menu shows what matches. The field's arrow can be an anchor of its own (`SecondaryEditable`) that opens and closes the menu. While the field has the focus, Down and Up move through the menu's enabled items (Down opens it), Enter picks the one marked and Escape closes it; a click outside closes it and still reaches what is there. A read-only field (`PrimaryNotEditable`) opens with Enter or Space too.
+
+```kotlin
+@Kompozable
+fun CityField(cities: List<String>) {
+    var expanded by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    val matches = cities.filter { it.startsWith(text) }
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        TextField(
+            value = text,
+            onValueChange = { text = it; expanded = true },
+            singleLine = true,
+            label = { Text("City") },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(
+                    expanded = expanded,
+                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.SecondaryEditable))
+            },
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).fillMaxWidth(),
+        )
+        ExposedDropdownMenu(expanded = expanded && matches.isNotEmpty(), onDismissRequest = { expanded = false }) {
+            matches.forEach { city ->
+                DropdownMenuItem(
+                    text = { Text(city) },
+                    onClick = { text = city; expanded = false },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
+        }
+    }
+}
+```
+
+The menu hangs from the anchor at its width (`matchAnchorWidth = false`: as wide as its items) and is no taller than the room under or above it; `scrollState`, `shape`, `containerColor`, `tonalElevation`, `shadowElevation` and `border` are Compose's. To accessibility services the anchor is a dropdown list (a combo box), expanded or collapsed.
+
 ### Popups
 
-`Popup` is what dialogs and menus are built on: content above everything else, placed by its anchor (the node it is composed in). As Compose's it takes `alignment` and `offset`, or a `PopupPositionProvider` of your own, `onDismissRequest` for back, Escape and clicks outside, and `PopupProperties` (`focusable = false` lets input outside it through):
+`Popup` is what dialogs and menus are built on: content above everything else, placed by its anchor (the node it is composed in). As Compose's it takes `alignment` and `offset`, or a `PopupPositionProvider` of your own, `onDismissRequest` for back, Escape and clicks outside, and `PopupProperties` (`focusable = false` lets input outside it through; a click outside still calls `onDismissRequest` unless `dismissOnClickOutside = false`):
 
 ```kotlin
 @Kompozable

@@ -80,6 +80,7 @@ long controlTypeOf(const SemanticsNode& n, bool hasChildren) {
     case SemanticsRole::Tab: return UIA_TabItemControlTypeId;
     case SemanticsRole::Image: return UIA_ImageControlTypeId;
     case SemanticsRole::Slider: return n.settable ? UIA_SliderControlTypeId : UIA_ProgressBarControlTypeId;
+    case SemanticsRole::DropdownList: return UIA_ComboBoxControlTypeId;
     case SemanticsRole::None: break;
     }
     if (n.editable) return UIA_EditControlTypeId;

@@ -738,7 +738,7 @@ public final class KompozInput {
         static final int CUSTOM_ACTION = 0x01ff0000, MAX_CUSTOM_ACTIONS = 64;
         static final String[] CLASSES = {"android.view.View", "android.widget.Button", "android.widget.CheckBox",
                 "android.widget.Switch", "android.widget.RadioButton", "android.widget.TabWidget",
-                "android.widget.ImageView", "android.widget.SeekBar"};
+                "android.widget.ImageView", "android.widget.SeekBar", "android.widget.Spinner"};
         final View host;
         int[] data = new int[0];
         String[] labels = new String[0], values = new String[0], states = new String[0], actions = new String[0];

@@ -22993,6 +22993,116 @@ TEST(exposed_dropdown_menu_filters_as_you_type) {
     CHECK(query.peek() == "Antalya" && !open.peek());
 }
 
+// As Compose writes it now: the field marked menuAnchor(PrimaryNotEditable) opens the menu, which hangs from the field
+// (not the whole box) at its width; the field is a dropdown list to accessibility services. The keyboard on it: Down
+// opens the menu and moves through its enabled items, Enter picks the one marked, Escape closes it.
+TEST(exposed_dropdown_menu_anchor_and_its_keyboard) {
+    auto open = mutableStateOf(false);
+    auto choice = mutableStateOf(std::string("Ankara"));
+    const std::vector<std::string> cities = {"Adana", "Ankara", "Bursa", "İzmir"};
+    KompozTestRule rule([&] {
+        ExposedDropdownMenuBox(open.get(), [&](bool v) { open.set(v); }, Modifier().padding(20).testTag("box"), [&] {
+            Column([&] {
+                Text("Nereye?", Modifier().height(40));  // (in the box, above the anchor)
+                TextField(choice.get(), [](std::string) {}, Modifier().width(240).testTag("field")
+                    .menuAnchor(ExposedDropdownMenuAnchorType::PrimaryNotEditable), label = "Şehir", readOnly = true);
+            });
+            ExposedDropdownMenu(open.get(), [&] { open.set(false); }, [&] {
+                for (const std::string& city : cities)
+                    DropdownMenuItem([city] { Text(city); }, [&, city] { choice.set(city); open.set(false); }, enabled = city != "Bursa");
+            });
+        });
+    }, {400, 800});
+    rule.onNodeWithText("Nereye?").performClick();  // the box but not its anchor: nothing
+    CHECK(!open.peek());
+    auto dropdownLists = [&](const char* state) {
+        int n = 0;
+        for (const SemanticsNode& s : rule.host().semanticsTree()) n += s.role == SemanticsRole::DropdownList && s.stateDescription == state;
+        return n;
+    };
+    CHECK(dropdownLists("Collapsed") == 1);  // (open, the menu is all accessibility services see: it takes the input)
+    Rect field = rule.onNodeWithTag("field").bounds();
+    rule.onNodeWithTag("field").performClick();
+    CHECK(open.peek() && rule.host().overlayCount() == 1);
+    LayoutNode* item = rule.onNodeWithText("Adana").node()->parent->parent;
+    LayoutNode* menu = item->parent;
+    CHECK(near(item->bounds().width, field.width) && near(item->bounds().x, field.x) && menu->bounds().y >= field.bottom() - 1);
+    rule.onNodeWithTag("field").performClick();  // the anchor closes it again (its press isn't the menu's outside one)
+    CHECK(!open.peek());
+    rule.waitForIdle();
+    // The keyboard: Down opens it; Down, Down: Adana, Ankara; Down: İzmir (Bursa is disabled); Up: Ankara; Enter picks it.
+    CHECK(rule.host().keyDown(Key::Down));
+    rule.waitForIdle();
+    CHECK(open.peek());
+    for (int i = 0; i < 3; ++i) rule.host().keyDown(Key::Down);
+    rule.waitForIdle();
+    rule.host().keyDown(Key::Up);
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    CHECK(choice.peek() == "Ankara" && !open.peek());
+    rule.host().keyDown(Key::Enter);  // closed, read-only: Enter opens it (nothing marked), Escape closes it
+    rule.waitForIdle();
+    CHECK(open.peek());
+    CHECK(rule.host().keyDown(Key::Escape));
+    rule.waitForIdle();
+    CHECK(!open.peek() && choice.peek() == "Ankara");
+}
+
+// An autocomplete: an editable anchor (PrimaryEditable) keeps the keyboard while the menu is open; the menu lets
+// presses through, one outside it dismissing it and still reaching what is there. Down and Up mark the items in the
+// order the menu shows them, Enter picks the marked one.
+TEST(exposed_dropdown_menu_autocomplete) {
+    auto open = mutableStateOf(false);
+    auto query = mutableStateOf(std::string());
+    int outside = 0;
+    const std::vector<std::string> cities = {"Adana", "Ankara", "Antalya", "Bursa"};
+    KompozTestRule rule([&] {
+        Column(Modifier().padding(20), [&] {
+            ExposedDropdownMenuBox(open.get(), [&](bool v) { open.set(v); }, Modifier(), [&] {
+                TextField(query.get(), [&](std::string v) { query.set(std::move(v)); open.set(true); },
+                          Modifier().fillMaxWidth().testTag("field").menuAnchor(ExposedDropdownMenuAnchorType::PrimaryEditable), label = "Şehir",
+                          singleLine = true);
+                ExposedDropdownMenu(open.get(), [&] { open.set(false); }, [&] {
+                    for (const std::string& city : cities)
+                        if (city.starts_with(query.get())) DropdownMenuItem([city] { Text(city); }, [&, city] { query.set(city); open.set(false); });
+                });
+            });
+            Spacer(Modifier().height(400));
+            Button([&] { ++outside; }, Modifier().testTag("dış"), [] { Text("Dışarıda"); });
+        });
+    }, {400, 800});
+    rule.onNodeWithTag("field").performTextInput("An");
+    CHECK(open.peek() && rule.onNodeWithText("Ankara").exists() && !rule.onNodeWithText("Adana").exists());
+    CHECK(rule.host().overlayCount() == 1);
+    int expanded = 0;  // (the menu doesn't take the input: the field is still there to accessibility services)
+    for (const SemanticsNode& s : rule.host().semanticsTree()) expanded += s.role == SemanticsRole::DropdownList && s.stateDescription == "Expanded";
+    CHECK(expanded == 1);
+    rule.host().textInput("t");
+    rule.waitForIdle();
+    CHECK(query.peek() == "Ant" && open.peek());
+    rule.host().textInput("x");  // no match: the menu is empty, Down marks nothing
+    rule.waitForIdle();
+    rule.host().keyDown(Key::Down);
+    rule.waitForIdle();
+    CHECK(query.peek() == "Antx");
+    rule.host().keyDown(Key::Backspace);
+    rule.host().keyDown(Key::Backspace);
+    rule.waitForIdle();
+    CHECK(query.peek() == "An" && rule.onNodeWithText("Antalya").exists());
+    rule.host().keyDown(Key::Up);  // from the end: Antalya
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    CHECK(query.peek() == "Antalya" && !open.peek());
+    // Typing again opens it; a press outside closes it and reaches the button there.
+    rule.host().textInput("!");
+    rule.waitForIdle();
+    rule.host().keyDown(Key::Backspace);
+    rule.waitForIdle();
+    CHECK(open.peek() && query.peek() == "Antalya");
+    rule.onNodeWithTag("dış").performClick();
+    CHECK(!open.peek() && outside == 1);
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

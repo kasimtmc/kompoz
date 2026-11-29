@@ -1809,6 +1809,9 @@ std::vector<KompozHost::Hit> KompozHost::hitTest(Offset position) {
     for (auto it = overlays_.rbegin(); it != overlays_.rend(); ++it) {
         LayoutNode* popup = it->first;
         if (popup->overlay->focusable) {
+            // (except on what it keeps open for, outside it: its anchor, which opens and closes it)
+            const auto& keeps = popup->overlay->keepsOpenAt;
+            if (!popup->bounds().contains(position) && keeps && keeps(position)) continue;
             collectHits(*popup, position, hits);
             return hits;
         }
@@ -1999,12 +2002,26 @@ void KompozHost::pointerDown(Offset p, int64_t time, int64_t pointerId, PointerT
     }
     if (LayoutNode* popup = inputOverlay()) {
         const OverlaySpec& spec = *popup->overlay;
-        if (!spec.fullScreen && spec.dismissOnOutsideClick && !popup->bounds().contains(p)) {
+        if (!spec.fullScreen && spec.dismissOnOutsideClick && !popup->bounds().contains(p) && !(spec.keepsOpenAt && spec.keepsOpenAt(p))) {
             swallowGesture_ = true;  // the press only closes the popup
             if (auto dismiss = spec.onDismissRequest) dismiss();
             requestRedraw();
             return;
         }
+    }
+    // Popups that let input through (above the top focusable one) are dismissed by a press outside
+    // them too, which then goes on to what is under it (Compose's PopupProperties(focusable = false)).
+    {
+        std::vector<std::function<void()>> dismissals;  // (called after: they run user code that may close popups)
+        for (auto it = overlays_.rbegin(); it != overlays_.rend(); ++it) {
+            const OverlaySpec& spec = *it->first->overlay;
+            if (spec.focusable) break;
+            if (!spec.fullScreen && spec.dismissOnOutsideClick && spec.onDismissRequest && !it->first->bounds().contains(p) &&
+                !(spec.keepsOpenAt && spec.keepsOpenAt(p)))
+                dismissals.push_back(spec.onDismissRequest);
+        }
+        for (auto& dismiss : dismissals) dismiss();
+        if (!dismissals.empty()) requestRedraw();
     }
     stopFling();  // touching a moving list stops it
     stopWheel();

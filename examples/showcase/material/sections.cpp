@@ -181,28 +181,40 @@ fun TooltipSection() {
 
 private val fruits = listOf("Elma", "Armut", "Kiraz", "Muz", "Çilek", "Karpuz", "Kayısı", "Şeftali", "Üzüm", "İncir", "Nar", "Ayva")
 
-// ExposedDropdownMenuBox: a read-only field that picks from a menu, and one that filters as you type.
+// ExposedDropdownMenuBox as Compose writes it: a read-only field that picks from a menu, and an
+// autocomplete that filters as you type (its arrow a second anchor; Down/Up and Enter pick with the
+// keyboard).
 @Kompozable
 fun DropdownSection() {
     var open by remember { mutableStateOf(false) }
     var fruit by remember { mutableStateOf("Elma") }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    val matches = fruits.filter { startsWithIgnoringCase(it, query) }
     Section("ExposedDropdownMenuBox") {
-        ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }, modifier = Modifier.fillMaxWidth()) {
-            TextField(value = fruit, onValueChange = { }, modifier = Modifier.fillMaxWidth(), label = "Meyve",
-                      trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, readOnly = true)
+        ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+            TextField(value = fruit, onValueChange = { }, label = "Meyve", readOnly = true,
+                      trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+                      modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
             ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                for (f in fruits) DropdownMenuItem(text = { Text(f) }, onClick = { fruit = f; open = false })
+                for (f in fruits) {
+                    DropdownMenuItem(text = { Text(f) }, onClick = { fruit = f; open = false },
+                                     contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding)
+                }
             }
         }
-        ExposedDropdownMenuBox(expanded = searching, onExpandedChange = { searching = it }, modifier = Modifier.fillMaxWidth()) {
-            OutlinedTextField(value = query, onValueChange = { query = it; searching = true }, modifier = Modifier.fillMaxWidth(),
-                              singleLine = true, label = "Meyve ara (yazdıkça süzülür)",
-                              trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(searching) })
-            ExposedDropdownMenu(expanded = searching, onDismissRequest = { searching = false }) {
-                for (f in fruits) {
-                    if (startsWithIgnoringCase(f, query)) DropdownMenuItem(text = { Text(f) }, onClick = { query = f; searching = false })
+        ExposedDropdownMenuBox(expanded = searching, onExpandedChange = { searching = it }) {
+            OutlinedTextField(value = query, onValueChange = { query = it; searching = true }, singleLine = true,
+                              label = "Meyve ara (yazdıkça süzülür, ↓ ↑ ve Enter ile seçilir)",
+                              trailingIcon = {
+                                  ExposedDropdownMenuDefaults.TrailingIcon(expanded = searching,
+                                      modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.SecondaryEditable))
+                              },
+                              modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).fillMaxWidth())
+            ExposedDropdownMenu(expanded = searching && matches.isNotEmpty(), onDismissRequest = { searching = false }) {
+                for (f in matches) {
+                    DropdownMenuItem(text = { Text(f) }, onClick = { query = f; searching = false },
+                                     contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding)
                 }
             }
         }

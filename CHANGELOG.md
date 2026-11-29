@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- **Autocomplete: ExposedDropdownMenuBox as Compose writes it now**: `Modifier.menuAnchor(ExposedDropdownMenuAnchorType)`
+  (`MenuAnchorType`; `PrimaryNotEditable`, `PrimaryEditable`, `SecondaryEditable`) and `exposedDropdownSize`; the menu
+  hangs from the anchor at its width (`matchAnchorWidth`), no taller than the room under or above it, with Compose's
+  `scrollState`, `shape`, `containerColor`, `tonalElevation`, `shadowElevation` and `border`; an editable anchor keeps
+  the keyboard while the menu lets presses through. While the anchor has the focus, Down and Up mark the menu's enabled
+  items, Enter picks, Escape closes. `ExposedDropdownMenuDefaults.TrailingIcon(expanded, modifier)` and
+  `ItemContentPadding`, `DropdownMenuItem(contentPadding = …)`, and `SemanticsRole::DropdownList` (a combo box to
+  AT-SPI and UI Automation, a Spinner to TalkBack). A popup that doesn't take the input (`PopupProperties(focusable =
+  false)`) is dismissed by a press outside it too, which still reaches what is there, as Compose's.
 - **Tray panels that stay, and take the keyboard on hover**: `WindowPopup(dismissOnFocusLoss = false)` keeps a popup
   window open as the keyboard focus goes to another window (a file dragged to it from a file manager), as Compose's
   `dismissOnClickOutside`; `focusOnHover = true` gives it the keyboard as the pointer comes over it (Wayland's layer

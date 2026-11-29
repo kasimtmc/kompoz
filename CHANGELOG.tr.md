@@ -4,6 +4,16 @@
 
 ## Yayımlanmadı
 
+- **Otomatik tamamlama: Compose'un bugünkü yazdığı gibi ExposedDropdownMenuBox**:
+  `Modifier.menuAnchor(ExposedDropdownMenuAnchorType)` (`MenuAnchorType`; `PrimaryNotEditable`, `PrimaryEditable`,
+  `SecondaryEditable`) ve `exposedDropdownSize`; menü çapadan onun genişliğinde (`matchAnchorWidth`) sarkar, altındaki ya
+  da üstündeki boşluktan uzun olmaz; Compose'un `scrollState`, `shape`, `containerColor`, `tonalElevation`,
+  `shadowElevation` ve `border`'ı ile. Düzenlenebilir çapa klavyeyi bırakmaz, menü dokunuşları geçirir. Çapa odaktayken
+  Aşağı ve Yukarı menünün etkin öğelerini işaretler, Enter seçer, Escape kapatır.
+  `ExposedDropdownMenuDefaults.TrailingIcon(expanded, modifier)` ve `ItemContentPadding`,
+  `DropdownMenuItem(contentPadding = …)` ve `SemanticsRole::DropdownList` (AT-SPI ve UI Automation için combo box,
+  TalkBack için Spinner). Girdiyi almayan bir açılır pencere (`PopupProperties(focusable = false)`) dışına bir
+  dokunuşla da kapanır, dokunuş yine oradakine ulaşır; Compose'daki gibi.
 - **Açık kalan ve üzerine gelince klavyeyi alan tepsi panelleri**: `WindowPopup(dismissOnFocusLoss = false)`, klavye
   odağı başka bir pencereye geçince açılır pencereyi açık tutar (dosya yöneticisinden ona dosya sürüklenirken), Compose'un
   `dismissOnClickOutside`'ı gibi; `focusOnHover = true`, işaretçi üzerine gelince klavyeyi ona verir (Wayland'in layer

@@ -1041,7 +1041,8 @@ private:
 FocusManager focusManager();  // inside a composition
 
 // What a node means to accessibility services (TalkBack) and tests: Modifier::semantics.
-enum class SemanticsRole { None, Button, Checkbox, Switch, RadioButton, Tab, Image, Slider };
+// DropdownList: a field or a button that opens a list to pick from (an exposed dropdown menu's anchor).
+enum class SemanticsRole { None, Button, Checkbox, Switch, RadioButton, Tab, Image, Slider, DropdownList };
 enum class ToggleableState { On, Off, Indeterminate };  // TriStateCheckbox, triStateToggleable
 // A value within a range (Compose's ProgressBarRangeInfo): a slider's or a progress bar's, with
 // `steps` values in between (0: any); Indeterminate: progress without a value.
@@ -1176,6 +1177,7 @@ struct SemanticsElement final : ModifierElement {
     }
 };
 class Modifier;
+enum class ExposedDropdownMenuAnchorType;  // (material.hpp)
 namespace detail {
 // All of a node's semantics modifiers as one (a toggleable's role and state with the
 // description given after it): descriptions joined, the first role, state and state
@@ -2133,6 +2135,16 @@ public:
     // A split pane's handle (splitpane.hpp): in its splitter's handle { }, what the user drags (and
     // focuses, and accessibility services set).
     Modifier markAsHandle() const;
+    // An exposed dropdown menu's anchor (material.hpp's ExposedDropdownMenuBox, Compose's
+    // ExposedDropdownMenuBoxScope.menuAnchor(type, enabled)): its menu hangs from it, at its width;
+    // a click on it opens or closes the menu (when enabled); the keyboard moves through the menu's
+    // items while the anchor has the focus. menuAnchor() is the editable-less form of Material 3
+    // before 1.3.
+    Modifier menuAnchor(ExposedDropdownMenuAnchorType type, bool enabled = true) const;
+    Modifier menuAnchor() const;
+    // A custom menu's size in an ExposedDropdownMenuBox (ExposedDropdownMenu applies it itself):
+    // the anchor's width (matchAnchorWidth), and no taller than the room under or above it.
+    Modifier exposedDropdownSize(bool matchAnchorWidth = true) const;
     // The resize cursor over it (Compose Multiplatform's SplitPane names).
     Modifier cursorForHorizontalResize() const { return pointerHoverIcon(Cursor::ResizeHorizontal); }
     Modifier cursorForVerticalResize() const { return pointerHoverIcon(Cursor::ResizeVertical); }
@@ -2574,9 +2586,13 @@ struct OverlaySpec {
     // Where a wrapping popup goes, given its anchor (the node it was composed in), in dp.
     std::function<Offset(const Rect& anchor, Size size, Size viewport)> position;
     std::function<void()> onDismissRequest;  // back / Escape and, if set, taps outside
+    // Taps outside it dismiss it (a focusable one's only that; one that isn't passes them on too).
     bool dismissOnOutsideClick = true;
     bool focusable = true;  // takes all input while on top; false: input passes through...
     bool touchable = false;  // ...except on its own interactive elements (text selection handles)
+    // Where a tap outside it doesn't dismiss it, in the window (dp): its anchor, which opens and
+    // closes it itself (an exposed dropdown menu's field).
+    std::function<bool(Offset)> keepsOpenAt;
 };
 
 namespace detail {

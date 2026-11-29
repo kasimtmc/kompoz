@@ -49,7 +49,7 @@ constexpr const char* kEventFocus = "org.a11y.atspi.Event.Focus";
 
 // AtspiRole
 enum : uint32_t {
-    RoleCheckBox = 7, RoleFrame = 23, RoleImage = 27, RoleLabel = 29, RolePageTab = 37, RolePanel = 39, RolePasswordText = 40,
+    RoleCheckBox = 7, RoleComboBox = 11, RoleFrame = 23, RoleImage = 27, RoleLabel = 29, RolePageTab = 37, RolePanel = 39, RolePasswordText = 40,
     RoleProgressBar = 42, RoleButton = 43, RoleRadioButton = 44, RoleScrollPane = 49, RoleSlider = 51, RoleApplication = 75,
     RoleEntry = 79, RoleHeading = 83, RoleSwitch = 130,
 };
@@ -71,6 +71,7 @@ uint32_t roleOf(const SemanticsNode& n) {
     case SemanticsRole::Tab: return RolePageTab;
     case SemanticsRole::Image: return RoleImage;
     case SemanticsRole::Slider: return n.settable ? RoleSlider : RoleProgressBar;
+    case SemanticsRole::DropdownList: return RoleComboBox;
     case SemanticsRole::None: break;
     }
     if (n.editable) return n.password ? RolePasswordText : RoleEntry;
@@ -84,6 +85,7 @@ uint32_t roleOf(const SemanticsNode& n) {
 const char* roleName(uint32_t role) {
     switch (role) {
     case RoleCheckBox: return "check box";
+    case RoleComboBox: return "combo box";
     case RoleFrame: return "frame";
     case RoleImage: return "image";
     case RoleLabel: return "label";

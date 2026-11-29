@@ -11,6 +11,8 @@
 #include <kompoz/nested_scroll.hpp>
 #include <kompoz/state.hpp>
 
+#include "menu_internal.hpp"
+
 #include <chrono>
 #include <cmath>
 
@@ -200,10 +202,8 @@ void detail::BasicAlertDialog(std::function<void()> onDismissRequest, const Modi
         properties);
 }
 
-namespace {
-
-// A menu's popup under its anchor, on a card or (expressive, with groups for cards) bare.
-void menuPopup(bool expanded, std::function<void()> onDismissRequest, const Content& content, const Modifier& modifier, bool card) {
+void detail::menuPopup(bool expanded, std::function<void()> onDismissRequest, const Content& content, const Modifier& modifier, bool card,
+                       const MenuPopupOptions& options) {
     // Its progress worked out here as it turns and gets there, read on the way as it is drawn.
     auto& kompozer = detail::Kompozer::require();
     int64_t now = kompozer.frameTimeNanos();
@@ -223,7 +223,9 @@ void menuPopup(bool expanded, std::function<void()> onDismissRequest, const Cont
     auto dismiss = rememberUpdatedState(std::move(onDismissRequest));
     OverlaySpec spec;
     bool rtl = LocalLayoutDirection.current() == LayoutDirection::Rtl;  // under the anchor's end edge
-    spec.position = [insets, rtl](const Rect& anchor, Size size, Size viewport) {
+    spec.position = [insets, rtl, hangsFrom = options.anchor](const Rect& composedIn, Size size, Size viewport) {
+        std::optional<Rect> given = hangsFrom ? hangsFrom() : std::nullopt;
+        const Rect& anchor = given ? *given : composedIn;
         float top = insets.top + 8, bottom = viewport.height - insets.bottom - 8;
         float x = std::clamp(rtl ? anchor.right() - size.width : anchor.x, 8.f, std::max(8.f, viewport.width - size.width - 8));
         float y = anchor.bottom();
@@ -234,7 +236,9 @@ void menuPopup(bool expanded, std::function<void()> onDismissRequest, const Cont
         spec.onDismissRequest = [dismiss] {
             if (dismiss.get()) dismiss.get()();
         };
-    spec.focusable = expanded;  // while closing, input goes to what is below
+    spec.focusable = expanded && options.focusable;  // while closing, input goes to what is below
+    spec.touchable = expanded && !options.focusable;  // (not focusable: its items still take presses)
+    spec.keepsOpenAt = options.keepsOpenAt;
     Popup(std::move(spec), [&] {
         KompozitionLocalProvider({LocalContentColor.provides(cs.onSurface)}, [&] {
             float s = 0.8f + 0.2f * p;
@@ -247,7 +251,16 @@ void menuPopup(bool expanded, std::function<void()> onDismissRequest, const Cont
                                             float now = progress();
                                             l.scaleX = l.scaleY = 0.8f + 0.2f * now, l.alpha = now, l.transformOrigin = {0, 0};
                                         });
-                    node.modifier = card ? m.shadow(3, 4).background(cs.surfaceContainer, 4).then(modifier).padding(0, 8) : m.then(modifier);
+                    if (card) {  // (MenuDefaults: extraSmall's 4 dp, surfaceContainer, 3 dp of shadow)
+                        Shape shape = options.shape.value_or(RoundedCornerShape(4));
+                        Color color = options.containerColor.value_or(cs.surfaceContainer);
+                        if (options.tonalElevation > 0 && color == cs.surface) color = cs.surfaceColorAtElevation(options.tonalElevation);
+                        m = m.shadow(options.shadowElevation, shape).background(color, shape);
+                        if (options.border) m = m.border(*options.border, shape);
+                        node.modifier = m.then(modifier).padding(0, 8);
+                    } else {
+                        node.modifier = m.then(modifier);
+                    }
                     node.measurePolicy = menuPolicy;
                     node.drawContent = {};
                 },
@@ -256,13 +269,16 @@ void menuPopup(bool expanded, std::function<void()> onDismissRequest, const Cont
     });
 }
 
+namespace {
+
 // An item's row: the text with its supporting line, between the icons.
 void menuItem(const Modifier& modifier, Color textColor, Color iconColor, const Content& text, const Content& leading,
               const MenuItemOptions& options) {
     const ColorScheme& cs = colorScheme();
     const Typography& t = typography();
     float vertical = options.supportingText ? 8.f : 0.f;
-    detail::Row(modifier.heightIn(48).padding(12, vertical), {.horizontalArrangement = Arrangement::spacedBy(12), .verticalAlignment = Alignment::CenterVertically},
+    PaddingValues padding = options.contentPadding.value_or(PaddingValues{12, vertical, 12, vertical});
+    detail::Row(modifier.heightIn(48).padding(padding), {.horizontalArrangement = Arrangement::spacedBy(12), .verticalAlignment = Alignment::CenterVertically},
         [&] {
             provide(iconColor, t.labelLarge, leading);
             detail::Column(Modifier().weight(1), [&] {
@@ -292,13 +308,13 @@ void markedItem(bool marked, const std::function<Modifier(const Modifier&)>& int
 void detail::DropdownMenu(bool expanded, std::function<void()> onDismissRequest, const Content& content,
                   const Modifier& modifier, CallSite site) {
     KompozableScope scope(site);
-    menuPopup(expanded, std::move(onDismissRequest), content, modifier, true);
+    detail::menuPopup(expanded, std::move(onDismissRequest), content, modifier, true);
 }
 
 void detail::DropdownMenuPopup(bool expanded, std::function<void()> onDismissRequest, const Content& content, const Modifier& modifier,
                        CallSite site) {
     KompozableScope scope(site);
-    menuPopup(expanded, std::move(onDismissRequest), content, modifier, false);
+    detail::menuPopup(expanded, std::move(onDismissRequest), content, modifier, false);
 }
 
 void detail::DropdownMenuGroup(const Shape& shape, const Content& content, const Modifier& modifier, CallSite site) {
@@ -325,14 +341,17 @@ void detail::DropdownMenuItem(bool checked, std::function<void(bool)> onCheckedC
                       CallSite site) {
     KompozableScope scope(site);
     markedItem(checked, [&](const Modifier& m) {
-        return m.toggleable(checked, std::move(onCheckedChange), SemanticsRole::Checkbox, {.enabled = options.enabled});
+        std::function<void()> pick = [onCheckedChange, checked] { if (onCheckedChange) onCheckedChange(!checked); };
+        return detail::exposedMenuItem(m, std::move(pick), options.enabled)
+            .toggleable(checked, std::move(onCheckedChange), SemanticsRole::Checkbox, {.enabled = options.enabled});
     }, text, options);
 }
 
 void detail::DropdownMenuItem(bool selected, std::function<void()> onClick, const Content& text, const MenuItemOptions& options, CallSite site) {
     KompozableScope scope(site);
     markedItem(selected, [&](const Modifier& m) {
-        return m.selectable(selected, std::move(onClick), SemanticsRole::RadioButton, {.enabled = options.enabled});
+        return detail::exposedMenuItem(m, onClick, options.enabled)
+            .selectable(selected, std::move(onClick), SemanticsRole::RadioButton, {.enabled = options.enabled});
     }, text, options);
 }
 
@@ -342,6 +361,7 @@ void detail::DropdownMenuItem(const Content& text, std::function<void()> onClick
     Color textColor = options.enabled ? cs.onSurface : cs.onSurface.copy(0.38f);
     Color iconColor = options.enabled ? cs.onSurfaceVariant : cs.onSurface.copy(0.38f);
     Modifier m = options.shape ? Modifier().padding(4, 0).clip(*options.shape) : Modifier();  // in a group: inset, shaped
+    m = detail::exposedMenuItem(m, onClick, options.enabled);  // (in an exposed dropdown menu: the keyboard's to mark)
     menuItem(m.clickable(std::move(onClick), options.enabled), textColor, iconColor, text, options.leadingIcon, options);
 }
 

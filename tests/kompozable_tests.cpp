@@ -3195,6 +3195,54 @@ TEST(tray_panel_that_stays_and_takes_the_keyboard_on_hover) {
     CHECK(WindowPopup{}.dismissOnFocusLoss && !WindowPopup{}.focusOnHover);  // (as before: closed as the focus goes, no hover)
 }
 
+// An autocomplete as Compose writes it: ExposedDropdownMenuBox's field marked menuAnchor(PrimaryEditable), its arrow a
+// SecondaryEditable anchor, the menu at the field's width with ExposedDropdownMenuDefaults' item padding.
+@Kompozable
+fun CityAutocomplete() {
+    val cities = listOf("Adana", "Ankara", "Antalya", "Bursa")
+    var expanded by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    val matches = cities.filter { it.startsWith(text) }
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        TextField(
+            value = text,
+            onValueChange = { text = it; expanded = true },
+            singleLine = true,
+            label = { Text("Şehir") },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(
+                    expanded = expanded,
+                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.SecondaryEditable).testTag("ok"))
+            },
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth().testTag("alan"),
+        )
+        ExposedDropdownMenu(expanded = expanded && matches.isNotEmpty(), onDismissRequest = { expanded = false }, matchAnchorWidth = true) {
+            matches.forEach { city ->
+                DropdownMenuItem(
+                    text = { Text(city) },
+                    onClick = { text = city; expanded = false },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
+        }
+    }
+}
+
+TEST(autocomplete_as_compose_writes_it) {
+    KompozTestRule rule([] { CityAutocomplete(); }, {400, 800});
+    rule.onNodeWithTag("alan").performTextInput("An");
+    CHECK(rule.onNodeWithText("Ankara").exists() && rule.onNodeWithText("Antalya").exists() && !rule.onNodeWithText("Adana").exists());
+    rule.host().keyDown(Key::Down);  // Ankara marked, Enter picks it
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    CHECK(!rule.onNodeWithText("Antalya").exists() && rule.onNodeWithText("Ankara").exists());  // (in the field)
+    rule.onNodeWithTag("ok").performClick();  // the arrow opens the menu (only Ankara matches "Ankara")
+    CHECK(rule.host().overlayCount() == 1 && !rule.onNodeWithText("Antalya").exists());
+    rule.onNodeWithTag("ok").performClick();  // and closes it
+    rule.waitForIdle();
+    CHECK(rule.host().overlayCount() == 0);
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

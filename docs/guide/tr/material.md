@@ -233,13 +233,51 @@ fun DeleteButton(onDelete: () -> Unit) {
 | `AlertDialog`, `BasicAlertDialog`, `Dialog` | Bir karar ister. |
 | `ModalBottomSheet` | Alttan kayarak açılan, aşağı sürüklenerek kapatılan içerik. |
 | `DropdownMenu` + `DropdownMenuItem` | Onu açan öğeye bağlı bir menü. |
-| `ExposedDropdownMenuBox` | Seçeneklerden oluşan bir menüsü olan metin alanı. |
+| `ExposedDropdownMenuBox` | Seçeneklerden oluşan bir menüsü olan metin alanı; otomatik tamamlama (aşağıda). |
 | `DatePicker`, `DateRangePicker`, `TimePicker`, `TimeInput` | Tek başına ya da `DatePickerDialog` / `TimePickerDialog` içinde tarihler ve saatler. |
 | `TooltipBox` + `PlainTooltip` / `RichTooltip` | Uzun basınca ya da üzerine gelince bir ipucu. |
 
+### Otomatik tamamlama
+
+`ExposedDropdownMenuBox`, Compose'un otomatik tamamlamasıdır da: kullanıcının yazdığı, `Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable)` ile işaretlenmiş bir alan, menüsü açıkken klavyeyi bırakmaz; menü de eşleşenleri gösterir. Alanın oku, menüyü açıp kapatan ayrı bir çapa olabilir (`SecondaryEditable`). Alan odaktayken Aşağı ve Yukarı menünün etkin öğeleri arasında gezer (Aşağı menüyü açar), Enter işaretli olanı seçer, Escape menüyü kapatır; dışarıya bir tıklama menüyü kapatır ve yine oradakine ulaşır. Salt okunur bir alan (`PrimaryNotEditable`) Enter ya da Boşluk ile de açılır.
+
+```kotlin
+@Kompozable
+fun CityField(cities: List<String>) {
+    var expanded by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    val matches = cities.filter { it.startsWith(text) }
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        TextField(
+            value = text,
+            onValueChange = { text = it; expanded = true },
+            singleLine = true,
+            label = { Text("Şehir") },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(
+                    expanded = expanded,
+                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.SecondaryEditable))
+            },
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).fillMaxWidth(),
+        )
+        ExposedDropdownMenu(expanded = expanded && matches.isNotEmpty(), onDismissRequest = { expanded = false }) {
+            matches.forEach { city ->
+                DropdownMenuItem(
+                    text = { Text(city) },
+                    onClick = { text = city; expanded = false },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
+        }
+    }
+}
+```
+
+Menü çapadan, onun genişliğinde sarkar (`matchAnchorWidth = false`: öğeleri kadar geniş) ve altındaki ya da üstündeki boşluktan uzun olmaz; `scrollState`, `shape`, `containerColor`, `tonalElevation`, `shadowElevation` ve `border` Compose'dakilerdir. Erişilebilirlik hizmetlerine çapa, açık ya da kapalı bir açılır liste (combo box) olarak görünür.
+
 ### Popup'lar
 
-`Popup`, diyalogların ve menülerin üzerine kurulduğu yapı taşıdır: her şeyin üstünde, bağlı olduğu düğüme (içinde kompoze edildiği) göre yerleştirilen içerik. Compose'daki gibi `alignment` ve `offset` ya da kendi `PopupPositionProvider`'ınızı, geri, Escape ve dışarı tıklamalar için `onDismissRequest`'i ve `PopupProperties`'i alır (`focusable = false` dışındaki girdiyi geçirir):
+`Popup`, diyalogların ve menülerin üzerine kurulduğu yapı taşıdır: her şeyin üstünde, bağlı olduğu düğüme (içinde kompoze edildiği) göre yerleştirilen içerik. Compose'daki gibi `alignment` ve `offset` ya da kendi `PopupPositionProvider`'ınızı, geri, Escape ve dışarı tıklamalar için `onDismissRequest`'i ve `PopupProperties`'i alır (`focusable = false` dışındaki girdiyi geçirir; `dismissOnClickOutside = false` değilse dışarıya bir tıklama yine `onDismissRequest`'i çağırır):
 
 ```kotlin
 @Kompozable

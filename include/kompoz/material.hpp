@@ -3587,6 +3587,8 @@ struct MenuItemOptions {
     // a checked or selected item's text (a check by default).
     std::optional<Shape> shape;
     Content checkedLeadingIcon;
+    // Around the row (Compose's contentPadding; MenuDefaults' 12 dp at the sides by default).
+    std::optional<PaddingValues> contentPadding;
 };
 
 // M3 Expressive menus (Compose's DropdownMenuPopup and DropdownMenuGroup): the popup has no card
@@ -3651,6 +3653,7 @@ struct DropdownMenuItemImpl {
         P::template set<names::SupportingText>(options.supportingText, args...);
         P::template set<names::Shape>(options.shape, args...);
         P::template set<names::CheckedLeadingIcon>(options.checkedLeadingIcon, args...);
+        P::template set<names::ContentPadding>(options.contentPadding, args...);
         return options;
     }
     // Which form: (text, onClick), on or off (checked, onCheckedChange, text), one of several
@@ -3667,18 +3670,18 @@ struct DropdownMenuItemImpl {
     template <class... A>
     static void call(CallSite site, A&&... args) {
         if constexpr (form<A...>() == 0) {
-            using P = Params<names::Text, names::OnClick, names::LeadingIcon, names::TrailingIcon, names::Enabled, names::SupportingText, names::Shape, names::CheckedLeadingIcon>;
+            using P = Params<names::Text, names::OnClick, names::LeadingIcon, names::TrailingIcon, names::Enabled, names::SupportingText, names::Shape, names::CheckedLeadingIcon, names::ContentPadding>;
             static_assert(P::check<A...>());
             static_assert(P::given<names::Text, A...>() && P::given<names::OnClick, A...>(), "kompoz: DropdownMenuItem takes a text and an onClick");
             DropdownMenuItem(P::get<names::Text>(Content{}, args...), P::get<names::OnClick>(std::function<void()>{}, args...), options<P>(args...), site);
         } else if constexpr (form<A...>() == 1) {
-            using P = Params<names::Checked, names::OnCheckedChange, names::Text, names::LeadingIcon, names::TrailingIcon, names::Enabled, names::SupportingText, names::Shape, names::CheckedLeadingIcon>;
+            using P = Params<names::Checked, names::OnCheckedChange, names::Text, names::LeadingIcon, names::TrailingIcon, names::Enabled, names::SupportingText, names::Shape, names::CheckedLeadingIcon, names::ContentPadding>;
             static_assert(P::check<A...>());
             static_assert(P::given<names::Text, A...>(), "kompoz: DropdownMenuItem takes a text");
             DropdownMenuItem(bool(P::arg<names::Checked>(args...)), std::function<void(bool)>(P::arg<names::OnCheckedChange>(args...)),
                              P::get<names::Text>(Content{}, args...), options<P>(args...), site);
         } else {
-            using P = Params<names::Selected, names::OnClick, names::Text, names::LeadingIcon, names::TrailingIcon, names::Enabled, names::SupportingText, names::Shape, names::CheckedLeadingIcon>;
+            using P = Params<names::Selected, names::OnClick, names::Text, names::LeadingIcon, names::TrailingIcon, names::Enabled, names::SupportingText, names::Shape, names::CheckedLeadingIcon, names::ContentPadding>;
             static_assert(P::check<A...>());
             static_assert(P::given<names::Text, A...>(), "kompoz: DropdownMenuItem takes a text");
             DropdownMenuItem(bool(P::arg<names::Selected>(args...)), std::function<void()>(P::arg<names::OnClick>(args...)), P::get<names::Text>(Content{}, args...),
@@ -3689,15 +3692,29 @@ struct DropdownMenuItemImpl {
 } // namespace detail
 inline constexpr Composable<detail::DropdownMenuItemImpl> DropdownMenuItem;
 
-// A menu that belongs to a text field (Compose's ExposedDropdownMenuBox): a tap on the field
-// opens and closes it, and the menu opens under the field (or above it) at its width.
-//   ExposedDropdownMenuBox(open.get(), [open](bool v) { open.set(v); }, Modifier(), [=] {
-//       TextField(choice, nullptr, Modifier().fillMaxWidth(),
-//                 label = "Şehir", trailingIcon = [&] { ExposedDropdownMenuDefaults::TrailingIcon(open.get()); },
-//                 readOnly = true);
-//       ExposedDropdownMenu(open.get(), [open] { open.set(false); }, [=] { DropdownMenuItem(...); });
-//   });
-// An editable field works too: it filters as the user types, keeping the menu open.
+// What an exposed dropdown menu hangs from (Compose's ExposedDropdownMenuAnchorType, its
+// Modifier.menuAnchor's type). PrimaryNotEditable: a read-only field or a button, the menu picks
+// its value; PrimaryEditable: a field the user types in (an autocomplete), which keeps the
+// keyboard while the menu is open, the menu's clicks and the field's own both going through;
+// SecondaryEditable: an icon in such a field that opens and closes the menu.
+enum class ExposedDropdownMenuAnchorType { PrimaryNotEditable, PrimaryEditable, SecondaryEditable };
+using MenuAnchorType = ExposedDropdownMenuAnchorType;  // (Material 3 1.3's name)
+
+// A menu that belongs to a text field (Compose's ExposedDropdownMenuBox): the field (or a button)
+// marked Modifier.menuAnchor(type) opens and closes it as it is clicked, and the menu opens under
+// it (or above it) at its width. Kotlin, as Compose writes it:
+//   ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+//       TextField(value = city, onValueChange = { }, readOnly = true, label = { Text("Şehir") },
+//                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+//                 modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable))
+//       ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+//           cities.forEach { c -> DropdownMenuItem(text = { Text(c) }, onClick = { city = c; open = false }) }
+//       }
+//   }
+// An autocomplete: an editable field (PrimaryEditable) that filters the items as the user types.
+// While the anchor has the keyboard, Down and Up move through the menu's enabled items (Down
+// opening it), Enter picks the one marked, Escape closes it. Without a menuAnchor (Kompoz before
+// it), a click anywhere in the box opens and closes it.
 namespace detail {
 void ExposedDropdownMenuBox(bool expanded, std::function<void(bool)> onExpandedChange, const Modifier& modifier,
                             const Content& content, CallSite site = CallSite::current());
@@ -3714,26 +3731,60 @@ struct ExposedDropdownMenuBoxImpl {
 };
 } // namespace detail
 inline constexpr Composable<detail::ExposedDropdownMenuBoxImpl> ExposedDropdownMenuBox;
-// The box's menu: scrolls when its items don't fit in about half the window.
+// The box's menu (Compose's ExposedDropdownMenuBoxScope.ExposedDropdownMenu): at the anchor's
+// width (matchAnchorWidth), scrolling (scrollState) when its items don't fit in the room under
+// or above the anchor; MenuDefaults' shape, colors and elevations unless given.
+struct ExposedDropdownMenuStyle {
+    std::optional<ScrollState> scrollState;
+    bool matchAnchorWidth = true;
+    std::optional<Shape> shape;
+    std::optional<Color> containerColor;
+    float tonalElevation = 0, shadowElevation = 3;
+    std::optional<BorderStroke> border;
+};
 namespace detail {
 void ExposedDropdownMenu(bool expanded, std::function<void()> onDismissRequest, const Content& content,
-                         const Modifier& modifier = {}, CallSite site = CallSite::current());
+                         const Modifier& modifier = {}, const ExposedDropdownMenuStyle& style = {}, CallSite site = CallSite::current());
 struct ExposedDropdownMenuImpl {
-    using P = Params<names::Expanded, names::OnDismissRequest, names::Modifier, Block>;
+    using P = Params<names::Expanded, names::OnDismissRequest, names::Modifier, names::ScrollState, names::MatchAnchorWidth, names::Shape,
+                     names::ContainerColor, names::TonalElevation, names::ShadowElevation, names::Border, Block>;
     template <class... A>
     static void call(CallSite site, A&&... args) {
         static_assert(P::check<A...>());
         bool expanded = P::arg<names::Expanded>(args...);
         std::function<void()> onDismissRequest = P::arg<names::OnDismissRequest>(args...);
         static_assert(P::blockGiven<A...>(), "kompoz: ExposedDropdownMenu takes a block: its content");
-        ExposedDropdownMenu(expanded, std::move(onDismissRequest), P::block(std::forward<A>(args)...), P::get<names::Modifier>(Modifier{}, args...), site);
+        ExposedDropdownMenuStyle style;
+        if constexpr (P::given<names::ScrollState, A...>()) style.scrollState = ScrollState(P::arg<names::ScrollState>(args...));
+        style.matchAnchorWidth = P::get<names::MatchAnchorWidth>(true, args...);
+        if constexpr (P::given<names::Shape, A...>()) style.shape = Shape(P::arg<names::Shape>(args...));
+        if constexpr (P::given<names::ContainerColor, A...>()) style.containerColor = Color(P::arg<names::ContainerColor>(args...));
+        style.tonalElevation = float(P::get<names::TonalElevation>(0.f, args...));
+        style.shadowElevation = float(P::get<names::ShadowElevation>(3.f, args...));
+        if constexpr (P::given<names::Border, A...>()) style.border = std::optional<BorderStroke>(P::arg<names::Border>(args...));
+        ExposedDropdownMenu(expanded, std::move(onDismissRequest), P::block(std::forward<A>(args)...), P::get<names::Modifier>(Modifier{}, args...),
+                            style, site);
     }
 };
 } // namespace detail
 inline constexpr Composable<detail::ExposedDropdownMenuImpl> ExposedDropdownMenu;
+namespace detail {
+void ExposedDropdownTrailingIcon(bool expanded, const Modifier& modifier, CallSite site);
+struct ExposedDropdownTrailingIconImpl {
+    using P = Params<names::Expanded, names::Modifier>;
+    template <class... A>
+    static void call(CallSite site, A&&... args) {
+        static_assert(P::check<A...>());
+        ExposedDropdownTrailingIcon(bool(P::arg<names::Expanded>(args...)), P::get<names::Modifier>(Modifier{}, args...), site);
+    }
+};
+} // namespace detail
 namespace ExposedDropdownMenuDefaults {
-// The arrow at the end of the field, turned up while the menu is open.
-void TrailingIcon(bool expanded, CallSite site = CallSite::current());
+// The arrow at the end of the field, turned up while the menu is open: TrailingIcon(expanded,
+// modifier) (a SecondaryEditable menuAnchor in its modifier: the arrow opens and closes the menu).
+inline constexpr Composable<detail::ExposedDropdownTrailingIconImpl> TrailingIcon;
+// An item's padding in the menu (Compose's ItemContentPadding: 16 dp on each side).
+inline const PaddingValues ItemContentPadding{16, 0, 16, 0};
 } // namespace ExposedDropdownMenuDefaults
 
 enum class SheetValue { Hidden, Expanded, PartiallyExpanded };
