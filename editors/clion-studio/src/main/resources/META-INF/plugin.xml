@@ -9,8 +9,9 @@
         In such a file the IDE's own C++ highlighting is turned off (it would read the Kotlin as broken C++);
         kompozc's errors, and the C++ compiler's on the translation, show on their own lines, and clangd's
         answers in the C++ around the Kotlin.
-        <p>kompozc is found in Settings, Tools, Kompoz, else in <code>KOMPOZC</code>, built in the project, or on
-        <code>PATH</code>. The setup guide: <a href="https://kasimtmc.github.io/kompoz/en/tools.html">Kompoz's tools</a>.</p>
+        <p>kompozc is found in Settings, Tools, Kompoz, else in <code>KOMPOZC</code>, built in the project (the newest, in
+        <code>build*/</code>, <code>cmake-build-*/</code> or <code>out/</code>), or on <code>PATH</code>; without one, a
+        notification says what to do. The setup guide: <a href="https://kasimtmc.github.io/kompoz/en/tools.html">Kompoz's tools</a>.</p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
@@ -20,6 +21,7 @@
         <platform.lsp.integrationProvider implementation="com.plyg.kompoz.KompozLspIntegrationProvider"/>
         <applicationConfigurable parentId="tools" instance="com.plyg.kompoz.KompozConfigurable" id="com.plyg.kompoz.settings"
                                  displayName="Kompoz"/>
+        <notificationGroup id="Kompoz" displayType="BALLOON"/>
     </extensions>
 
     <projectListeners>

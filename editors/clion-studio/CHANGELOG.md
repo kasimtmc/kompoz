@@ -1,5 +1,15 @@
 # Changes
 
+## 0.3.1
+
+- kompozc not found is said in a notification, with the way to the setting, and nothing is started (the IDE reported an
+  error as it couldn't start `kompozc`); the next file with Kotlin code opened, after kompozc is built, looks again. One
+  set in the settings or in `KOMPOZC` that isn't there is said so, not started.
+- kompozc built in the project is found in more places: `build-*/` and `out/` as well, one or two directories down in
+  them (CMake presets' `build/<preset>`, `out/build/<preset>`), and Kompoz's own in a project that takes Kompoz with
+  FetchContent (`_deps/kompoz-build/compiler/kompozc`).
+- kompozc on `PATH` is looked for on the user's shell's `PATH`, which an IDE started from the desktop doesn't have.
+
 ## 0.3.0
 
 - Android Studio too: the plugin takes the IDEs from the 2026.2 line on (Android Studio and CLion 2026.2 and later),

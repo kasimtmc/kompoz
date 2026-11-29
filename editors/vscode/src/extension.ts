@@ -11,6 +11,7 @@ import { findKompozc, serverArguments } from "./kompozc";
 
 const language = "kompoz-cpp";
 let client: LanguageClient | undefined;
+let toldMissing = false;  // (kompozc not found: said once a window is open)
 let output: vscode.OutputChannel;
 const pending = new Map<string, NodeJS.Timeout>();  // a document's check after its edits, by URI
 
@@ -64,6 +65,21 @@ async function start(): Promise<void> {
         folders: (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
         windows: process.platform === "win32",
     });
+    if (!kompozc) {
+        // (not started: the next file opened, after kompozc is built, looks again)
+        output.appendLine("no kompozc found");
+        if (toldMissing) return;
+        toldMissing = true;
+        const choice = await vscode.window.showWarningMessage(
+            "Kompoz: kompozc not found. Kompoz's language server, kompozc --lsp, is needed for the Kotlin code in C++ " +
+                "sources. Build the kompozc target (it lands in build*/, cmake-build-*/ or out/ .../compiler/kompozc) or " +
+                "install Kompoz, then open the file again; or set kompoz.kompozcPath (where one is set there or in KOMPOZC, " +
+                "it isn't there or isn't a program).",
+            "Settings",
+        );
+        if (choice) void vscode.commands.executeCommand("workbench.action.openSettings", "kompoz.kompozcPath");
+        return;
+    }
     const args = serverArguments(settings.get<string>("clangdPath", ""), settings.get<string[]>("clangdArguments", []));
     output.appendLine(`starting ${kompozc} ${args.join(" ")}`);
     const server: ServerOptions = { command: kompozc, args, options: { cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath } };

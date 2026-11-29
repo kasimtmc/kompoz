@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **Editor extensions 0.3.1**: where there is no kompozc, a notification says so, with the way to the setting, and
+  nothing is started (CLion reported an IDE error as it couldn't start `kompozc`); kompozc built in the project is
+  found in more places (`build-*/`, `out/`, CMake presets' directories under them, and Kompoz's own under FetchContent's
+  `_deps/kompoz-build/`), and the JetBrains plugin looks on the user's shell's `PATH`. CI pins the Plugin Verifier's
+  version (asking JetBrains for the newest on each run failed the job now and then).
 - **Getting started on Linux**: `scripts/kompoz-install-en.sh` (Turkish: `-tr.sh`), which also runs straight from
   GitHub, installs the packages Kompoz needs from the distribution's repositories (pacman, apt, dnf), downloads
   Kompoz, builds it, opens its showcase and installs it for your own projects; `scripts/kompoz-new-en.sh` (`-tr.sh`)

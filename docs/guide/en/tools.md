@@ -18,7 +18,7 @@ It finds the build by the `compile_commands.json` and `kompozc_commands.json` th
 cd editors/vscode && npm ci && npm run package
 ```
 
-It finds kompozc as the CLion and Android Studio plugin does (below): the `kompoz.kompozcPath` setting, `KOMPOZC`, built in the workspace, or on `PATH`. `kompoz.clangdPath` and `kompoz.clangdArguments` are for the clangd behind it; **Kompoz: Restart kompozc --lsp** starts it again after a rebuild.
+It finds kompozc as the CLion and Android Studio plugin does (below): the `kompoz.kompozcPath` setting, `KOMPOZC`, built in the workspace, or on `PATH`, and says so where there is none. `kompoz.clangdPath` and `kompoz.clangdArguments` are for the clangd behind it; **Kompoz: Restart kompozc --lsp** starts it again after a rebuild.
 
 **Kate**: Kate has no extension store; `kompozc --kate` sets it up, once:
 
@@ -34,7 +34,7 @@ It installs Kate's highlighting for "Kompoz C++" (`.cpp`, `.cc` and `.cxx` files
 cd editors/clion-studio && JAVA_HOME=/path/to/clion/jbr ./gradlew buildPlugin -PidePath=/path/to/clion
 ```
 
-The plugin is offered for the other JetBrains IDEs with language server support too (Rider, IntelliJ IDEA, ...); it has been tried in CLion and Android Studio. It finds kompozc in Settings, Tools, Kompoz, or else in `KOMPOZC`, or else built in the project (`build/` or `cmake-build-*/compiler/kompozc`), or else on `PATH`.
+The plugin is offered for the other JetBrains IDEs with language server support too (Rider, IntelliJ IDEA, ...); it has been tried in CLion and Android Studio. It finds kompozc in Settings, Tools, Kompoz, or else in `KOMPOZC`, or else built in the project, or else on `PATH` (the user's shell's, also for an IDE started from the desktop). Built in the project is the newest `compiler/kompozc` in a build directory at its root (`build`, `build-*`, CLion's `cmake-build-*`, `out`) or one or two directories down in it (a CMake preset's `build/<preset>` or `out/build/<preset>`), and in a project that takes Kompoz with FetchContent, Kompoz's own (`_deps/kompoz-build/compiler/kompozc`). Where there is none, or the one set isn't there, a notification says so, with the way to the setting; build kompozc and open the file again.
 
 ## Previews
 

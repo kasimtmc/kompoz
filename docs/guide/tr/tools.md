@@ -18,7 +18,7 @@ Derlemeyi, `kompozable` kullanan bir CMake derlemesinin yazdığı `compile_comm
 cd editors/vscode && npm ci && npm run package
 ```
 
-kompozc'yu CLion ve Android Studio eklentisi gibi bulur (aşağıda): `kompoz.kompozcPath` ayarı, `KOMPOZC`, çalışma alanında derlenmiş olanı ya da `PATH`'teki. `kompoz.clangdPath` ve `kompoz.clangdArguments` arkasındaki clangd içindir; **Kompoz: Restart kompozc --lsp** yeniden derlemeden sonra onu yeniden başlatır.
+kompozc'yu CLion ve Android Studio eklentisi gibi bulur (aşağıda): `kompoz.kompozcPath` ayarı, `KOMPOZC`, çalışma alanında derlenmiş olanı ya da `PATH`'teki; hiçbiri yoksa bunu söyler. `kompoz.clangdPath` ve `kompoz.clangdArguments` arkasındaki clangd içindir; **Kompoz: Restart kompozc --lsp** yeniden derlemeden sonra onu yeniden başlatır.
 
 **Kate**: Kate'in eklenti mağazası yoktur; `kompozc --kate` onu bir kez hazırlar:
 
@@ -34,7 +34,7 @@ Kate'e "Kompoz C++" vurgulamasını kurar (`.cpp`, `.cc` ve `.cxx` dosyaları: K
 cd editors/clion-studio && JAVA_HOME=/yol/clion/jbr ./gradlew buildPlugin -PidePath=/yol/clion
 ```
 
-Eklenti dil sunucusu desteği olan öteki JetBrains editörleri (Rider, IntelliJ IDEA, ...) için de sunulur; CLion'da ve Android Studio'da denenmiştir. kompozc'yi Ayarlar, Araçlar, Kompoz'da; yoksa `KOMPOZC`'de; yoksa projede derlenmişini (`build/` ya da `cmake-build-*/compiler/kompozc`); yoksa `PATH`'te bulur.
+Eklenti dil sunucusu desteği olan öteki JetBrains editörleri (Rider, IntelliJ IDEA, ...) için de sunulur; CLion'da ve Android Studio'da denenmiştir. kompozc'yi Ayarlar, Araçlar, Kompoz'da; yoksa `KOMPOZC`'de; yoksa projede derlenmişini; yoksa `PATH`'te (kullanıcının kabuğununkinde, masaüstünden başlatılan bir editör için de) bulur. Projede derlenmiş olan, kökündeki bir derleme dizinindeki (`build`, `build-*`, CLion'un `cmake-build-*`'ı, `out`) ya da onun bir iki dizin altındaki (bir CMake preset'inin `build/<preset>`'i ya da `out/build/<preset>`'i) en yeni `compiler/kompozc`'dir; Kompoz'u FetchContent ile alan bir projede de Kompoz'un kendisininki (`_deps/kompoz-build/compiler/kompozc`). Hiçbiri yoksa ya da ayarlanan orada değilse bir bildirim bunu ayara giden yolla birlikte söyler; kompozc'yi derleyip dosyayı yeniden açın.
 
 ## Önizlemeler
 

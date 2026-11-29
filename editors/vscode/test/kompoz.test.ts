@@ -18,26 +18,38 @@ test("C++ sources with Kotlin declarations are told from plain C++", () => {
     assert.ok(!hasKotlin("class Value { int v; };\nstruct object_ref {};\n// @Kompozable in a comment\n"));
 });
 
-test("kompozc is the setting's, else KOMPOZC's, else the newest built in the workspace, else on PATH", () => {
+test("kompozc is the setting's, else KOMPOZC's, else the newest built in the workspace, else on PATH, else none", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "kompoz-vscode-"));
     try {
-        const where = { setting: "", env: {}, folders: [root], windows: false };
-        assert.equal(findKompozc(where), "kompozc");
-        assert.equal(findKompozc({ ...where, windows: true }), "kompozc.exe");
-        const built = (dir: string, seconds: number) => {
-            fs.mkdirSync(path.join(root, dir, "compiler"), { recursive: true });
-            const file = path.join(root, dir, "compiler", "kompozc");
+        const program = (file: string, seconds = 1000) => {
+            fs.mkdirSync(path.dirname(file), { recursive: true });
             fs.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
             fs.utimesSync(file, seconds, seconds);
             return file;
         };
-        built("build", 1000);
-        const newer = built("cmake-build-debug", 2000);
-        fs.mkdirSync(path.join(root, "other", "compiler"), { recursive: true });  // (not a build directory)
-        fs.writeFileSync(path.join(root, "other", "compiler", "kompozc"), "", { mode: 0o755 });
+        const project = path.join(root, "project");
+        fs.mkdirSync(project);
+        const bin = path.join(root, "bin");
+        const where = { setting: "", env: { PATH: bin }, folders: [project], windows: false };
+        assert.equal(findKompozc(where), undefined);  // (none: nothing to start)
+        const onPath = program(path.join(bin, "kompozc"));
+        assert.equal(findKompozc(where), onPath);
+        assert.equal(findKompozc({ ...where, windows: true }), undefined);  // (kompozc.exe there)
+        program(path.join(project, "build", "compiler", "kompozc"), 1000);
+        const newer = program(path.join(project, "cmake-build-debug", "compiler", "kompozc"), 2000);
+        program(path.join(project, "other", "compiler", "kompozc"), 9000);  // (not a build directory)
         assert.equal(findKompozc(where), newer);
-        assert.equal(findKompozc({ ...where, env: { KOMPOZC: "/opt/kompozc" } }), "/opt/kompozc");
-        assert.equal(findKompozc({ ...where, setting: " /x/kompozc ", env: { KOMPOZC: "/opt/kompozc" } }), "/x/kompozc");
+        // A preset's build directory, two down, and Kompoz's own in a project that takes it with FetchContent.
+        const preset = program(path.join(project, "out", "build", "linux-debug", "compiler", "kompozc"), 3000);
+        assert.equal(findKompozc(where), preset);
+        const fetched = program(path.join(project, "build-release", "_deps", "kompoz-build", "compiler", "kompozc"), 4000);
+        assert.equal(findKompozc(where), fetched);
+        // One set is that one, where it is there; else none, not another.
+        const set = program(path.join(root, "opt", "kompozc"));
+        assert.equal(findKompozc({ ...where, env: { ...where.env, KOMPOZC: set } }), set);
+        assert.equal(findKompozc({ ...where, setting: ` ${set} `, env: { KOMPOZC: "/nowhere/kompozc" } }), set);
+        assert.equal(findKompozc({ ...where, env: { KOMPOZC: "/nowhere/kompozc" } }), undefined);
+        assert.equal(findKompozc({ ...where, setting: "kompozc" }), onPath);  // (a name: on PATH)
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }

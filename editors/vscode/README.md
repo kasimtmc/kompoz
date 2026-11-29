@@ -16,8 +16,12 @@ the server reads). The extension finds `kompozc` in this order:
 
 1. the `kompoz.kompozcPath` setting;
 2. `KOMPOZC` in the environment;
-3. `build/compiler/kompozc` or `cmake-build-*/compiler/kompozc` in a workspace folder (the newest);
+3. the newest `compiler/kompozc` built in a workspace folder: in `build`, `build-*`, `cmake-build-*` or `out` at its root, or one
+   or two directories down in it (`build/<preset>`, `out/build/<preset>`), or Kompoz's own in a project that takes it with
+   FetchContent (`_deps/kompoz-build/compiler/kompozc`);
 4. `kompozc` on `PATH`.
+
+Where there is none, or the one set isn't there, it says so, with the way to the setting: build kompozc and open the file again.
 
 `kompoz.clangdPath` names the clangd it starts (else `clangd` on `PATH`), and `kompoz.clangdArguments` are given to it.
 **Kompoz: Restart kompozc --lsp** starts the server again (after a rebuild of `kompozc`).

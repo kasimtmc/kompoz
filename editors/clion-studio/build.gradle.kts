@@ -14,7 +14,7 @@ plugins {
 }
 
 group = "com.plyg"
-version = "0.3.0"
+version = "0.3.1"
 
 repositories {
     mavenCentral()
@@ -25,6 +25,9 @@ dependencies {
     intellijPlatform {
         val idePath = providers.gradleProperty("idePath")
         if (idePath.isPresent) local(idePath.get()) else clion("2026.3")
+        // (a version of its own, not the newest: "the newest" is asked of JetBrains' repository on every CI run, past
+        // the cache, and its failures there failed the job)
+        pluginVerifier("1.411")
     }
 }
 

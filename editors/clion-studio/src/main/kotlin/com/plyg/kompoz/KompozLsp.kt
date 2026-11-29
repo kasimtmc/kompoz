@@ -9,6 +9,9 @@ import com.intellij.codeInsight.daemon.impl.analysis.FileHighlightingSettingList
 import com.intellij.codeInsight.daemon.impl.analysis.HighlightLevelUtil
 import com.intellij.codeInsight.daemon.impl.analysis.HighlightingSettingsPerFile
 import com.intellij.execution.configurations.GeneralCommandLine
+import com.intellij.notification.NotificationAction
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.runReadActionBlocking
@@ -18,7 +21,9 @@ import com.intellij.openapi.editor.colors.TextAttributesKey
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
@@ -52,9 +57,16 @@ object KompozableSources {
 class KompozLspIntegrationProvider : LspIntegrationProvider {
     override fun fileOpened(project: Project, file: VirtualFile, clientStarter: LspIntegrationProvider.LspClientStarter) {
         if (!KompozableSources.isKompozable(file)) return
-        LOG.info("Kompoz: ${file.path} has Kotlin code: kompozc --lsp for it")
-        clientStarter.ensureClientStarted(KompozLspClientDescriptor(project))
         KompozableHighlighting.leaveToKompoz(project, file)
+        val kompozc = KompozSettings.kompozc(project)
+        if (kompozc == null) {
+            // (not started: the next file opened, after kompozc is built, looks again)
+            LOG.warn("Kompoz: ${file.path} has Kotlin code, but no kompozc was found")
+            KompozcMissing.tell(project)
+            return
+        }
+        LOG.info("Kompoz: ${file.path} has Kotlin code: $kompozc --lsp for it")
+        clientStarter.ensureClientStarted(KompozLspClientDescriptor(project, kompozc))
     }
 }
 
@@ -102,11 +114,34 @@ object KompozableHighlighting {
     }
 }
 
-private class KompozLspClientDescriptor(project: Project) : ProjectWideLspClientDescriptor(project, "Kompoz") {
+/** No kompozc to start: said once a project is open, with the way to the setting. */
+object KompozcMissing {
+    private val told = Key.create<Boolean>("com.plyg.kompoz.kompozcMissingTold")
+
+    fun tell(project: Project) {
+        if (project.getUserData(told) == true) return
+        project.putUserData(told, true)
+        NotificationGroupManager.getInstance().getNotificationGroup("Kompoz")
+            .createNotification(
+                "kompozc not found",
+                "Kompoz's language server, kompozc --lsp, is needed for the Kotlin code in C++ sources. Build the kompozc " +
+                    "target (it lands in build*/, cmake-build-*/ or out/ .../compiler/kompozc) or install Kompoz, then open the " +
+                    "file again; or set kompozc's path in Settings, Tools, Kompoz (where one is set there or in KOMPOZC, it isn't " +
+                    "there or isn't a program).",
+                NotificationType.WARNING,
+            )
+            .addAction(NotificationAction.createSimpleExpiring("Settings") {
+                ShowSettingsUtil.getInstance().showSettingsDialog(project, KompozConfigurable::class.java)
+            })
+            .notify(project)
+    }
+}
+
+private class KompozLspClientDescriptor(project: Project, private val kompozc: String) : ProjectWideLspClientDescriptor(project, "Kompoz") {
     override fun isSupportedFile(file: VirtualFile): Boolean = KompozableSources.isKompozable(file)
 
     override fun createCommandLine(): GeneralCommandLine =
-        GeneralCommandLine(KompozSettings.kompozc(project), "--lsp").withWorkDirectory(project.basePath)
+        GeneralCommandLine(kompozc, "--lsp").withWorkDirectory(project.basePath)
 
     override fun getLanguageId(file: VirtualFile): String = "cpp"
 

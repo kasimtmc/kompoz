@@ -4,6 +4,12 @@
 
 ## Yayımlanmadı
 
+- **Editör eklentileri 0.3.1**: kompozc yoksa bir bildirim bunu söylüyor, ayara giden yolla birlikte, ve hiçbir şey
+  başlatılmıyor (CLion `kompozc`'yi başlatamayınca bir IDE hatası bildiriyordu); projede derlenmiş kompozc daha çok
+  yerde bulunuyor (`build-*/`, `out/`, bunların altındaki CMake ön ayarlarının dizinleri ve FetchContent'in
+  `_deps/kompoz-build/` altındaki Kompoz'un kendisininki), JetBrains eklentisi de kullanıcının kabuğunun `PATH`'ine
+  bakıyor. CI, Plugin Verifier'ın sürümünü sabitliyor (her çalıştırmada JetBrains'e en yenisini sormak işi ara sıra
+  düşürüyordu).
 - **Linux'ta başlarken**: doğrudan GitHub'dan da çalışan `scripts/kompoz-install-tr.sh` (İngilizcesi: `-en.sh`),
   Kompoz'un ihtiyaç duyduğu paketleri dağıtımın depolarından kuruyor (pacman, apt, dnf), Kompoz'u indiriyor, derliyor,
   vitrinini açıyor ve kendi projeleriniz için kuruyor; `scripts/kompoz-new-tr.sh` (`-en.sh`) onunla size ait bir
