@@ -3471,6 +3471,35 @@ TEST(rating_bar_as_kotlin_writes_it) {
     CHECK(rule.onNodeWithTag("kaydedilen").text() == "kaydedilen: 25");
 }
 
+// A stepper as KotStep 3's is written: currentStep as a lambda, a horizontal style, steps by title,
+// icon and none, labels, a click that moves it on; its styles by name.
+@Kompozable
+fun Checkout() {
+    var currentStep by remember { mutableStateOf(0f) }
+    KotStep(
+        currentStep = { currentStep },
+        style = KotStepStyle(
+            stepLayoutStyle = StepLayoutStyle.Horizontal,
+            stepStyle = StepStyles.default(onCurrent = StepStyle(stepColor = Color.Red, stepSize = 28.dp)),
+            lineStyle = LineStyles.default(onTodo = LineStyle(lineType = LineType.Dashed(dashLength = 4.dp, gapLength = 4.dp))),
+        ),
+    ) {
+        step(title = "1", trailingLabel = { Text("Sepet") }, onClick = { currentStep = 0f })
+        step(icon = Icons.Default.Home, trailingLabel = { Text("Adres") }, onClick = { currentStep = 1f })
+        step(trailingLabel = { Text("Ödeme") }, onClick = { currentStep = 2f }, isCollapsible = true)
+    }
+}
+
+TEST(kotstep_as_kotlin_writes_it) {
+    KompozTestRule rule([] { Checkout(); }, {400, 800});
+    auto stateOf = [&](int i) { return detail::semanticsOf(rule.onNodeWithTag("kotstep_indicator_" + std::to_string(i)).node()->modifier)->stateDescription; };
+    CHECK(stateOf(0) == "Current step" && stateOf(1) == "Not completed");
+    rule.onNodeWithTag("kotstep_step_2").performClick();
+    rule.advanceTimeBy(400);
+    CHECK(stateOf(0) == "Completed" && stateOf(2) == "Current step" && !rule.onNodeWithText("Ödeme").exists());
+    CHECK(std::abs(rule.onNodeWithTag("kotstep_indicator_2").node()->bounds().width - 28) < 0.5f);
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

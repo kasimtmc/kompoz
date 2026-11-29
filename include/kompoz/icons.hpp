@@ -35,6 +35,7 @@ inline const ImageVector Add = detail::materialIcon("Filled.Add", "M19,13h-6v6h-
 inline const ImageVector ArrowBack = detail::materialIcon("Filled.ArrowBack", detail::ArrowBackPath);
 inline const ImageVector ArrowDropDown = detail::materialIcon("Filled.ArrowDropDown", "M7,10l5,5 5,-5z");
 inline const ImageVector ArrowForward = detail::materialIcon("Filled.ArrowForward", detail::ArrowForwardPath);
+inline const ImageVector Done = detail::materialIcon("Filled.Done", "M9,16.2L4.8,12l-1.4,1.4L9,19 21,7l-1.4,-1.4L9,16.2z");
 inline const ImageVector Check = detail::materialIcon("Filled.Check", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z");
 inline const ImageVector CheckCircle = detail::materialIcon("Filled.CheckCircle", "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zm-2,15l-5,-5 1.41,-1.41L10,14.17l7.59,-7.59L19,8l-9,9z");
 inline const ImageVector Close = detail::materialIcon("Filled.Close", "M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z");

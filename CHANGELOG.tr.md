@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **Adım göstergeleri**: binayshaw7777'nin KotStep 3 API'siyle `KotStep`: bir akışın adımları, dikey ya da yatay,
+  bir `currentStep` lambdasından tamamlanan, şimdiki ve yapılacak (kesri çizgiyi doldurur), başlıklar, simgeler ya da
+  içerik, iki yanda hizalı etiketler, katlanabilir adımlar, zaman çizelgeleri, düz, kesikli ya da noktalı çizgiler ve
+  durum başına bir stil. `Icons.Filled.Done`.
 - **Puanlama çubukları**: a914-gowtham'ın compose-ratingbar API'siyle `RatingBar`: yıldızlara basılır ya da
   üzerlerinde sürüklenir, tam ya da yarım yıldızla, bırakılınca `onRatingChanged`; çevresi çizili ya da dolu
   yıldızlar ya da kendi çizimleriniz; bir yıldızın bir kısmını dolduran gösterge; sağdan sola aynalanır;

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Steppers**: `KotStep` with binayshaw7777's KotStep 3 API: a flow's steps, vertical or horizontal, done, current
+  and to do from a `currentStep` lambda (its fraction filling the line), titles, icons or content, labels lined up
+  on both sides, collapsible steps, timelines, solid, dashed or dotted lines and a style per state. `Icons.Filled.Done`.
 - **Rating bars**: `RatingBar` with a914-gowtham's compose-ratingbar API: stars pressed or dragged across, by whole
   stars or halves, `onRatingChanged` when let go; outlined or filled stars or painters of your own; an indicator
   filling a fraction of a star; mirrored right to left; a slider to accessibility services.

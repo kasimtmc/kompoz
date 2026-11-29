@@ -406,6 +406,58 @@ fun RatingSection() {
     }
 }
 
+// KotStep: a checkout's steps across, moved on and back by halves (the line fills as it goes);
+// a delivery's timeline down, labels on both sides lined up, dotted lines, a step that folds.
+@Kompozable
+fun StepperSection() {
+    var checkout by remember { mutableStateOf(0f) }
+    val cs = MaterialTheme.colorScheme
+    val current = StepStyle(stepColor = cs.primary, textStyle = TextStyle(color = cs.onPrimary, fontSize = 14.sp), iconStyle = IconStyle(iconTint = cs.onPrimary))
+    val done = StepStyle(stepColor = cs.tertiary, iconStyle = IconStyle(iconTint = cs.onTertiary))
+    val todo = StepStyle(stepColor = cs.surfaceContainerHighest, textStyle = TextStyle(color = cs.onSurfaceVariant, fontSize = 14.sp))
+    Section("KotStep") {
+        KotStep(
+            currentStep = { checkout },
+            style = KotStepStyle(
+                stepLayoutStyle = StepLayoutStyle.Horizontal,
+                stepStyle = StepStyles(onTodo = todo, onCurrent = current, onDone = done),
+                lineStyle = LineStyles.default(onCurrent = LineStyle(lineLength = 56.dp, progressColor = cs.primary, lineColor = cs.outlineVariant),
+                                               onTodo = LineStyle(lineLength = 56.dp, lineColor = cs.outlineVariant, progressColor = cs.outlineVariant),
+                                               onDone = LineStyle(lineLength = 56.dp, progressColor = cs.tertiary, lineColor = cs.outlineVariant)),
+            ),
+        ) {
+            step(title = "1", trailingLabel = { Text("Sepet", style = MaterialTheme.typography.labelMedium) }, onClick = { checkout = 0f })
+            step(title = "2", trailingLabel = { Text("Adres", style = MaterialTheme.typography.labelMedium) }, onClick = { checkout = 1f })
+            step(title = "3", trailingLabel = { Text("Ödeme", style = MaterialTheme.typography.labelMedium) }, onClick = { checkout = 2f })
+            step(icon = Icons.Default.Done, trailingLabel = { Text("Onay", style = MaterialTheme.typography.labelMedium) }, onClick = { checkout = 3f })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { checkout = (checkout - 0.5f).coerceAtLeast(0f) }) { Text("Geri") }
+            Button(onClick = { checkout = (checkout + 0.5f).coerceAtMost(4f) }) { Text("İleri") }
+        }
+        KotStep(
+            currentStep = { 2f },
+            style = KotStepStyle(
+                ignoreCurrentState = true,
+                stepStyle = StepStyles.default(onDone = StepStyle(stepColor = cs.primary, stepSize = 16.dp, iconStyle = IconStyle(iconTint = cs.onPrimary, iconSize = 12.dp)),
+                                               onTodo = StepStyle(stepColor = cs.outline, stepSize = 16.dp)),
+                lineStyle = LineStyles.default(onDone = LineStyle(lineColor = cs.primary, progressColor = cs.primary, lineLength = 24.dp),
+                                               onTodo = LineStyle(lineType = LineType.Dotted(gapLength = 4.dp), lineColor = cs.outline, lineLength = 24.dp)),
+            ),
+        ) {
+            step(leadingLabel = { Text("09:12", style = MaterialTheme.typography.labelSmall) },
+                 trailingLabel = { Text("  Sipariş alındı") })
+            step(leadingLabel = { Text("11:40", style = MaterialTheme.typography.labelSmall) },
+                 trailingLabel = { Column { Text("  Kargoya verildi"); Text("  İstanbul aktarma merkezi", style = MaterialTheme.typography.bodySmall) } },
+                 isCollapsible = true)
+            step(leadingLabel = { Text("14:05", style = MaterialTheme.typography.labelSmall) },
+                 trailingLabel = { Text("  Dağıtımda") })
+            step(leadingLabel = { Text("—", style = MaterialTheme.typography.labelSmall) },
+                 trailingLabel = { Text("  Teslim edildi") })
+        }
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

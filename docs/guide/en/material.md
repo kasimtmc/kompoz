@@ -356,6 +356,24 @@ LinearWavyProgressIndicator(progress = { progress }, amplitude = { 0.5f })  // a
 ContainedLoadingIndicator(progress = { progress }, containerColor = MaterialTheme.colorScheme.tertiaryContainer)
 ```
 
+### Steppers
+
+The steps of a flow (a checkout, a sign-up, an order's delivery) and how far along it is: Material has no stepper; Kompoz has KotStep's (binayshaw7777's library, its version 3 API). `currentStep` is a lambda: the steps before its whole part are done (a check mark), the one at it is the current one, and its fraction is how far that step's line has filled:
+
+```kotlin
+@Kompozable
+fun Checkout() {
+    var currentStep by remember { mutableStateOf(0f) }
+    KotStep(currentStep = { currentStep }, style = KotStepStyle(stepLayoutStyle = StepLayoutStyle.Horizontal)) {
+        step(title = "1", trailingLabel = { Text("Cart") }, onClick = { currentStep = 0f })
+        step(icon = Icons.Default.Home, trailingLabel = { Text("Address") }, onClick = { currentStep = 1f })
+        step(trailingLabel = { Text("Payment") }, onClick = { currentStep = 2f })
+    }
+}
+```
+
+A step shows its `title`, its `icon`, `content` of its own, or (none of them) a ring with a dot. Its `leadingLabel` and `trailingLabel` go before and after it (left and right of a vertical stepper's steps, above and below a horizontal one's), lined up with the other steps' labels, and a long trailing label stretches the line; an `isCollapsible` step folds its labels and line away when clicked. `KotStepStyle` has the layout (`StepLayoutStyle.Vertical` by default), `showCheckMarkOnDone`, `ignoreCurrentState` (a timeline: done up to and at `currentStep`), and a style per state: `StepStyles(onTodo, onCurrent, onDone)` of `StepStyle(stepColor, stepSize, stepShape, textStyle, iconStyle, borderStyle)`, `LineStyles` of `LineStyle(lineColor, progressColor, lineLength, lineThickness, linePadding, lineStrokeCap, progressStrokeCap, lineType, progressType)`, the lines `LineType.Solid`, `LineType.Dashed(dashLength, gapLength)` or `LineType.Dotted(gapLength)`; `StepStyles.default(onCurrent = …)` keeps the defaults of the others. Colors and sizes change with the state, and lines fill, animated. Accessibility services read each step and its state.
+
 ### Placeholders while loading
 
 While content loads, its place can show a placeholder (a skeleton). Compose has none since Accompanist's was retired; Kompoz has the two APIs Compose apps took up. `Modifier.placeholder` (eygraber's compose-placeholder, Accompanist's API with Material 3's defaults) draws the node as a shape of one color while `visible`, its content faded out, with a highlight moving over it; `Modifier.shimmer` (valentinilk's compose-shimmer) masks the content, a skeleton's grey boxes, with a band sweeping across it:

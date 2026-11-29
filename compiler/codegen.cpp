@@ -124,7 +124,8 @@ const std::set<std::string, std::less<>> kValueArguments = {"key", "contentType"
                                                             "enterTransition", "exitTransition", "popEnterTransition", "popExitTransition",
                                                             "initialOffsetX", "initialOffsetY", "targetOffsetX", "targetOffsetY",
                                                             "sourceCenter", "magnifierCenter", "amplitude",
-                                                            "onSubmit"};  // (ChipTextField's makes a chip; a TextField's gives nothing, as void takes)
+                                                            "onSubmit",  // (ChipTextField's makes a chip; a TextField's gives nothing, as void takes)
+                                                            "currentStep"};  // (KotStep's: the step, a Float)
 
 // Properties of a class's own that are functions here, read by their bare name in its body (Kotlin's
 // viewModelScope in a ViewModel).
@@ -215,7 +216,8 @@ const std::map<std::string, std::string, std::less<>> kReceiverLambdas = {
     // (an ImageVector's builder: group(…) { path(…) { moveTo(…) } })
     {"group", "ImageVector::Builder"},       {"path", "PathBuilder"},
     {"HorizontalMultiBrowseCarousel", "const CarouselItemScope"}, {"HorizontalUncontainedCarousel", "const CarouselItemScope"},
-    {"HorizontalCenteredHeroCarousel", "const CarouselItemScope"}};
+    {"HorizontalCenteredHeroCarousel", "const CarouselItemScope"},
+    {"KotStep", "KotStepScope"}};  // (its steps: step(title = …))
 
 // Calls whose arguments by name are the fields of one C++ struct they take (Compose's parameters are
 // its fields): addPath(pathData = …, fill = …) is addPath(VectorPath{.pathData = …, .fill = …}).

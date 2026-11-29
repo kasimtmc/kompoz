@@ -23754,6 +23754,62 @@ TEST(rating_bar_rates_by_presses_and_drags_and_shows_fractions) {
     CHECK(rule.onAllNodesWithTag("RatingStar").size() == 4);
 }
 
+// ---- Stepper (KotStep) -----------------------------------------------------------------------
+
+TEST(kotstep_shows_states_progress_and_labels) {
+    // Where a step is, and how far its line has filled (KotStep's step items').
+    CHECK(detail::stepStateOf(1.5f, 0, false) == StepState::Done && detail::stepStateOf(1.5f, 1, false) == StepState::Current &&
+          detail::stepStateOf(1.5f, 2, false) == StepState::Todo && detail::stepStateOf(-1, 0, false) == StepState::Todo);
+    CHECK(detail::stepStateOf(1, 1, true) == StepState::Done && detail::stepStateOf(1, 2, true) == StepState::Todo);  // (a timeline)
+    CHECK(detail::stepProgressOf(1.5f, 0) == 1 && detail::stepProgressOf(1.5f, 1) == 0.5f && detail::stepProgressOf(1.5f, 2) == 0 &&
+          detail::stepProgressOf(-1, 0) == 0);
+    // Its styles' defaults.
+    CHECK(StepStyle::defaultCurrent().stepColor == colors::Blue && StepStyle::defaultDone().stepSize == 24 &&
+          StepStyles::default_(StepStyle{.stepColor = colors::Red}).onTodo.stepColor == colors::Red &&
+          StepStyles::default_().onDone == StepStyle::defaultDone() && LineStyle::defaultCurrent().progressColor == colors::Blue &&
+          LineStyle{}.lineType == LineType::Solid && LineType(LineType::Dashed{4, 4}) != LineType::Solid);
+
+    auto current = mutableStateOf(1.5f);
+    auto clicked = std::make_shared<std::vector<int>>();
+    auto layout = mutableStateOf(StepLayoutStyle::Vertical);
+    KompozTestRule rule([&] {
+        KotStepStyle style{.stepLayoutStyle = layout.get()};
+        detail::KotStep(Modifier(), [&] { return current.get(); }, style, [&](KotStepScope& s) {
+            s.step("1", [] { Text("kısa"); }, [clicked] { clicked->push_back(0); }, [] {}, [] { Text("Sepet"); });
+            s.step(Icons::Filled::Home, [] { Text("çok daha uzun"); }, [clicked] { clicked->push_back(1); }, [] {}, [] { Text("Kargo"); }, true);
+            s.step();
+        });
+    }, {400, 800});
+    auto stateOf = [&](int i) {
+        auto sem = detail::semanticsOf(rule.onNodeWithTag("kotstep_indicator_" + std::to_string(i)).node()->modifier);
+        return sem ? sem->stateDescription + " / " + sem->contentDescription : std::string("?");
+    };
+    CHECK(stateOf(0) == "Completed / Step: 1" && stateOf(1) == "Current step / Step" && stateOf(2) == "Not completed / Step");
+    // The leading labels lined up: the indicators one under another, past the longest label.
+    Rect a = rule.onNodeWithTag("kotstep_indicator_0").node()->bounds(), b = rule.onNodeWithTag("kotstep_indicator_1").node()->bounds();
+    Rect longest = rule.onNodeWithText("çok daha uzun").node()->bounds();
+    CHECK(near(a.x, b.x) && a.x >= longest.right() - 0.5f && b.y > a.bottom());
+    CHECK(near(a.width, 24) && rule.onNodeWithText("Sepet").exists());
+    // A click is the step's; a collapsible one's labels close (and open again).
+    rule.onNodeWithTag("kotstep_step_0").performClick();
+    rule.onNodeWithTag("kotstep_step_1").performClick();
+    rule.advanceTimeBy(400);
+    CHECK((*clicked == std::vector<int>{0, 1}) && !rule.onNodeWithText("Kargo").exists() && rule.onNodeWithText("Sepet").exists());
+    rule.onNodeWithTag("kotstep_step_1").performClick();
+    rule.advanceTimeBy(400);
+    CHECK(rule.onNodeWithText("Kargo").exists());
+    // Moving on: the states follow.
+    current.set(2);
+    rule.advanceTimeBy(400);
+    CHECK(stateOf(1) == "Completed / Step" && stateOf(2) == "Current step / Step");
+    // Horizontal: one after another, the trailing labels under them.
+    layout.set(StepLayoutStyle::Horizontal);
+    rule.advanceTimeBy(400);
+    a = rule.onNodeWithTag("kotstep_indicator_0").node()->bounds(), b = rule.onNodeWithTag("kotstep_indicator_1").node()->bounds();
+    Rect label = rule.onNodeWithText("Sepet").node()->bounds();
+    CHECK(near(a.y, b.y) && b.x > a.right() && label.y >= a.bottom() - 0.5f);
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

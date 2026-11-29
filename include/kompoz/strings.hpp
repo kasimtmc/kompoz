@@ -67,6 +67,8 @@ struct Strings {
     std::string remove = "Remove";  // a chip's close button (ChipTextField), before the chip's text
     // A toast's type, said for its icon (Toaster).
     std::string success = "Success", information = "Information", warning = "Warning", error = "Error";
+    // A stepper's step (KotStep), and its state.
+    std::string step = "Step", stepNotCompleted = "Not completed", stepCurrent = "Current step", stepCompleted = "Completed";
     std::string decimalSeparator = ".";
     // Pickers.
     DatePickerStrings datePicker = DatePickerStrings::english();

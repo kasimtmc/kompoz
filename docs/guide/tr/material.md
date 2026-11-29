@@ -356,6 +356,24 @@ LinearWavyProgressIndicator(progress = { progress }, amplitude = { 0.5f })  // d
 ContainedLoadingIndicator(progress = { progress }, containerColor = MaterialTheme.colorScheme.tertiaryContainer)
 ```
 
+### Adım göstergeleri
+
+Bir akışın adımları (bir ödeme, bir kayıt, bir siparişin teslimatı) ve ne kadar ilerlendiği: Material'da adım göstergesi yok; Kompoz'da KotStep'inki (binayshaw7777'nin kitaplığı, 3. sürümünün API'si) var. `currentStep` bir lambdadır: tam kısmından önceki adımlar tamamlanmıştır (bir onay işareti), tam kısmındaki adım şimdiki adımdır ve kesir kısmı o adımın çizgisinin ne kadar dolduğudur:
+
+```kotlin
+@Kompozable
+fun Checkout() {
+    var currentStep by remember { mutableStateOf(0f) }
+    KotStep(currentStep = { currentStep }, style = KotStepStyle(stepLayoutStyle = StepLayoutStyle.Horizontal)) {
+        step(title = "1", trailingLabel = { Text("Sepet") }, onClick = { currentStep = 0f })
+        step(icon = Icons.Default.Home, trailingLabel = { Text("Adres") }, onClick = { currentStep = 1f })
+        step(trailingLabel = { Text("Ödeme") }, onClick = { currentStep = 2f })
+    }
+}
+```
+
+Bir adım `title`'ını, `icon`'unu, kendi `content`'ini ya da (hiçbiri yoksa) ortasında nokta olan bir halka gösterir. `leadingLabel` ve `trailingLabel` onun önüne ve arkasına gelir (dikey bir göstergenin adımlarının solu ve sağı, yatay olanınkinin üstü ve altı), diğer adımların etiketleriyle hizalanır; uzun bir arka etiket çizgiyi uzatır; `isCollapsible` bir adım tıklanınca etiketlerini ve çizgisini kapatır. `KotStepStyle` düzeni (varsayılanı `StepLayoutStyle.Vertical`), `showCheckMarkOnDone`'ı, `ignoreCurrentState`'i (bir zaman çizelgesi: `currentStep` dahil ona kadar tamamlanmış) ve her durum için bir stili tutar: `StepStyle(stepColor, stepSize, stepShape, textStyle, iconStyle, borderStyle)`'lardan `StepStyles(onTodo, onCurrent, onDone)`, `LineStyle(lineColor, progressColor, lineLength, lineThickness, linePadding, lineStrokeCap, progressStrokeCap, lineType, progressType)`'lardan `LineStyles`; çizgiler `LineType.Solid`, `LineType.Dashed(dashLength, gapLength)` ya da `LineType.Dotted(gapLength)` olur; `StepStyles.default(onCurrent = …)` diğerlerinin varsayılanlarını korur. Renkler ve boyutlar durumla birlikte, çizgilerin dolması da canlandırılarak değişir. Erişilebilirlik hizmetleri her adımı ve durumunu okur.
+
 ### Yüklenirken yer tutucular
 
 İçerik yüklenirken yerinde bir yer tutucu (iskelet) görünebilir. Accompanist'inki kaldırıldığından beri Compose'da yoktur; Kompoz'da Compose uygulamalarının benimsediği iki API vardır. `Modifier.placeholder` (eygraber'ın compose-placeholder'ı, Material 3 varsayılanlarıyla Accompanist'in API'si), `visible` iken düğümü tek renkli bir şekil olarak çizer, içeriği soluklaşır, üzerinde bir vurgu hareket eder; `Modifier.shimmer` (valentinilk'in compose-shimmer'ı) içeriği, bir iskeletin gri kutularını, üzerinden geçen bir bantla maskeler:

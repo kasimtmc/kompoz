@@ -52,6 +52,7 @@
 #include "toaster.hpp"
 #include "zoomable.hpp"
 #include "rating_bar.hpp"
+#include "kotstep.hpp"
 #include "tray.hpp"
 #include "tree.hpp"
 #include "viewmodel.hpp"
