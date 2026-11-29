@@ -221,6 +221,21 @@ fun DropdownSection() {
     }
 }
 
+// NumberField: an Int's within 1..99, and a Double's in half steps with a unit; − and + held step on,
+// Up and Down step from the keyboard, the text typed becomes the value as the field is left.
+@Kompozable
+fun NumberFieldSection() {
+    var quantity by remember { mutableStateOf(1) }
+    var weight by remember { mutableStateOf(2.5) }
+    Section("NumberField") {
+        NumberField(value = quantity, onValueChange = { quantity = it }, valueRange = 1..99, label = { Text("Adet") },
+                    modifier = Modifier.fillMaxWidth())
+        OutlinedNumberField(value = weight, onValueChange = { weight = it }, valueRange = 0.0..20.0, step = 0.5, suffix = "kg",
+                            label = { Text("Ağırlık") }, modifier = Modifier.fillMaxWidth())
+        Text("$quantity adet, toplam ${quantity * weight} kg", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

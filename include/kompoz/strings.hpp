@@ -62,6 +62,9 @@ struct Strings {
     std::string sortedAscending = "Sorted ascending", sortedDescending = "Sorted descending";
     // A file dialog's title where the platform's has none of its own (Linux's portal): FileKit's launchers.
     std::string openFile = "Open File", openFiles = "Open Files", saveFile = "Save File", selectFolder = "Select Folder";
+    // A number field's buttons (NumberField), and the language's decimal separator (its text, typed and shown).
+    std::string increase = "Increase", decrease = "Decrease";
+    std::string decimalSeparator = ".";
     // Pickers.
     DatePickerStrings datePicker = DatePickerStrings::english();
     std::string am = "AM", pm = "PM", hour = "Hour", minute = "Minute";  // TimePicker, TimeInput

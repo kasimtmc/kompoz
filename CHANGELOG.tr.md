@@ -4,6 +4,12 @@
 
 ## Yayımlanmadı
 
+- **Sayı alanları**: `NumberField` ve `OutlinedNumberField` (Kompoz'un kendisinin: Compose'da yok); değer `Int`,
+  `Float` ya da `Double`, `valueRange`, `step` ve `decimals` ile; sonda − ve + (basılı tutulunca tekrarlar; aralığın
+  uçlarında pasif), klavyeden Yukarı/Aşağı bir adım, Page Up/Page Down on adım; rakamlar, dilin ondalık ayırıcısı
+  (`Strings.decimalSeparator`, Türkçede ",") ve eksi yazılır, başka her şey atılır; metin, odak gidince ya da Enter'da
+  değer olur (aralıkta tutulur, yuvarlanır), başka zaman değeri izler; metin alanının etiketi, yardımcı metni, ön eki,
+  son eki ve renkleri; aralığı ve değeri erişilebilirlik hizmetlerine, ayarlanabilir.
 - **Değişen renk tonu çiziliyor**: yalnızca içindekinin nasıl çizileceğini söyleyen bir itme komutu değiştiğinde (bir
   süzgecin rengi, bir kırpma, bir kaydırma, bir karıştırma, bir dönüşüm, kenar yumuşatma) içindekiler de hasar sayılır,
   böylece saklanan kare onları yeniden çizer; başka renk tonu verilen bir simge ya da pasiften etkine geçen bir simge

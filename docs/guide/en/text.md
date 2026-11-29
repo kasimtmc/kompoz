@@ -163,6 +163,25 @@ fun Kompozer() {
 
 On Android, the soft keyboard shows suggestions and autocorrects, and its type and action key follow `keyboardOptions`. On desktops, fields have the usual keyboard editing: Ctrl+arrows by word, Home and End, Shift to select, double click for a word.
 
+### Number fields
+
+A field for a number, with − and + at its end, is a `NumberField` (or `OutlinedNumberField`). Compose has none; Kompoz's is written as its text fields are, its value an `Int`, a `Float` or a `Double`:
+
+```kotlin
+@Kompozable
+fun Order() {
+    var quantity by remember { mutableStateOf(1) }
+    var weight by remember { mutableStateOf(2.5) }
+    Column {
+        NumberField(value = quantity, onValueChange = { quantity = it }, valueRange = 1..99, label = { Text("Quantity") })
+        OutlinedNumberField(value = weight, onValueChange = { weight = it }, valueRange = 0.0..20.0, step = 0.5,
+                            suffix = "kg", label = { Text("Weight") })
+    }
+}
+```
+
+The text is typed freely: digits, the language's decimal separator (`Strings`' `decimalSeparator`: "." in English, "," in Turkish; the other one typed becomes it), and a minus where `valueRange` goes below 0; anything else typed or pasted is dropped. It becomes the value when the field loses the focus or Enter is pressed: read, kept in `valueRange` and rounded to `decimals` places (by default as many as `step` has; an `Int`'s to whole numbers). The buttons step it by `step` at once (held, they repeat) and stop at the range's ends; Up and Down step it from the keyboard, Page Up and Page Down ten steps. While the field isn't being edited, its text follows the value. Its label, placeholder, supporting text, prefix, suffix, leading icon, error and colors are a text field's; accessibility services see its range and value and can set it.
+
 ### Focus
 
 A `FocusRequester` moves focus to a field from code, and `focusManager()` clears it:

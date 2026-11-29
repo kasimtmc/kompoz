@@ -163,6 +163,25 @@ fun Kompozer() {
 
 Android'de yazılım klavyesi öneriler gösterir ve otomatik düzeltme yapar; türü ve eylem tuşu `keyboardOptions`'ı izler. Masaüstlerinde alanlar alışılmış klavye düzenlemesine sahiptir: Ctrl+oklar ile kelime kelime gezinme, Home ve End, seçmek için Shift, bir kelime için çift tıklama.
 
+### Sayı alanları
+
+Sonunda − ve + olan, bir sayı için alan `NumberField`'dır (ya da `OutlinedNumberField`). Compose'da yoktur; Kompoz'unki, değeri `Int`, `Float` ya da `Double` olarak, metin alanları gibi yazılır:
+
+```kotlin
+@Kompozable
+fun Order() {
+    var quantity by remember { mutableStateOf(1) }
+    var weight by remember { mutableStateOf(2.5) }
+    Column {
+        NumberField(value = quantity, onValueChange = { quantity = it }, valueRange = 1..99, label = { Text("Adet") })
+        OutlinedNumberField(value = weight, onValueChange = { weight = it }, valueRange = 0.0..20.0, step = 0.5,
+                            suffix = "kg", label = { Text("Ağırlık") })
+    }
+}
+```
+
+Metin serbestçe yazılır: rakamlar, dilin ondalık ayırıcısı (`Strings`'in `decimalSeparator`'ı: İngilizcede ".", Türkçede ","; yazılan öteki ona dönüşür) ve `valueRange` 0'ın altına iniyorsa bir eksi; yazılan ya da yapıştırılan başka her şey atılır. Alan odağı kaybedince ya da Enter'a basılınca değer olur: okunur, `valueRange` içinde tutulur ve `decimals` basamağa yuvarlanır (varsayılan olarak `step`'inki kadar; bir `Int`'inki tam sayıya). Düğmeler onu hemen `step` kadar değiştirir (basılı tutulunca tekrarlar) ve aralığın uçlarında durur; klavyeden Yukarı ve Aşağı bir adım, Page Up ve Page Down on adım değiştirir. Alan düzenlenmezken metni değeri izler. Etiketi, yer tutucusu, yardımcı metni, ön eki, son eki, baştaki simgesi, hatası ve renkleri bir metin alanınınkilerdir; erişilebilirlik hizmetleri aralığını ve değerini görür, değeri ayarlayabilir.
+
 ### Odak
 
 Bir `FocusRequester` odağı koddan bir alana taşır, `focusManager()` ise odağı temizler:

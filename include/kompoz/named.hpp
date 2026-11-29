@@ -625,6 +625,8 @@ struct SortColumnIndex {};
 struct SortAscending {};
 struct FrozenColumns {};
 struct MatchAnchorWidth {};
+struct Step {};
+struct Decimals {};
 struct HeaderHeight {};
 struct RowHeight {};
 struct HorizontalPadding {};
@@ -1186,6 +1188,7 @@ inline constexpr Param<detail::names::SortColumnIndex> sortColumnIndex;
 inline constexpr Param<detail::names::SortAscending> sortAscending;
 inline constexpr Param<detail::names::FrozenColumns> frozenColumns;
 inline constexpr Param<detail::names::MatchAnchorWidth> matchAnchorWidth;
+inline constexpr Param<detail::names::Decimals> decimals;
 inline constexpr Param<detail::names::HeaderHeight> headerHeight;
 inline constexpr Param<detail::names::RowHeight> rowHeight;
 inline constexpr Param<detail::names::HorizontalPadding> horizontalPadding;
@@ -1235,6 +1238,8 @@ inline constexpr Param<detail::names::Id> id;
 inline constexpr Param<detail::names::Type> type;
 inline constexpr Param<detail::names::Mode> mode;
 inline constexpr Param<detail::names::Directory> directory;
+// (a name too common to take from you: NumberField's step = …)
+inline constexpr Param<detail::names::Step> step;
 // (Markdown's: markdownColor's, markdownTypography's, markdownPadding's, markdownComponents' and Markdown's names)
 inline constexpr Param<detail::names::CodeText> codeText;
 inline constexpr Param<detail::names::InlineCodeText> inlineCodeText;

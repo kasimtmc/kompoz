@@ -23129,6 +23129,98 @@ TEST(exposed_dropdown_menu_autocomplete) {
     CHECK(!open.peek() && outside == 1);
 }
 
+// ---- Number field ---------------------------------------------------------------------------
+
+namespace {
+// The (only) editable node's text, as accessibility services read it.
+std::string fieldText(KompozTestRule& rule) {
+    for (const SemanticsNode& n : rule.host().semanticsTree())
+        if (n.editable) return n.value;
+    return "?";
+}
+} // namespace
+
+// An Int's field: − and + step it within its range (and stop at the ends), typing is digits only, the text typed
+// becomes the value as Enter is pressed (kept in the range), Up/Down and Page Up/Page Down step it from the keyboard,
+// and accessibility services see the range and set it.
+TEST(number_field_steps_types_and_keeps_to_its_range) {
+    auto count = mutableStateOf(5);
+    int told = 0;
+    KompozTestRule rule([&] {
+        NumberField(count.get(), [&](int v) { ++told; count.set(v); }, Modifier().testTag("n"), valueRange = std::pair(0, 10), label = "Adet");
+    }, {400, 800});
+    CHECK(fieldText(rule) == "5");
+    rule.onNodeWithContentDescription("Increase").performClick();
+    CHECK(count.peek() == 6 && fieldText(rule) == "6");
+    rule.onNodeWithContentDescription("Decrease").performClick();
+    rule.onNodeWithContentDescription("Decrease").performClick();
+    CHECK(count.peek() == 4 && told == 3);
+    // Typed: letters and a separator refused; 12 kept to 10 as Enter makes it the value; + is then disabled.
+    rule.onNodeWithTag("n").performClick();
+    rule.host().keyDown(Key::A, {.ctrl = true});
+    rule.host().textInput("1a,2");
+    rule.waitForIdle();
+    CHECK(fieldText(rule) == "12" && count.peek() == 4);  // (not yet the value)
+    rule.host().keyDown(Key::Enter);
+    rule.waitForIdle();
+    CHECK(count.peek() == 10 && fieldText(rule) == "10");
+    rule.onNodeWithContentDescription("Increase").assertIsNotEnabled();
+    // The keyboard: Down, Down; Page Down (ten) stops at 0.
+    rule.onNodeWithTag("n").performClick();
+    rule.host().keyDown(Key::Down);
+    rule.host().keyDown(Key::Down);
+    rule.waitForIdle();
+    CHECK(count.peek() == 8);
+    rule.host().keyDown(Key::PageDown);
+    rule.waitForIdle();
+    CHECK(count.peek() == 0 && fieldText(rule) == "0");
+    // Accessibility: its range and value, set from there (rounded to a whole number).
+    auto semantics = detail::semanticsOf(rule.onNodeWithTag("n").node()->modifier);
+    CHECK(semantics && semantics->progressBarRangeInfo && semantics->progressBarRangeInfo->rangeEnd == 10 &&
+          semantics->progressBarRangeInfo->current == 0 && semantics->setProgress);
+    if (semantics && semantics->setProgress) semantics->setProgress(6.6f);
+    rule.waitForIdle();
+    CHECK(count.peek() == 7);
+    // A value set elsewhere is shown (not being edited).
+    rule.host().clearFocus();  // (left)
+    count.set(3);
+    rule.waitForIdle();
+    CHECK(fieldText(rule) == "3");
+}
+
+// A Double's field in Turkish: the decimal comma (a dot typed becomes one), places as many as the step has, the
+// text typed read and rounded as the focus leaves the field; a + held steps on by itself, its release adding none.
+TEST(number_field_decimals_and_a_held_button) {
+    auto weight = mutableStateOf(2.5);
+    KompozTestRule rule([&] {
+        KompozitionLocalProvider({LocalStrings.provides(Strings::turkish())}, [&] {
+            Column([&] {
+                OutlinedNumberField(weight.get(), [&](double v) { weight.set(v); }, Modifier().testTag("w"), valueRange = std::pair(0.0, 20.0),
+                                    arg::step = 0.5, suffix = "kg");
+                TextField(std::string(), [](std::string) {}, Modifier().testTag("başka"), label = "Not");
+            });
+        });
+    }, {400, 800});
+    CHECK(fieldText(rule) == "2,5");
+    rule.onNodeWithTag("w").performClick();
+    rule.host().keyDown(Key::A, {.ctrl = true});
+    rule.host().textInput("3.26");
+    rule.waitForIdle();
+    CHECK(fieldText(rule) == "3,26");
+    rule.onNodeWithTag("başka").performClick();  // the focus goes to another field: read, rounded to one place
+    rule.waitForIdle();
+    CHECK(std::abs(weight.peek() - 3.3) < 1e-9 && fieldText(rule) == "3,3");
+    // Held: one step at 400 ms, then one every 60 ms; the release's click adds none.
+    Offset plus = rule.onNodeWithContentDescription("Artır").bounds().center();
+    rule.host().pointerDown(plus);
+    rule.advanceTimeBy(400 + 60 * 4 + 30);
+    rule.host().pointerUp(plus);
+    rule.waitForIdle();
+    CHECK(std::abs(weight.peek() - (3.3 + 5 * 0.5)) < 1e-9);
+    rule.onNodeWithContentDescription("Artır").performClick();  // a click: one step
+    CHECK(std::abs(weight.peek() - (3.3 + 6 * 0.5)) < 1e-9 && fieldText(rule) == "6,3");
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

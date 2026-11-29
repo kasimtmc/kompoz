@@ -205,7 +205,7 @@ AssistChip(onClick = { }, label = { Text("Help") }, leadingIcon = { Icon(Icons.F
 
 ## Metin alanları
 
-Etiketli, yer tutuculu, ikonlu, önekli, sonekli, yardımcı metinli ve hatalı `TextField` ve `OutlinedTextField`; arama için `SearchBar` ve `DockedSearchBar`. Bkz. [Metin](text.md#metin-alanları).
+Etiketli, yer tutuculu, ikonlu, önekli, sonekli, yardımcı metinli ve hatalı `TextField` ve `OutlinedTextField`; arama için `SearchBar` ve `DockedSearchBar`; bir sayı için `NumberField` ve `OutlinedNumberField`. Bkz. [Metin](text.md#metin-alanları).
 
 ## Diyaloglar, alt sayfalar ve menüler
 

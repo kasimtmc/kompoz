@@ -3243,6 +3243,30 @@ TEST(autocomplete_as_compose_writes_it) {
     CHECK(rule.host().overlayCount() == 0);
 }
 
+// Number fields as Kotlin writes them: an Int's with an IntRange, a Double's with a step and a suffix.
+@Kompozable
+fun Quantities() {
+    var quantity by remember { mutableStateOf(1) }
+    var weight by remember { mutableStateOf(2.5) }
+    Column {
+        NumberField(value = quantity, onValueChange = { quantity = it }, valueRange = 1..99, label = { Text("Adet") })
+        OutlinedNumberField(value = weight, onValueChange = { weight = it }, valueRange = 0.0..20.0, step = 0.5, suffix = "kg",
+                            label = { Text("Ağırlık") })
+        Text("$quantity × $weight", modifier = Modifier.testTag("toplam"))
+    }
+}
+
+TEST(number_fields_as_kotlin_writes_them) {
+    KompozTestRule rule([] { Quantities(); }, {400, 800});
+    CHECK(rule.onNodeWithTag("toplam").text() == "1 × 2.5");
+    rule.onAllNodesWithContentDescription("Increase")[0].performClick();
+    rule.onAllNodesWithContentDescription("Increase")[1].performClick();
+    CHECK(rule.onNodeWithTag("toplam").text() == "2 × 3.0");
+    rule.onAllNodesWithContentDescription("Decrease")[0].performClick();  // at 1, the range's start: − is disabled
+    CHECK(rule.onNodeWithTag("toplam").text() == "1 × 3.0");
+    rule.onAllNodesWithContentDescription("Decrease")[0].assertIsNotEnabled();
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

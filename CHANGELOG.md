@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **Number fields**: `NumberField` and `OutlinedNumberField` (Kompoz's own: Compose has none), a value `Int`, `Float` or
+  `Double` with `valueRange`, `step` and `decimals`; − and + at the end (held, they repeat; disabled at the range's
+  ends), Up/Down a step and Page Up/Page Down ten from the keyboard; digits, the language's decimal separator
+  (`Strings.decimalSeparator`, "," in Turkish) and a minus typed, anything else dropped; the text becomes the value
+  (kept in the range, rounded) as the focus leaves or on Enter, and follows the value otherwise; a text field's label,
+  supporting text, prefix, suffix and colors; its range and value to accessibility services, settable.
 - **A changed tint is drawn**: where only a push that says how its content is drawn changed (a filter's color, a
   clip, a translation, a blend, a transform, anti-aliasing), what it holds is damage too, so the kept frame draws it
   again; an icon given another tint, or an icon button turned from disabled to enabled, stayed as it was drawn.
