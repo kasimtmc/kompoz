@@ -236,6 +236,21 @@ fun NumberFieldSection() {
     }
 }
 
+// A phone number in a mask, and a one-time code in boxes (a code pasted fills them all).
+@Kompozable
+fun CodeFieldsSection() {
+    var phone by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var verified by remember { mutableStateOf("") }
+    Section("MaskVisualTransformation, OtpField") {
+        TextField(value = phone, onValueChange = { phone = it }, label = { Text("Telefon") },
+                  visualTransformation = MaskVisualTransformation("(###) ### ## ##"),
+                  keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+        OtpField(value = code, onValueChange = { code = it; verified = "" }, length = 6, onComplete = { verified = it })
+        Text(if (verified.isEmpty()) "Kodu girin" else "Doğrulandı: $verified", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

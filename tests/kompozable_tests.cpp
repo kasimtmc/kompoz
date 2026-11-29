@@ -3267,6 +3267,28 @@ TEST(number_fields_as_kotlin_writes_them) {
     rule.onAllNodesWithContentDescription("Decrease")[0].assertIsNotEnabled();
 }
 
+// A code in boxes and a phone number in a mask, as Kotlin writes them.
+@Kompozable
+fun Verification() {
+    var code by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var done by remember { mutableStateOf("") }
+    Column {
+        OtpField(value = code, onValueChange = { code = it }, length = 4, onComplete = { done = it }, modifier = Modifier.testTag("kod"))
+        TextField(value = phone, onValueChange = { phone = it }, visualTransformation = MaskVisualTransformation("(###) ### ## ##"),
+                  modifier = Modifier.testTag("tel"))
+        Text("tamam: $done", modifier = Modifier.testTag("bitti"))
+    }
+}
+
+TEST(code_and_mask_as_kotlin_writes_them) {
+    KompozTestRule rule([] { Verification(); }, {400, 800});
+    rule.onNodeWithTag("kod").performTextInput("4821");
+    CHECK(rule.onNodeWithTag("bitti").text() == "tamam: 4821");
+    rule.onNodeWithTag("tel").performTextInput("5551234567");
+    CHECK(rule.onNodeWithTag("bitti").text() == "tamam: 4821");
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

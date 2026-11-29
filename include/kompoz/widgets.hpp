@@ -2583,6 +2583,19 @@ struct OutputTransformation {
     std::function<void(TextFieldBuffer&)> transformOutput;
 };
 
+// The text typed shown in a mask's places (a phone number, a card, an IBAN, a date): `mask`'s
+// `maskChar`s are where the characters typed go, the rest of it is shown between them as far as
+// the text goes. The value stays the characters typed alone; the caret steps over what the mask
+// adds. Characters beyond the mask's places follow it as they are. Compose has none: apps write
+// this MaskVisualTransformation themselves, for a value field; MaskOutputTransformation is the
+// same for a TextFieldState's. Limit and filter what is typed with an InputTransformation:
+//   TextField(phone, { phone = it.filter { c -> c.isDigit() }.take(10) },
+//             visualTransformation = MaskVisualTransformation("(###) ### ## ##"))      // (555) 123 45 67
+//   TextField(state, inputTransformation = InputTransformation.maxLength(16),
+//             outputTransformation = MaskOutputTransformation("#### #### #### ####"))
+VisualTransformation MaskVisualTransformation(std::string mask, char32_t maskChar = U'#');
+OutputTransformation MaskOutputTransformation(std::string mask, char32_t maskChar = U'#');
+
 // A field's colors (Compose's TextFieldColors, TextFieldDefaults.colors()): each part focused,
 // unfocused, disabled and in error (disabled wins, then error, then focus). Unset ones are
 // Material 3's: the text onSurface (a textStyle color wins); the container

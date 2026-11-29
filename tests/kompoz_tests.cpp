@@ -23221,6 +23221,66 @@ TEST(number_field_decimals_and_a_held_button) {
     CHECK(std::abs(weight.peek() - (3.3 + 6 * 0.5)) < 1e-9 && fieldText(rule) == "6,3");
 }
 
+// ---- Masks and one-time codes ---------------------------------------------------------------
+
+// A mask over a value field: the characters typed in its places, its own parts between them as far as the text goes;
+// the caret steps over what it adds. The same as a TextFieldState's output transformation.
+TEST(mask_visual_transformation_shows_the_text_in_its_places) {
+    VisualTransformation phone = MaskVisualTransformation("(###) ### ## ##");
+    TransformedText t = phone.filter(AnnotatedString("5551234567"));
+    CHECK(t.text.text() == "(555) 123 45 67");
+    CHECK(t.offsetMapping.originalToTransformed(0) == 1 && t.offsetMapping.originalToTransformed(3) == 6 &&
+          t.offsetMapping.originalToTransformed(10) == 15);
+    CHECK(t.offsetMapping.transformedToOriginal(0) == 0 && t.offsetMapping.transformedToOriginal(5) == 3 &&
+          t.offsetMapping.transformedToOriginal(15) == 10);
+    CHECK(phone.filter(AnnotatedString("555")).text.text() == "(555");  // (not past what was typed)
+    CHECK(phone.filter(AnnotatedString("5551")).text.text() == "(555) 1");
+    CHECK(phone.filter(AnnotatedString("")).text.text().empty());
+    // A mask's own parts in UTF-8, and characters beyond its places.
+    TransformedText iban = MaskVisualTransformation("TR## ####").filter(AnnotatedString("123456789"));
+    CHECK(iban.text.text() == "TR12 345678" + std::string("9"));
+    TransformedText money = MaskVisualTransformation("₺ ###").filter(AnnotatedString("250"));
+    CHECK(money.text.text() == "₺ 250" && money.offsetMapping.originalToTransformed(0) == 4);
+    // The output transformation of a field's state: the text shown so, the state's text as typed.
+    TextFieldBuffer card("4111111111111111", TextRange{16, 16});
+    MaskOutputTransformation("#### #### #### ####").transformOutput(card);
+    CHECK(card.text() == "4111 1111 1111 1111");
+    TextFieldBuffer part("41111", TextRange{5, 5});
+    MaskOutputTransformation("#### #### #### ####").transformOutput(part);
+    CHECK(part.text() == "4111 1");
+}
+
+// A one-time code: digits only (the rest dropped), as many as there are boxes; onComplete as the last box fills;
+// Backspace empties the last; a code pasted fills them at once.
+TEST(otp_field_takes_a_code_in_boxes) {
+    auto code = mutableStateOf(std::string());
+    std::vector<std::string> completed;
+    KompozTestRule rule([&] {
+        OtpField(code.get(), [&](std::string v) { code.set(std::move(v)); }, Modifier().testTag("kod"), arg::length = 4,
+                 onComplete = [&](std::string c) { completed.push_back(std::move(c)); });
+    }, {400, 800});
+    rule.onNodeWithTag("kod").performTextInput("1a2");
+    CHECK(code.peek() == "12" && completed.empty());
+    rule.host().textInput("3");
+    rule.host().textInput("4");
+    rule.waitForIdle();
+    CHECK(code.peek() == "1234" && completed == std::vector<std::string>{"1234"});
+    rule.host().textInput("5");  // full: nothing more
+    rule.waitForIdle();
+    CHECK(code.peek() == "1234" && completed.size() == 1);
+    rule.host().keyDown(Key::Backspace);
+    rule.waitForIdle();
+    CHECK(code.peek() == "123");
+    rule.host().keyDown(Key::A, {.ctrl = true});
+    rule.host().textInput("98-76-54");  // pasted: the digits, as many as fit
+    rule.waitForIdle();
+    CHECK(code.peek() == "9876" && completed.size() == 2 && completed[1] == "9876");
+    // The boxes show the characters; accessibility services read the field once, not each box.
+    int editable = 0, boxes = 0;
+    for (const SemanticsNode& n : rule.host().semanticsTree()) editable += n.editable, boxes += n.label == "9";
+    CHECK(editable == 1 && boxes == 0 && fieldText(rule) == "9876");
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

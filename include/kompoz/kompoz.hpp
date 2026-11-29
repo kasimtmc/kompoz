@@ -34,6 +34,7 @@
 #include "nav_host.hpp"
 #include "nested_scroll.hpp"
 #include "number_field.hpp"
+#include "otp_field.hpp"
 #include "pager.hpp"
 #include "platform.hpp"
 #include "preview.hpp"

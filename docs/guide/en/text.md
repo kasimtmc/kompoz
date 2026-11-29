@@ -182,6 +182,40 @@ fun Order() {
 
 The text is typed freely: digits, the language's decimal separator (`Strings`' `decimalSeparator`: "." in English, "," in Turkish; the other one typed becomes it), and a minus where `valueRange` goes below 0; anything else typed or pasted is dropped. It becomes the value when the field loses the focus or Enter is pressed: read, kept in `valueRange` and rounded to `decimals` places (by default as many as `step` has; an `Int`'s to whole numbers). The buttons step it by `step` at once (held, they repeat) and stop at the range's ends; Up and Down step it from the keyboard, Page Up and Page Down ten steps. While the field isn't being edited, its text follows the value. Its label, placeholder, supporting text, prefix, suffix, leading icon, error and colors are a text field's; accessibility services see its range and value and can set it.
 
+### Masks
+
+A phone number, a card, an IBAN or a date is easier to read in its usual shape. `MaskVisualTransformation(mask)` shows the text typed in the mask's `#` places, its other characters between them as far as the text goes; the value stays the characters typed, and the caret steps over what the mask adds. Compose has none (apps write this one themselves); `MaskOutputTransformation(mask)` is the same for a field with a `TextFieldState`. What may be typed is the field's to say:
+
+```kotlin
+@Kompozable
+fun Phone() {
+    var phone by remember { mutableStateOf("") }
+    TextField(
+        value = phone,
+        onValueChange = { phone = it },   // 5551234567
+        visualTransformation = MaskVisualTransformation("(###) ### ## ##"),   // shown (555) 123 45 67
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+        label = { Text("Phone") },
+    )
+}
+```
+
+`maskChar` names another character for the places. Characters typed beyond the mask's places follow it as they are.
+
+### One-time codes
+
+A verification code or a PIN typed in boxes, a character each, is an `OtpField`. Compose has none; Kompoz's is written as its text fields are:
+
+```kotlin
+@Kompozable
+fun Verify(onCode: (String) -> Unit) {
+    var code by remember { mutableStateOf("") }
+    OtpField(value = code, onValueChange = { code = it }, length = 6, onComplete = { onCode(it) })
+}
+```
+
+Typing fills the next box and Backspace empties the last one; a code pasted fills them all at once. Only the characters `keyboardType` takes are kept (digits for `Number`, the default, and `NumberPassword`; letters and digits otherwise), as many as there are boxes. The box the next character goes in is outlined in the primary color, the caret blinking in it; `isError` outlines them in the error color, `obscureText` shows dots (a PIN). `onComplete` is told the code as the last box fills. Accessibility services read it as one text field.
+
 ### Focus
 
 A `FocusRequester` moves focus to a field from code, and `focusManager()` clears it:

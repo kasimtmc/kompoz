@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **Masks and one-time codes**: `MaskVisualTransformation(mask)` and `MaskOutputTransformation(mask)` show the text
+  typed in a mask's `#` places, its other characters between them as far as the text goes, the caret stepping over
+  them (Compose has none; apps write this one themselves); `OtpField(value, onValueChange, length, onComplete, …)`, a
+  code typed in boxes (Kompoz's own): digits (or letters and digits), pasted at once, the next box outlined with a
+  blinking caret, `isError`, `obscureText`, one text field to accessibility services.
 - **Number fields**: `NumberField` and `OutlinedNumberField` (Kompoz's own: Compose has none), a value `Int`, `Float` or
   `Double` with `valueRange`, `step` and `decimals`; − and + at the end (held, they repeat; disabled at the range's
   ends), Up/Down a step and Page Up/Page Down ten from the keyboard; digits, the language's decimal separator

@@ -182,6 +182,40 @@ fun Order() {
 
 Metin serbestçe yazılır: rakamlar, dilin ondalık ayırıcısı (`Strings`'in `decimalSeparator`'ı: İngilizcede ".", Türkçede ","; yazılan öteki ona dönüşür) ve `valueRange` 0'ın altına iniyorsa bir eksi; yazılan ya da yapıştırılan başka her şey atılır. Alan odağı kaybedince ya da Enter'a basılınca değer olur: okunur, `valueRange` içinde tutulur ve `decimals` basamağa yuvarlanır (varsayılan olarak `step`'inki kadar; bir `Int`'inki tam sayıya). Düğmeler onu hemen `step` kadar değiştirir (basılı tutulunca tekrarlar) ve aralığın uçlarında durur; klavyeden Yukarı ve Aşağı bir adım, Page Up ve Page Down on adım değiştirir. Alan düzenlenmezken metni değeri izler. Etiketi, yer tutucusu, yardımcı metni, ön eki, son eki, baştaki simgesi, hatası ve renkleri bir metin alanınınkilerdir; erişilebilirlik hizmetleri aralığını ve değerini görür, değeri ayarlayabilir.
 
+### Maskeler
+
+Bir telefon numarası, kart, IBAN ya da tarih alışıldık biçimiyle daha kolay okunur. `MaskVisualTransformation(mask)`, yazılan metni maskenin `#` yerlerinde, maskenin öteki karakterlerini de metin nereye kadar gidiyorsa aralarında gösterir; değer yazılan karakterler olarak kalır ve imleç maskenin eklediklerinin üzerinden atlar. Compose'da yoktur (uygulamalar bunu kendileri yazar); `MaskOutputTransformation(mask)`, `TextFieldState` kullanan bir alan için aynısıdır. Neyin yazılabileceğini alanın kendisi belirler:
+
+```kotlin
+@Kompozable
+fun Phone() {
+    var phone by remember { mutableStateOf("") }
+    TextField(
+        value = phone,
+        onValueChange = { phone = it },   // 5551234567
+        visualTransformation = MaskVisualTransformation("(###) ### ## ##"),   // (555) 123 45 67 gösterilir
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+        label = { Text("Telefon") },
+    )
+}
+```
+
+`maskChar`, yerler için başka bir karakter belirler. Maskenin yerlerinden fazla yazılan karakterler maskenin ardından olduğu gibi gelir.
+
+### Tek kullanımlık kodlar
+
+Kutulara, her birine bir karakter olarak yazılan bir doğrulama kodu ya da PIN bir `OtpField`'dır. Compose'da yoktur; Kompoz'unki metin alanları gibi yazılır:
+
+```kotlin
+@Kompozable
+fun Verify(onCode: (String) -> Unit) {
+    var code by remember { mutableStateOf("") }
+    OtpField(value = code, onValueChange = { code = it }, length = 6, onComplete = { onCode(it) })
+}
+```
+
+Yazmak sıradaki kutuyu doldurur, Backspace sonuncuyu boşaltır; yapıştırılan bir kod hepsini birden doldurur. Yalnızca `keyboardType`'ın aldığı karakterler tutulur (varsayılan `Number` ve `NumberPassword` için rakamlar; öbürlerinde harfler ve rakamlar), kutu sayısı kadar. Sıradaki karakterin gideceği kutunun çerçevesi ana renktedir, imleç onun içinde yanıp söner; `isError` çerçeveleri hata renginde çizer, `obscureText` nokta gösterir (PIN). Son kutu dolunca `onComplete`'e kod bildirilir. Erişilebilirlik hizmetleri onu tek bir metin alanı olarak okur.
+
 ### Odak
 
 Bir `FocusRequester` odağı koddan bir alana taşır, `focusManager()` ise odağı temizler:

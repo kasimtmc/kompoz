@@ -10,6 +10,7 @@ fun MaterialScreen(modifier: Modifier, colorSource: MutableState<ColorSource>, n
         TooltipSection()
         DropdownSection()
         NumberFieldSection()
+        CodeFieldsSection()
         DatePickerSection()
         TimePickerSection()
         InteractionSection()

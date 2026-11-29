@@ -205,7 +205,7 @@ AssistChip(onClick = { }, label = { Text("Help") }, leadingIcon = { Icon(Icons.F
 
 ## Text fields
 
-`TextField` and `OutlinedTextField`, with labels, placeholders, icons, prefixes, suffixes, supporting text and errors; `SearchBar` and `DockedSearchBar` for search; `NumberField` and `OutlinedNumberField` for a number. See [Text](text.md#text-fields).
+`TextField` and `OutlinedTextField`, with labels, placeholders, icons, prefixes, suffixes, supporting text and errors; `SearchBar` and `DockedSearchBar` for search; `NumberField` and `OutlinedNumberField` for a number; `MaskVisualTransformation` for a phone number or a card; `OtpField` for a one-time code. See [Text](text.md#text-fields).
 
 ## Dialogs, sheets and menus
 

@@ -4,6 +4,12 @@
 
 ## Yayımlanmadı
 
+- **Maskeler ve tek kullanımlık kodlar**: `MaskVisualTransformation(mask)` ve `MaskOutputTransformation(mask)`, yazılan
+  metni maskenin `#` yerlerinde, maskenin öteki karakterlerini de metin nereye kadar gidiyorsa aralarında gösterir;
+  imleç onların üzerinden atlar (Compose'da yok; uygulamalar bunu kendileri yazar); `OtpField(value, onValueChange,
+  length, onComplete, …)`, kutulara yazılan bir kod (Kompoz'un kendisinin): rakamlar (ya da harfler ve rakamlar), bir
+  kerede yapıştırılabilir, sıradaki kutu çerçeveli ve imleci yanıp söner, `isError`, `obscureText`, erişilebilirlik
+  hizmetlerine tek metin alanı.
 - **Sayı alanları**: `NumberField` ve `OutlinedNumberField` (Kompoz'un kendisinin: Compose'da yok); değer `Int`,
   `Float` ya da `Double`, `valueRange`, `step` ve `decimals` ile; sonda − ve + (basılı tutulunca tekrarlar; aralığın
   uçlarında pasif), klavyeden Yukarı/Aşağı bir adım, Page Up/Page Down on adım; rakamlar, dilin ondalık ayırıcısı
