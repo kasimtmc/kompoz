@@ -1353,10 +1353,7 @@ bool operator==(const Painter& a, const Painter& b) {
     return false;
 }
 
-namespace {
-
-// How much a source is scaled to fill a destination (Compose's ContentScale.computeScaleFactor).
-std::pair<float, float> scaleFactor(Size src, Size dst, ContentScale scale) {
+ScaleFactor computeScaleFactor(ContentScale scale, Size src, Size dst) {
     float fit = std::min(dst.width / src.width, dst.height / src.height);
     switch (scale) {
     case ContentScale::Fit: return {fit, fit};
@@ -1365,13 +1362,15 @@ std::pair<float, float> scaleFactor(Size src, Size dst, ContentScale scale) {
         return {crop, crop};
     }
     case ContentScale::FillBounds: return {dst.width / src.width, dst.height / src.height};
-    case ContentScale::Inside: return src.width <= dst.width && src.height <= dst.height ? std::pair{1.f, 1.f} : std::pair{fit, fit};
+    case ContentScale::Inside: return src.width <= dst.width && src.height <= dst.height ? ScaleFactor{1, 1} : ScaleFactor{fit, fit};
     case ContentScale::None: return {1, 1};
     case ContentScale::FillWidth: return {dst.width / src.width, dst.width / src.width};
     case ContentScale::FillHeight: return {dst.height / src.height, dst.height / src.height};
     }
     return {1, 1};
 }
+
+namespace {
 
 // Modifier.paint (Compose's PainterNode): sizes the node by the painter's intrinsic size and
 // draws the painter, scaled and aligned, behind the content.
@@ -1390,7 +1389,7 @@ struct PainterElement final : ModifierElement {
         if (dst.width <= 0 || dst.height <= 0) return {};
         Size own = painter.intrinsicSize();
         Size src{painter.hasIntrinsicSize() && own.width > 0 ? own.width : dst.width, painter.hasIntrinsicSize() && own.height > 0 ? own.height : dst.height};
-        auto [sx, sy] = scaleFactor(src, dst, contentScale);
+        auto [sx, sy] = computeScaleFactor(contentScale, src, dst);
         return {src.width * sx, src.height * sy};
     }
     Size measure(const Constraints& c, const MeasureNext& next, Offset& contentOffset) const override {

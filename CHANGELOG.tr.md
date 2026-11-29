@@ -4,6 +4,12 @@
 
 ## Yayımlanmadı
 
+- **Yakınlaştırılabilir içerik**: saket'in telephoto API'siyle `Modifier.zoomable` ve `rememberZoomableState`:
+  kıstırma, yakınlaşınca kaydırma (yoksa sürükleme pager'ındır), fırlatma, çift dokunuşla yakınlaşıp uzaklaşma, tek
+  parmakla yakınlaştırma, sınırlarda titreşimle lastik etkisi, içerik sınırları içinde; odaktayken klavye ve tekerlek;
+  `zoomTo`/`zoomBy`/`panBy`/`resetZoom`; `rememberSaveable` ile saklanır. Her platformda `Key.Minus`, `Key.Equals`
+  ve `Key.Plus`, platformda varsa (Linux, Android, web) `Key.ZoomIn` ve `Key.ZoomOut`; `ScaleFactor` ve
+  `computeScaleFactor`.
 - **Toast'lar**: dokar3'ün compose-sonner API'siyle `Toaster` ve `rememberToasterState` (Sonner'ın toast'ları):
   pencerenin kenarında yığılır, en yenisi önde, süreleri dolunca kendiliğinden gider (görünmezken durur), id ile
   güncellenir, kaydırılınca gider; türe göre Sonner'ın renkleri, bir eylem ve × ile; erişilebilirlik hizmetlerine

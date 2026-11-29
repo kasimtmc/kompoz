@@ -33,6 +33,9 @@ std::string keyText(Key k) {
     case Key::End: return "End";
     case Key::PageUp: return "PageUp";
     case Key::PageDown: return "PageDown";
+    case Key::Minus: return "-";
+    case Key::Equals: return "=";
+    case Key::Plus: return "+";
     default: return "?";
     }
 }

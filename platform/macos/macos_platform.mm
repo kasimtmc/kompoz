@@ -195,6 +195,9 @@ Key keyOf(NSEvent* e) {
         unichar c = [typed characterAtIndex:0];
         if (c >= 'a' && c <= 'z') return Key(int(Key::A) + int(c - 'a'));
         if (c >= '0' && c <= '9') return Key(int(Key::Zero) + int(c - '0'));
+        if (c == '-') return Key::Minus;
+        if (c == '=') return Key::Equals;
+        if (c == '+') return Key::Plus;
     }
     switch (e.keyCode) {
     case 36:

@@ -260,6 +260,9 @@ Key keyOf(std::string_view key) {
         if (c >= 'A' && c <= 'Z') return Key(int(Key::A) + (c - 'A'));
         if (c >= '0' && c <= '9') return Key(int(Key::Zero) + (c - '0'));
         if (c == ' ') return Key::Space;
+        if (c == '-') return Key::Minus;
+        if (c == '=') return Key::Equals;
+        if (c == '+') return Key::Plus;
     }
     if (key.size() >= 2 && key.size() <= 3 && key[0] == 'F') {
         int n = std::atoi(std::string(key.substr(1)).c_str());
@@ -268,7 +271,8 @@ Key keyOf(std::string_view key) {
     static constexpr std::pair<std::string_view, Key> named[] = {
         {"Enter", Key::Enter},     {"Escape", Key::Escape}, {"Tab", Key::Tab},        {"Backspace", Key::Backspace}, {"Delete", Key::Delete},
         {"ArrowLeft", Key::Left},  {"ArrowRight", Key::Right}, {"ArrowUp", Key::Up}, {"ArrowDown", Key::Down},      {"Home", Key::Home},
-        {"End", Key::End},         {"PageUp", Key::PageUp}, {"PageDown", Key::PageDown}};
+        {"End", Key::End},         {"PageUp", Key::PageUp}, {"PageDown", Key::PageDown},
+        {"ZoomIn", Key::ZoomIn},   {"ZoomOut", Key::ZoomOut}};
     for (auto [name, k] : named)
         if (key == name) return k;
     return Key::Unknown;

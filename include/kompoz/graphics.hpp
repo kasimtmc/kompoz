@@ -522,6 +522,13 @@ struct PixelMap {
 // (FillBounds), as it is unless too big (Inside), as it is (None), or the width or height
 // filled.
 enum class ContentScale { Fit, Crop, FillBounds, Inside, None, FillWidth, FillHeight };
+// How much one is scaled each way (Compose's ScaleFactor).
+struct ScaleFactor {
+    float scaleX = 1, scaleY = 1;
+    friend constexpr bool operator==(const ScaleFactor&, const ScaleFactor&) = default;
+};
+// How much a source of srcSize is scaled to fill dstSize (Compose's ContentScale.computeScaleFactor).
+ScaleFactor computeScaleFactor(ContentScale contentScale, Size srcSize, Size dstSize);
 
 // The size an image is wanted at, in pixels (0: any), as Coil's size and scale: a bigger image
 // may be decoded smaller, by a power of two, but never below it — still filling it one way

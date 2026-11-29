@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **Zoomable content**: `Modifier.zoomable` and `rememberZoomableState` with saket's telephoto API: pinch, pan once
+  zoomed in (else the drag is a pager's), fling, double tap in and out, one-finger quick zoom, rubber banding at the
+  limits with haptic feedback, the content kept within its bounds; the keyboard and the wheel while focused;
+  `zoomTo`/`zoomBy`/`panBy`/`resetZoom`; saved with `rememberSaveable`. `Key.Minus`, `Key.Equals` and `Key.Plus` on
+  every platform, `Key.ZoomIn` and `Key.ZoomOut` where it has them (Linux, Android, the web); `ScaleFactor` and
+  `computeScaleFactor`.
 - **Toasts**: `Toaster` and `rememberToasterState` with dokar3's compose-sonner API (Sonner's toasts): stacked at the
   window's edge, the newest in front, going by themselves after their duration (paused out of sight), updated by id,
   swiped away, with Sonner's colors by type, an action and a ×; read out to accessibility services. Kotlin's

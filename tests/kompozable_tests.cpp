@@ -3403,6 +3403,47 @@ TEST(toasts_as_kotlin_writes_them) {
     CHECK(!rule.onNodeWithText("Kaydedildi").exists());
 }
 
+// A photo viewer as telephoto's Modifier.zoomable is written: its state with a zoom spec, the
+// content's location, a click, a double click's listener, zoomTo and resetZoom from buttons.
+@Kompozable
+fun PhotoViewer() {
+    val zoomableState = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 3f))
+    val scope = rememberCoroutineScope()
+    var taps by remember { mutableStateOf(0) }
+    zoomableState.setContentLocation(ZoomableContentLocation.scaledInsideAndCenterAligned(Size(300f, 200f)))
+    Column {
+        Box(
+            modifier = Modifier
+                .size(300.dp)
+                .zoomable(
+                    state = zoomableState,
+                    gestures = EnabledZoomGestures(zoom = true, pan = true),
+                    onClick = { offset -> taps++ },
+                    onDoubleClick = DoubleClickToZoomListener.cycle(maxZoomFactor = 2f),
+                )
+                .testTag("foto")
+        )
+        Text(if ((zoomableState.zoomFraction ?: 0f) > 0.5f) "yakın" else "uzak")
+        Button(onClick = { scope.launch { zoomableState.zoomTo(zoomFactor = 3f) } }) { Text("büyüt") }
+        Button(onClick = { scope.launch { zoomableState.resetZoom() } }) { Text("sıfırla") }
+        Text("dokunma: $taps", modifier = Modifier.testTag("dokunma"))
+    }
+}
+
+TEST(zoomable_as_kotlin_writes_it) {
+    KompozTestRule rule([] { PhotoViewer(); }, {400, 800});
+    CHECK(rule.onNodeWithText("uzak").exists());
+    rule.onNodeWithText("büyüt").performClick();
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("yakın").exists());
+    rule.onNodeWithText("sıfırla").performClick();
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("uzak").exists());
+    rule.onNodeWithTag("foto").performClick();
+    rule.advanceTimeBy(400);
+    CHECK(rule.onNodeWithTag("dokunma").text() == "dokunma: 1");
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

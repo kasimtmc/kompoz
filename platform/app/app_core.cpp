@@ -681,7 +681,8 @@ std::string stepScript(App& app) {
                 {"enter", Key::Enter}, {"backspace", Key::Backspace}, {"escape", Key::Escape}, {"tab", Key::Tab},
                 {"space", Key::Space}, {"up", Key::Up},       {"down", Key::Down},     {"left", Key::Left},
                 {"right", Key::Right}, {"home", Key::Home},   {"end", Key::End},       {"delete", Key::Delete},
-                {"pageup", Key::PageUp}, {"pagedown", Key::PageDown}};
+                {"pageup", Key::PageUp}, {"pagedown", Key::PageDown}, {"minus", Key::Minus}, {"equals", Key::Equals},
+                {"plus", Key::Plus}};
             // ctrl+, shift+ and alt+ in front, any order; then a name, a letter, a digit or f1..f12.
             KeyModifiers mods;
             std::string_view bare = name;

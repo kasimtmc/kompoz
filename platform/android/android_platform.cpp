@@ -95,6 +95,17 @@ Key keyOf(int code) {
     case 123: return Key::End;   // MOVE_END
     case 92: return Key::PageUp;
     case 93: return Key::PageDown;
+    case 69:   // MINUS
+    case 156:  // NUMPAD_SUBTRACT
+        return Key::Minus;
+    case 70:   // EQUALS
+    case 161:  // NUMPAD_EQUALS
+        return Key::Equals;
+    case 81:   // PLUS
+    case 157:  // NUMPAD_ADD
+        return Key::Plus;
+    case 168: return Key::ZoomIn;  // ZOOM_IN
+    case 169: return Key::ZoomOut;
     default: return Key::Unknown;
     }
 }

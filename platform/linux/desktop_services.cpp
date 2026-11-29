@@ -52,6 +52,14 @@ Key keyOf(uint32_t sym) {
     case XKB_KEY_End: return Key::End;
     case XKB_KEY_Page_Up: return Key::PageUp;
     case XKB_KEY_Page_Down: return Key::PageDown;
+    case XKB_KEY_minus:
+    case XKB_KEY_KP_Subtract: return Key::Minus;
+    case XKB_KEY_equal:
+    case XKB_KEY_KP_Equal: return Key::Equals;
+    case XKB_KEY_plus:
+    case XKB_KEY_KP_Add: return Key::Plus;
+    case XKB_KEY_XF86ZoomIn: return Key::ZoomIn;
+    case XKB_KEY_XF86ZoomOut: return Key::ZoomOut;
     default: return Key::Unknown;
     }
 }

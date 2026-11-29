@@ -78,6 +78,23 @@ fun ZoomableImage() {
 }
 ```
 
+### Zoomable content
+
+For a photo viewer, a map or a document, `Modifier.zoomable` does the rest: telephoto's API (saket's library for it in Compose). It keeps the content within its bounds, zooms within limits (stretching a little past them and springing back), flings, zooms in and back out on a double tap, zooms with one finger on a double tap held and dragged up or down, and buzzes at the limits. One finger only pans once zoomed in: not zoomed, its drag is left to a pager or a list around it.
+
+```kotlin
+@Kompozable
+fun PhotoViewer(onTap: () -> Unit) {
+    val painter = BitmapPainter(imageResource("images/map.png"))
+    val zoomableState = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 4f))
+    zoomableState.setContentLocation(ZoomableContentLocation.scaledInsideAndCenterAligned(painter.intrinsicSize))
+    Image(painter, contentDescription = "Map", contentScale = ContentScale.Inside,
+          modifier = Modifier.fillMaxSize().zoomable(zoomableState, onClick = { offset -> onTap() }))
+}
+```
+
+The content location tells it where the image is in the layout (`SameAsLayoutBounds` by default); the state's `contentScale` (Fit) and `contentAlignment` (Center) then place it, so the `Image` draws it `Inside`. `ZoomSpec(maxZoomFactor, minZoomFactor, overzoomEffect)` sets the limits (`OverzoomEffect.RubberBanding`, `NoLimits`, `Disabled`). `gestures = EnabledZoomGestures(zoom = …, pan = …)` turns gestures off; `onClick` and `onLongClick` take the place of `clickable`, which zoomable's gestures leave no room for; `onDoubleClick` is `DoubleClickToZoomListener.cycle(maxZoomFactor)` or `null`. While it has the focus, Ctrl and `=` or `-` zoom and the arrows pan (`hardwareShortcutsSpec`); Alt and the wheel, Ctrl and the wheel and touchpad pinches zoom around the pointer. From code, in a coroutine: `zoomTo`, `zoomBy`, `panBy`, `resetZoom`; `zoomFraction` says how far in it is, `contentTransformation` how it is drawn (for content that applies it itself: `autoApplyTransformations = false`). The zoom and pan are saved with `rememberSaveable`'s state.
+
 ## pointerInput
 
 For gestures of your own, `Modifier.pointerInput(key) { }` runs a coroutine that receives the node's pointer events. The gesture detectors run inside it:

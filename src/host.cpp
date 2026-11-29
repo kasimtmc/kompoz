@@ -3146,7 +3146,8 @@ bool KompozHost::editKey(Key key, KeyModifiers modifiers) {
     default: break;
     }
     // What a key types arrives as text input; the key itself stays with the field.
-    bool typing = (key >= Key::A && key <= Key::Z) || (key >= Key::Zero && key <= Key::Nine) || key == Key::Space;
+    bool typing = (key >= Key::A && key <= Key::Z) || (key >= Key::Zero && key <= Key::Nine) || key == Key::Space ||
+                  key == Key::Minus || key == Key::Equals || key == Key::Plus;
     return typing && !modifiers.ctrl && !modifiers.alt;
 }
 

@@ -185,6 +185,8 @@ enum class Key {
     A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
     Zero, One, Two, Three, Four, Five, Six, Seven, Eight, Nine,
     F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+    Minus, Equals, Plus,  // (the keypad's too)
+    ZoomIn, ZoomOut,      // (a camera's, a remote's: Android's)
     // Compose's names for the same keys.
     DirectionLeft = Left, DirectionRight = Right, DirectionUp = Up, DirectionDown = Down, MoveHome = Home, MoveEnd = End,
     Spacebar = Space,
@@ -1180,6 +1182,8 @@ class Modifier;
 enum class ExposedDropdownMenuAnchorType;  // (material.hpp)
 struct PlaceholderOptions;  // (placeholder.hpp)
 class Shimmer;
+class ZoomableState;     // (zoomable.hpp)
+struct ZoomableOptions;
 namespace detail {
 // All of a node's semantics modifiers as one (a toggleable's role and state with the
 // description given after it): descriptions joined, the first role, state and state
@@ -2165,6 +2169,13 @@ public:
         static_assert(P::check<A...>());
         return shimmer(P::arg<detail::names::CustomShimmer>(args...));
     }
+    // Zoomed and panned by pinches, pans, flings and double taps, within its bounds and the state's
+    // limits (zoomable.hpp: telephoto's); its content drawn so, unless the state leaves that to it.
+    Modifier zoomable(const ZoomableState& state, const ZoomableOptions& options, CallSite site = CallSite::current()) const;
+    Modifier zoomable(const ZoomableState& state, CallSite site = CallSite::current()) const;
+    template <class... A>
+        requires(detail::anyNamedArgument<A...>)
+    Modifier zoomable(A&&... args) const;  // zoomable(state, gestures = …, onClick = …, onLongClick = …, onDoubleClick = …, clipToBounds = …, interactionSource = …)
     // The resize cursor over it (Compose Multiplatform's SplitPane names).
     Modifier cursorForHorizontalResize() const { return pointerHoverIcon(Cursor::ResizeHorizontal); }
     Modifier cursorForVerticalResize() const { return pointerHoverIcon(Cursor::ResizeVertical); }

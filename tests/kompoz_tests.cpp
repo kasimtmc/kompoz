@@ -23489,6 +23489,199 @@ TEST(toaster_shows_updates_and_dismisses_toasts) {
     CHECK(!rule.onNodeWithText("4").exists() && !rule.onNodeWithText("1").exists());
 }
 
+// ---- Zoomable --------------------------------------------------------------------------------
+
+namespace {
+// Two fingers from a0, b0 to a1, b1, held still a moment before they are lifted (no fling).
+void pinchAndHold(KompozTestRule& rule, Offset a0, Offset a1, Offset b0, Offset b1) {
+    pinch(rule, a0, a1, b0, b1, 10, false);
+    rule.advanceTimeBy(200);
+    rule.host().pointerUp(a1, -1, 1);
+    rule.host().pointerUp(b1, -1, 2);
+    rule.waitForIdle();
+}
+void tapAt(KompozTestRule& rule, Offset p) {
+    rule.host().pointerDown(p);
+    rule.advanceFrame();
+    rule.host().pointerUp(p);
+    rule.advanceFrame();
+}
+} // namespace
+
+TEST(zoomable_zooms_pans_and_keeps_the_content_in_bounds) {
+    ScrollState scroll;
+    std::optional<ZoomableState> state;
+    std::optional<CoroutineScope> scope;
+    auto clicks = std::make_shared<std::vector<Offset>>();
+    auto longClicks = std::make_shared<int>(0);
+    auto haptics = std::make_shared<std::vector<HapticFeedbackType>>();
+    FocusRequester focus;
+    KompozTestRule rule([&] {
+        state = rememberZoomableState(ZoomSpec(4.f));
+        scope = rememberCoroutineScope();
+        Column(Modifier().fillMaxSize().verticalScroll(scroll), [&] {
+            Box(Modifier().size(400).focusRequester(focus).zoomable(*state, ZoomableOptions{
+                .onClick = [clicks](Offset at) { clicks->push_back(at); },
+                .onLongClick = [longClicks](Offset) { ++*longClicks; }}));
+            Box(Modifier().height(2000));
+        });
+    }, {400, 800});
+    rule.host().setCallbacks({.hapticFeedback = [haptics](HapticFeedbackType t) { haptics->push_back(t); }});
+    KompozHost& h = rule.host();
+    auto t = [&] { return state->contentTransformation(); };
+    auto reset = [&] {
+        scope->launch([s = *state]() -> Task { co_await s.resetZoom(snap()); });
+        rule.waitForIdle();
+    };
+    CHECK(t().isSpecified && near(t().scale.scaleX, 1) && t().offset == Offset{} && state->zoomFraction() == 0.f);
+
+    // Not zoomed in: a finger's drag is the page's.
+    slowDrag(rule, {200, 300}, {200, 200});
+    CHECK(scroll.value() > 80 && near(t().scale.scaleX, 1));
+    scroll.scrollTo(0);
+    rule.waitForIdle();
+
+    // Two fingers 100 dp apart to 200 around (200, 200): twice the size, that point where it was.
+    pinchAndHold(rule, {150, 200}, {100, 200}, {250, 200}, {300, 200});
+    CHECK(near(t().scale.scaleX, 2, 0.02f) && near(t().offset.x, -200, 3) && near(t().offset.y, -200, 3) && near(scroll.value(), 0));
+    CHECK(near(*state->zoomFraction(), 1.f / 3, 0.01f));  // (1 to 4)
+    // Zoomed in, a finger pans (the slop's first 5 dp aside), as far as the content's edge.
+    slowDrag(rule, {200, 200}, {300, 200});
+    CHECK(t().offset.x > -110 && t().offset.x < -100 && near(scroll.value(), 0));
+    slowDrag(rule, {100, 200}, {390, 200});
+    CHECK(near(t().offset.x, 0, 0.01f));
+    reset();
+    CHECK(near(t().scale.scaleX, 1) && near(t().offset.x, 0, 0.01f));
+
+    // Past the maximum it stretches (rubber banding), then springs back to it with a buzz.
+    pinch(rule, {175, 200}, {0, 200}, {225, 200}, {400, 200}, 10, false);
+    float stretched = t().scale.scaleX;
+    rule.advanceTimeBy(200);
+    h.pointerUp({0, 200}, -1, 1);
+    h.pointerUp({400, 200}, -1, 2);
+    rule.waitForIdle();
+    CHECK(stretched > 4.01f && stretched < 5.61f && near(t().scale.scaleX, 4, 0.01f));
+    CHECK(!haptics->empty() && haptics->back() == HapticFeedbackType::Reject);
+    reset();
+
+    // A double tap zooms in to the maximum around it, another one back out; neither is a click.
+    tapAt(rule, {100, 100});
+    rule.advanceTimeBy(100);
+    tapAt(rule, {100, 100});
+    rule.waitForIdle();
+    CHECK(near(t().scale.scaleX, 4, 0.01f) && near(t().offset.x, -300, 0.5f) && near(t().offset.y, -300, 0.5f));
+    rule.advanceTimeBy(500);
+    tapAt(rule, {100, 100});
+    rule.advanceTimeBy(100);
+    tapAt(rule, {100, 100});
+    rule.waitForIdle();
+    CHECK(near(t().scale.scaleX, 1, 0.01f) && clicks->empty());
+    // A tap is a click (once no second one comes), a long press a long click.
+    rule.advanceTimeBy(500);
+    tapAt(rule, {50, 60});
+    rule.advanceTimeBy(400);
+    CHECK(clicks->size() == 1 && near(clicks->front().x, 50) && near(clicks->front().y, 60));
+    h.pointerDown({50, 60});
+    rule.advanceTimeBy(600);
+    h.pointerUp({50, 60});
+    rule.waitForIdle();
+    CHECK(*longClicks == 1 && clicks->size() == 1);
+
+    // A double tap held and dragged down zooms in (quick zoom), no double tap's jump.
+    rule.advanceTimeBy(500);
+    tapAt(rule, {200, 200});
+    rule.advanceTimeBy(100);
+    h.pointerDown({200, 200});
+    for (int i = 1; i <= 20; ++i) {
+        rule.advanceFrame();
+        h.pointerMove({200, 200 + 5.f * float(i)});
+    }
+    h.pointerUp({200, 300});
+    rule.waitForIdle();
+    CHECK(t().scale.scaleX > 1.3f && t().scale.scaleX < 1.6f && near(scroll.value(), 0));
+    reset();
+
+    // The keyboard, while it has the focus: Ctrl and = zooms in by a fifth, Ctrl and - out (not
+    // below the minimum), an arrow pans 50 dp (within the bounds).
+    focus.requestFocus();
+    rule.waitForIdle();
+    CHECK(h.keyDown(Key::Equals, {.ctrl = true}));
+    rule.waitForIdle();
+    CHECK(near(t().scale.scaleX, 1.2f, 0.001f) && near(t().offset.x, -40, 0.01f));
+    CHECK(h.keyDown(Key::Right));
+    rule.waitForIdle();
+    CHECK(near(t().offset.x, -80, 0.01f));  // (-90 asked: 80 is as far as it goes)
+    CHECK(h.keyDown(Key::Minus, {.ctrl = true}));
+    rule.waitForIdle();
+    CHECK(near(t().scale.scaleX, 1, 0.001f));
+    CHECK(!h.keyDown(Key::Minus));  // (without Ctrl: not its)
+    // The mouse: Alt and the wheel zoom in around the pointer, Ctrl and the wheel (a touchpad's
+    // pinch) too, as transformable here.
+    h.setKeyboardModifiers({.alt = true});
+    h.scroll({200, 200}, 1);
+    h.setKeyboardModifiers({});
+    rule.waitForIdle();
+    CHECK(near(t().scale.scaleX, 1.1f, 0.001f) && near(scroll.value(), 0));
+    CHECK(h.zoom({200, 200}, 1.5f));
+    rule.waitForIdle();
+    CHECK(near(t().scale.scaleX, 1.65f, 0.001f));
+}
+
+TEST(zoomable_content_location_and_saved_state) {
+    // An image 200 x 100 (Inside, centered) in 400 x 400, fit to it: twice its size, in the middle.
+    std::optional<ZoomableState> state;
+    auto shown = mutableStateOf(true);
+    auto height = mutableStateOf(400.f);
+    auto location = mutableStateOf(ZoomableContentLocation::scaledInsideAndCenterAligned(Size{200, 100}));
+    auto app = [&] {
+        return [&] {
+            if (!shown.get()) return;
+            state = rememberZoomableState(ZoomSpec(4.f));
+            state->setContentLocation(location.get());
+            Box(Modifier().width(400).height(height.get()).zoomable(*state));
+        };
+    };
+    {
+        KompozTestRule rule(app(), {400, 800});
+        auto t = state->contentTransformation();
+        CHECK(t.isSpecified && near(t.scale.scaleX, 2, 0.001f) && near(t.offset.x, -200, 0.01f) && near(t.offset.y, -200, 0.01f));
+        CHECK(near(t.scaleMetadata.initialScale.scaleX, 2, 0.001f) && near(t.scaleMetadata.userZoom, 1, 0.001f));
+        // Not known yet: hidden (scale 0) and no zoom fraction.
+        location.set(ZoomableContentLocation::Unspecified);
+        rule.waitForIdle();
+        CHECK(!state->contentTransformation().isSpecified && !state->zoomFraction());
+        location.set(ZoomableContentLocation::SameAsLayoutBounds);
+        rule.waitForIdle();
+        // Zoomed in twice around the middle, then saved.
+        pinchAndHold(rule, {150, 200}, {100, 200}, {250, 200}, {300, 200});
+        t = state->contentTransformation();
+        CHECK(near(t.scale.scaleX, 2, 0.02f) && near(t.offset.x, -200, 3));
+        std::vector<uint8_t> bytes = rule.host().saveState();
+        float scale = t.scale.scaleX;
+        Offset offset = t.offset;
+        shown.set(false);
+        // Restored in the same viewport: as it was.
+        {
+            KompozTestRule again(app(), {400, 800});
+            again.host().restoreState(bytes);
+            shown.set(true);
+            again.waitForIdle();
+            auto r = state->contentTransformation();
+            CHECK(near(r.scale.scaleX, scale, 0.001f) && near(r.offset.x, offset.x, 0.01f) && near(r.offset.y, offset.y, 0.01f));
+        }
+        // In a shorter one: the same zoom, the point that was in the middle in the middle again.
+        shown.set(false);
+        height.set(300);
+        KompozTestRule shorter(app(), {400, 800});
+        shorter.host().restoreState(bytes);
+        shown.set(true);
+        shorter.waitForIdle();
+        auto r = state->contentTransformation();
+        float anchorY = (200 - offset.y) / scale;  // (the content's point that was at the middle)
+        CHECK(near(r.scale.scaleY, scale, 0.001f) && near(r.offset.y, 150 - anchorY * scale, 0.05f) && near(r.offset.x, offset.x, 0.01f));
+    }
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

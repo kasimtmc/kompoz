@@ -78,6 +78,23 @@ fun ZoomableImage() {
 }
 ```
 
+### Yakınlaştırılabilir içerik
+
+Bir fotoğraf gösterici, bir harita ya da bir belge için gerisini `Modifier.zoomable` yapar: telephoto'nun API'si (saket'in Compose için bu işe ayrılmış kitaplığı). İçeriği kendi sınırları içinde tutar, sınırlar içinde yakınlaştırır (onları biraz aşıp geri yaylanarak), fırlatılınca kayar, çift dokunuşla yakınlaşıp geri uzaklaşır, çift dokunup basılı tutarak yukarı ya da aşağı sürükleyince tek parmakla yakınlaştırır ve sınırlarda titrer. Tek parmak yalnızca yakınlaşınca kaydırır: yakınlaşmamışken sürükleme, çevresindeki pager'a ya da listeye kalır.
+
+```kotlin
+@Kompozable
+fun PhotoViewer(onTap: () -> Unit) {
+    val painter = BitmapPainter(imageResource("images/map.png"))
+    val zoomableState = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 4f))
+    zoomableState.setContentLocation(ZoomableContentLocation.scaledInsideAndCenterAligned(painter.intrinsicSize))
+    Image(painter, contentDescription = "Harita", contentScale = ContentScale.Inside,
+          modifier = Modifier.fillMaxSize().zoomable(zoomableState, onClick = { offset -> onTap() }))
+}
+```
+
+İçerik konumu, görselin yerleşimde nerede olduğunu söyler (varsayılanı `SameAsLayoutBounds`); sonra durumun `contentScale`'i (Fit) ve `contentAlignment`'ı (Center) onu yerleştirir, bu yüzden `Image` onu `Inside` çizer. `ZoomSpec(maxZoomFactor, minZoomFactor, overzoomEffect)` sınırları belirler (`OverzoomEffect.RubberBanding`, `NoLimits`, `Disabled`). `gestures = EnabledZoomGestures(zoom = …, pan = …)` hareketleri kapatır; `onClick` ve `onLongClick`, zoomable'ın hareketlerinin yer bırakmadığı `clickable`'ın yerini tutar; `onDoubleClick`, `DoubleClickToZoomListener.cycle(maxZoomFactor)` ya da `null`'dır. Odak ondayken Ctrl ile `=` ya da `-` yakınlaştırır, oklar kaydırır (`hardwareShortcutsSpec`); Alt ile tekerlek, Ctrl ile tekerlek ve dokunmatik yüzeyde kıstırma imlecin çevresinde yakınlaştırır. Koddan, bir coroutine içinde: `zoomTo`, `zoomBy`, `panBy`, `resetZoom`; `zoomFraction` ne kadar yakın olduğunu, `contentTransformation` nasıl çizildiğini söyler (dönüşümü kendisi uygulayan içerik için: `autoApplyTransformations = false`). Yakınlık ve kaydırma `rememberSaveable`'ın durumuyla saklanır.
+
 ## pointerInput
 
 Kendi hareketleriniz için `Modifier.pointerInput(key) { }`, düğümün işaretçi olaylarını alan bir coroutine çalıştırır. Hareket algılayıcıları bunun içinde çalışır:

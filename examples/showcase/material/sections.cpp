@@ -353,6 +353,40 @@ fun ToastSection() {
     Toaster(state = toaster, richColors = true, showCloseButton = true)
 }
 
+// Zoomable (telephoto's Modifier.zoomable): a drawing pinched, panned, flung, double-tapped (in
+// and back out) or zoomed with one finger (a double tap held and dragged); Ctrl and = or -, and
+// Alt and the wheel, once clicked. How far it is zoomed under it; buttons zoom from code.
+@Kompozable
+fun ZoomableSection() {
+    val zoomableState = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 6f))
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
+    val cs = MaterialTheme.colorScheme
+    Section("Zoomable") {
+        Box(modifier = Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(12.dp))) {
+            Canvas(modifier = Modifier.fillMaxSize().focusRequester(focus).zoomable(zoomableState, onClick = { offset -> focus.requestFocus() })) {
+                drawRect(cs.surfaceContainerHighest)
+                drawRect(Color(0x734F8FBF), topLeft = Offset(0f, size.height * 0.62f), size = Size(size.width, size.height * 0.38f))
+                drawRoundRect(Color(0x806FAF6F), topLeft = Offset(size.width * 0.55f, size.height * 0.12f),
+                              size = Size(size.width * 0.3f, size.height * 0.2f), cornerRadius = CornerRadius(24f))
+                for (i in 1 until 6) {
+                    drawLine(cs.outlineVariant, start = Offset(size.width * i / 6, 0f), end = Offset(size.width * i / 6 - 40, size.height), strokeWidth = 3f)
+                    drawLine(cs.outlineVariant, start = Offset(0f, size.height * i / 8), end = Offset(size.width, size.height * i / 8 + 30), strokeWidth = 2f)
+                }
+                for (p in listOf(Offset(0.3f, 0.3f), Offset(0.7f, 0.45f), Offset(0.45f, 0.55f), Offset(0.2f, 0.5f))) {
+                    drawCircle(cs.error, radius = 6f, center = Offset(size.width * p.x, size.height * p.y))
+                    drawCircle(Color.White, radius = 2.5f, center = Offset(size.width * p.x, size.height * p.y))
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Yakınlık %${((zoomableState.zoomFraction ?: 0f) * 100).roundToInt()}", modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { scope.launch { zoomableState.zoomBy(zoomFactor = 2f) } }) { Text("2×") }
+            OutlinedButton(onClick = { scope.launch { zoomableState.resetZoom() } }) { Text("Sıfırla") }
+        }
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

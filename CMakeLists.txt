@@ -82,6 +82,7 @@ add_library(kompoz_core STATIC
     src/otp_field.cpp
     src/placeholder.cpp
     src/toaster.cpp
+    src/zoomable.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp

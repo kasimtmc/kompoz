@@ -274,6 +274,10 @@ Key keyOf(WPARAM vk) {
     case VK_END: return Key::End;
     case VK_PRIOR: return Key::PageUp;
     case VK_NEXT: return Key::PageDown;
+    case VK_OEM_MINUS:
+    case VK_SUBTRACT: return Key::Minus;
+    case VK_OEM_PLUS: return Key::Equals;  // (the = and + key, as Android's KEYCODE_EQUALS)
+    case VK_ADD: return Key::Plus;
     default: return Key::Unknown;
     }
 }
