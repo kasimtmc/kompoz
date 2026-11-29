@@ -3326,6 +3326,31 @@ TEST(chip_text_field_as_kotlin_writes_it) {
     CHECK(rule.onNodeWithTag("say").text() == "2 etiket, tıklanan: kompoz");
 }
 
+// An accordion as Compose Unstyled's Disclosure writes it: one section open at a time.
+@Kompozable
+fun Faq() {
+    val questions = listOf("Kompoz nedir?" to "C++ için bir UI kütüphanesi.", "Lisansı ne?" to "Apache 2.0.")
+    var open by remember { mutableStateOf(-1) }
+    Column {
+        questions.forEachIndexed { i, qa ->
+            Disclosure(expanded = open == i, onExpandedChange = { open = if (it) i else -1 }) {
+                DisclosureButton(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) { Text(qa.first) }
+                DisclosedContent(enter = expandVertically(), exit = shrinkVertically()) { Text(qa.second) }
+            }
+        }
+    }
+}
+
+TEST(accordion_as_kotlin_writes_it) {
+    KompozTestRule rule([] { Faq(); }, {400, 800});
+    rule.onNodeWithText("Kompoz nedir?").performClick();
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("C++ için bir UI kütüphanesi.").exists() && !rule.onNodeWithText("Apache 2.0.").exists());
+    rule.onNodeWithText("Lisansı ne?").performClick();  // the other one closes
+    rule.waitForIdle();
+    CHECK(!rule.onNodeWithText("C++ için bir UI kütüphanesi.").exists() && rule.onNodeWithText("Apache 2.0.").exists());
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

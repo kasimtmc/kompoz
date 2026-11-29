@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **Açılıp kapanan bölümler**: Compose Unstyled'ın API'siyle (ve `Unstyled…` adlarıyla) `Disclosure`, `DisclosureButton`
+  ve `DisclosedContent`: `expanded` uygulamanın (akordeon: bir seferde biri açık), düğme tıklama, Enter ya da Boşluk ile
+  açıp kapatır ve erişilebilirlik hizmetlerine açık ya da kapalı olduğunu söyler, içerik `enter` ve `exit` ile gelip
+  gider.
 - **Bir alana yazılan çipler**: dokar3'ün ChipTextField API'siyle `ChipTextField`, `OutlinedChipTextField` ve
   `BasicChipTextField` (`Chip` ve ondan türetilen sınıflar, `rememberChipTextFieldState<T>()`, `onSubmit`,
   `chipLeadingIcon`, `chipTrailingIcon`, `CloseButton`, `readOnlyChips`, `onChipClick`,

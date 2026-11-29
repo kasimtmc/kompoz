@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Sections that open and close**: `Disclosure`, `DisclosureButton` and `DisclosedContent` with Compose Unstyled's
+  API (and its `Unstyled…` names): the app's `expanded` (an accordion: one open at a time), the button toggling it by
+  click, Enter or Space and telling accessibility services it is expanded or collapsed, the content coming in and
+  going with `enter` and `exit`.
 - **Chips typed in a field**: `ChipTextField`, `OutlinedChipTextField` and `BasicChipTextField` with dokar3's
   ChipTextField API (`Chip` and classes derived from it, `rememberChipTextFieldState<T>()`, `onSubmit`,
   `chipLeadingIcon`, `chipTrailingIcon`, `CloseButton`, `readOnlyChips`, `onChipClick`, `ChipTextFieldDefaults.chipStyle`):

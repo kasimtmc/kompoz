@@ -23357,6 +23357,38 @@ TEST(chip_text_field_makes_chips_of_what_is_typed) {
     CHECK(rule.onNodeWithText("b").exists() && rule.onAllNodesWithContentDescription("Remove").size() == 3);
 }
 
+// ---- Disclosure -----------------------------------------------------------------------------
+
+// The button opens and closes it (a click, Enter); its content is composed while it is open, and gone once it has
+// gone out; to accessibility services the button is expanded or collapsed, with the action that changes it.
+TEST(disclosure_opens_and_closes_its_content) {
+    auto open = mutableStateOf(false);
+    KompozTestRule rule([&] {
+        Disclosure(open.get(), [&](bool v) { open.set(v); }, Modifier(), [&] {
+            DisclosureButton(Modifier().testTag("düğme"), [] { Text("Ayrıntılar"); });
+            DisclosedContent([] { Text("Gizli metin"); });
+        });
+    }, {400, 800});
+    CHECK(!rule.onNodeWithText("Gizli metin").exists());
+    auto semantics = detail::semanticsOf(rule.onNodeWithTag("düğme").node()->modifier);
+    CHECK(semantics && semantics->role == SemanticsRole::Button && semantics->stateDescription == "Collapsed" &&
+          semantics->customActions.size() == 1 && semantics->customActions[0].label == "Expand");
+    rule.onNodeWithTag("düğme").performClick();
+    rule.waitForIdle();
+    CHECK(open.peek() && rule.onNodeWithText("Gizli metin").exists());
+    semantics = detail::semanticsOf(rule.onNodeWithTag("düğme").node()->modifier);
+    CHECK(semantics && semantics->stateDescription == "Expanded" && semantics->customActions[0].label == "Collapse");
+    if (semantics) semantics->customActions[0].action();  // (accessibility services' collapse)
+    rule.waitForIdle();
+    CHECK(!open.peek() && !rule.onNodeWithText("Gizli metin").exists());
+    // The keyboard: Tab to the button, Enter.
+    rule.host().keyDown(Key::Tab);
+    rule.host().keyDown(Key::Enter);
+    rule.host().keyUp(Key::Enter);
+    rule.waitForIdle();
+    CHECK(open.peek());
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

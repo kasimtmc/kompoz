@@ -11,6 +11,7 @@
 #include "channel.hpp"
 #include "coroutines.hpp"
 #include "datatable.hpp"
+#include "disclosure.hpp"
 #include "filekit.hpp"
 #include "markdown.hpp"
 #include "markdown_parser.hpp"

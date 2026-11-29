@@ -267,6 +267,34 @@ fun ChipTextFieldSection() {
     }
 }
 
+// Disclosure: an accordion, one section open at a time, its arrow turning as it opens.
+private val faq = listOf(
+    "Kompoz nedir?" to "Jetpack Compose gibi yazılan, C++ için bir UI kütüphanesi.",
+    "Hangi platformlarda çalışır?" to "Linux, Windows, macOS, Android ve web.",
+    "Kotlin mi, C++ mı?" to "İkisi de: @Kompozable işlevler Kotlin'in sözdizimiyle, geri kalanı C++.")
+
+@Kompozable
+fun DisclosureSection() {
+    var open by remember { mutableStateOf(0) }
+    Section("Disclosure") {
+        faq.forEachIndexed { i, qa ->
+            val turn by animateFloatAsState(if (open == i) 180f else 0f)
+            Disclosure(expanded = open == i, onExpandedChange = { open = if (it) i else -1 }) {
+                DisclosureButton(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(qa.first, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.rotate(turn))
+                    }
+                }
+                DisclosedContent {
+                    Text(qa.second, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp, 0.dp, 12.dp, 12.dp))
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

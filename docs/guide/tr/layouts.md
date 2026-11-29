@@ -259,6 +259,31 @@ HorizontalSplitPane(splitPaneState = state, modifier = Modifier.fillMaxSize()) {
 
 `SplitPaneState.positionPercentage` ayırıcının yeridir; 0 (ilk panel en küçüğünde) ile 1 (ikincisi en küçüğünde) arasında. Okuyun ya da ayırıcıyı taşımak için değiştirin. `moveEnabled = false` kullanıcının taşımasını engeller; `dispatchRawMovement(delta)` onu dp cinsinden taşır. `rememberSplitPaneState` uygulamanın durumuyla birlikte kaydedilir.
 
+## Açılıp kapanan bölümler
+
+Bir akordeonun bölümü ya da "ayrıntıları göster", bir `Disclosure`'dır. Compose'da yoktur; Kompoz'da görünümü size bırakan Compose Unstyled'ınki vardır: `DisclosureButton` onu açıp kapatır, `DisclosedContent` açıkken oradadır.
+
+```kotlin
+@Kompozable
+fun Faq(questions: List<Pair<String, String>>) {
+    var open by remember { mutableStateOf(-1) }   // bir seferde bir tane: akordeon
+    Column {
+        questions.forEachIndexed { i, qa ->
+            Disclosure(expanded = open == i, onExpandedChange = { open = if (it) i else -1 }) {
+                DisclosureButton(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                    Text(qa.first)
+                }
+                DisclosedContent(enter = expandVertically(), exit = shrinkVertically()) {
+                    Text(qa.second, modifier = Modifier.padding(16.dp))
+                }
+            }
+        }
+    }
+}
+```
+
+Açık olup olmadığı uygulamanındır (`expanded`, `onExpandedChange`): yukarıdaki gibi bir seferde bir bölüm, ya da her biri kendi başına. `DisclosureButton`'a tıklanır ya da üzerindeyken Enter ve Boşluk'a basılır, açılır ya da kapanır; erişilebilirlik hizmetleri açık ya da kapalı, açma ya da kapama eylemi olan bir düğme duyar. `enabled`, `contentPadding`, `contentAlignment`, `interactionSource` ve `indication` (`null`: yok) alır. `DisclosedContent`, `enter` ile gelir ve `exit` ile gider (verilmezse büyüyüp küçülürken soluklaşarak), gidince de bileşimden çıkar. `UnstyledDisclosure`, `UnstyledDisclosureButton` ve `UnstyledDisclosedContent` Compose Unstyled 2'nin adlarıyla aynılarıdır.
+
 ## Pencere kenar boşlukları
 
 Telefonlarda sistem çubukları, ekran çentiği ve klavye pencerenin bazı kısımlarını örter. *Kenar boşlukları* (insets) bunun ne kadar olduğunu söyler, böylece içerik onlardan uzak durabilir:

@@ -259,6 +259,31 @@ HorizontalSplitPane(splitPaneState = state, modifier = Modifier.fillMaxSize()) {
 
 `SplitPaneState.positionPercentage` is where the splitter is, from 0 (the first pane at its least) to 1 (the second at its least): read it, or set it to move the splitter; `moveEnabled = false` keeps the user from moving it; `dispatchRawMovement(delta)` moves it by dp. `rememberSplitPaneState` is saved with the app's state.
 
+## Sections that open and close
+
+An accordion's section, or "show details", is a `Disclosure`. Compose has none; Kompoz has Compose Unstyled's, which leaves the look to you: `DisclosureButton` opens and closes it, `DisclosedContent` is there while it is open.
+
+```kotlin
+@Kompozable
+fun Faq(questions: List<Pair<String, String>>) {
+    var open by remember { mutableStateOf(-1) }   // one at a time: an accordion
+    Column {
+        questions.forEachIndexed { i, qa ->
+            Disclosure(expanded = open == i, onExpandedChange = { open = if (it) i else -1 }) {
+                DisclosureButton(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                    Text(qa.first)
+                }
+                DisclosedContent(enter = expandVertically(), exit = shrinkVertically()) {
+                    Text(qa.second, modifier = Modifier.padding(16.dp))
+                }
+            }
+        }
+    }
+}
+```
+
+The open state is the app's (`expanded`, `onExpandedChange`): one section at a time as above, or each its own. `DisclosureButton` is clicked, or Enter and Space on it, to open or close; accessibility services hear a button, expanded or collapsed, with an expand or collapse action. It takes `enabled`, `contentPadding`, `contentAlignment`, `interactionSource` and `indication` (`null`: none). `DisclosedContent` comes in with `enter` and goes with `exit` (fading as it grows and shrinks, unless given), and leaves the composition once it is gone. `UnstyledDisclosure`, `UnstyledDisclosureButton` and `UnstyledDisclosedContent` are the same, by Compose Unstyled 2's names.
+
 ## Window insets
 
 On phones, the system bars, the display cutout and the keyboard cover parts of the window. *Insets* tell you how much, so content can stay clear of them:
