@@ -312,6 +312,23 @@ Button(onClick = {
 SnackbarHost(hostState = snackbars)
 ```
 
+### Toast'lar
+
+Pencerenin kenarında yığılan ve kendiliğinden giden kısa iletiler toast'lardır (web'in en bilineni Sonner'ınki). Compose'da yoktur; Kompoz'da Sonner'ın Compose'a taşınmış hali olan compose-sonner'ın API'si vardır: onları her yerden göstermek için `rememberToasterState()`, çizmek için bir `Toaster`.
+
+```kotlin
+@Kompozable
+fun Save() {
+    val toaster = rememberToasterState()
+    Button(onClick = {
+        toaster.show("Kaydedildi", type = ToastType.Success, action = TextToastAction("Geri al") { /* … */ })
+    }) { Text("Kaydet") }
+    Toaster(state = toaster, richColors = true)
+}
+```
+
+Bir toast `duration`'ı kadar kalır (4 sn; `ToasterDefaults.DurationShort` 2 sn, `DurationLong` 8 sn ya da `6.seconds`), sonra gider; `onToastDismissed` her birinin gidişini duyar. En yenisi öndedir, arkasında `maxVisibleToasts` (3) tanesine kadar, daha küçük ve azıcık görünerek (`expanded = true`: alt alta); görünmezken süreleri durur (`dismissPause`). Aynı `id`'li bir toast gösterileni günceller ("Yükleniyor…"dan "Yüklendi"ye). `type`'ı ona bir simge, `richColors` ile de kendine ait renkler verir (Sonner'ınkiler, açık ya da `darkTheme`); `action` ona bir düğme koyar, `showCloseButton` bir ×; kaydırılınca gider (`swipeDirections`: varsayılan aşağı; `ToastSwipeDirections.Down + ToastSwipeDirections.Horizontal`). `alignment` onları yerleştirir (varsayılan alt orta), `offset` ve `containerPadding` kaydırır; `iconSlot`, `messageSlot`, `actionSlot`, `closeButton` ve `toastBox` parçalarını, `contentColor`, `border`, `background`, `shape`, `contentPadding` ve `widthPolicy` görünümünü değiştirir. Erişilebilirlik hizmetleri her toast'u geldiğinde okur. `dismiss(toast)`, `dismiss(id)` ve `dismissAll()` onları koddan kaldırır.
+
 ## İlerleme
 
 Bir `progress` lambdasıyla ya da onsuz (belirsiz) `CircularProgressIndicator` ve `LinearProgressIndicator`; M3 Expressive'in `LoadingIndicator`, `ContainedLoadingIndicator` ve dalgalı göstergeleri. Belirsiz göstergeler çizim aşamasında canlanır, bu yüzden hiçbir şeyi yeniden kompoze etmezler.

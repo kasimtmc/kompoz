@@ -65,6 +65,8 @@ struct Strings {
     // A number field's buttons (NumberField), and the language's decimal separator (its text, typed and shown).
     std::string increase = "Increase", decrease = "Decrease";
     std::string remove = "Remove";  // a chip's close button (ChipTextField), before the chip's text
+    // A toast's type, said for its icon (Toaster).
+    std::string success = "Success", information = "Information", warning = "Warning", error = "Error";
     std::string decimalSeparator = ".";
     // Pickers.
     DatePickerStrings datePicker = DatePickerStrings::english();

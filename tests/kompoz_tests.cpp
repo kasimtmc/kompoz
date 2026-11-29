@@ -23434,6 +23434,61 @@ TEST(placeholder_and_shimmer_compose_and_go) {
     CHECK(rule.onNodeWithText("Ada Lovelace").exists());
 }
 
+// ---- Toasts ---------------------------------------------------------------------------------
+
+// compose-sonner's: a toast shown goes by itself after its duration (told to onToastDismissed); one of the same id
+// updates it; its action and its × work; swiped down far enough it goes; up to three shown, the newest in front.
+TEST(toaster_shows_updates_and_dismisses_toasts) {
+    std::optional<ToasterState> toaster;
+    std::vector<std::string> gone;
+    int undone = 0;
+    KompozTestRule rule([&] {
+        auto t = rememberToasterState([&](const Toast& x) { gone.push_back(x.message); });
+        toaster = t;
+        Box(Modifier().fillMaxSize());
+        Toaster(t, Modifier(), arg::showCloseButton = true, arg::richColors = true);
+    }, {400, 800});
+    toaster->show("Bir");
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("Bir").exists());
+    rule.advanceTimeBy(4000 + 400);  // its 4 s, then its way out
+    CHECK(!rule.onNodeWithText("Bir").exists() && gone == std::vector<std::string>{"Bir"});
+    // The same id: updated in place.
+    toaster->show("Yükleniyor", arg::id = "yükleme");
+    rule.waitForIdle();
+    toaster->show("Yüklendi", arg::id = "yükleme", arg::type = ToastType::Success);
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("Yüklendi").exists() && !rule.onNodeWithText("Yükleniyor").exists() &&
+          rule.onNodeWithContentDescription("Success").exists());
+    // Its ×.
+    rule.onNodeWithContentDescription("Close").performClick();
+    rule.advanceTimeBy(400);
+    CHECK(!rule.onNodeWithText("Yüklendi").exists() && gone.back() == "Yüklendi");
+    // An action.
+    toaster->show("Silindi", arg::action = TextToastAction("Geri al", [&](const Toast&) { ++undone; }), arg::duration = std::chrono::seconds(8));
+    rule.waitForIdle();
+    rule.onNodeWithText("Geri al").performClick();
+    CHECK(undone == 1);
+    // Swiped down: gone.
+    Rect r = rule.onNodeWithText("Silindi").bounds();
+    Offset at = r.center();
+    rule.host().pointerDown(at);
+    for (int i = 1; i <= 10; ++i) {
+        rule.advanceTimeBy(16);
+        rule.host().pointerMove({at.x, at.y + float(i) * 12});
+    }
+    rule.host().pointerUp({at.x, at.y + 120});
+    rule.advanceTimeBy(500);
+    CHECK(!rule.onNodeWithText("Silindi").exists() && gone.back() == "Silindi");
+    // Four at once: the newest three shown, the first one gone on in time.
+    for (const char* m : {"1", "2", "3", "4"}) toaster->show(m);
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("4").exists() && rule.onNodeWithText("2").exists());
+    toaster->dismissAll();
+    rule.advanceTimeBy(600);
+    CHECK(!rule.onNodeWithText("4").exists() && !rule.onNodeWithText("1").exists());
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

@@ -330,6 +330,29 @@ fun PlaceholderSection() {
     }
 }
 
+// Toasts: one of each type (rich colors), one with an action, one updated in place; the toaster at the bottom of
+// the window, over everything.
+@Kompozable
+fun ToastSection() {
+    val toaster = rememberToasterState()
+    var count by remember { mutableStateOf(0) }
+    Section("Toaster") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { toaster.show("Kaydedildi", type = ToastType.Success) }) { Text("Başarılı") }
+            OutlinedButton(onClick = { toaster.show("Bağlantı yavaş", type = ToastType.Warning) }) { Text("Uyarı") }
+            OutlinedButton(onClick = { toaster.show("Yüklenemedi", type = ToastType.Error) }) { Text("Hata") }
+            OutlinedButton(onClick = {
+                count++
+                toaster.show("$count dosya silindi", action = TextToastAction("Geri al") { count = 0 }, duration = 6.seconds)
+            }) { Text("Eylemli") }
+            OutlinedButton(onClick = {
+                toaster.show("Yükleniyor…", id = "yükleme", type = ToastType.Info, duration = 2.seconds)
+            }) { Text("Güncellenen") }
+        }
+    }
+    Toaster(state = toaster, richColors = true, showCloseButton = true)
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

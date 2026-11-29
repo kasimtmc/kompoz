@@ -876,6 +876,48 @@ using TaskFor = std::conditional_t<std::is_void_v<T>, Task, TaskOf<std::remove_c
 
 inline auto delay(long long milliseconds) { return ::kompoz::delay(std::chrono::milliseconds(milliseconds)); }
 
+// ---- kotlin.time.Duration: 5.seconds, 300.milliseconds ----
+
+// A span of time as Kotlin's Duration: made by an Int's, a Long's or a Double's seconds,
+// milliseconds, … ; compared, added, scaled; written as Kotlin writes it ("1.5s", "300ms").
+// What takes a std::chrono duration takes it (delay(1.seconds)).
+struct Duration {
+    int64_t nanos = 0;
+    static constexpr Duration ofNanos(double n) { return {int64_t(n)}; }
+    int64_t inWholeNanoseconds() const { return nanos; }
+    int64_t inWholeMicroseconds() const { return nanos / 1000; }
+    int64_t inWholeMilliseconds() const { return nanos / 1000000; }
+    int64_t inWholeSeconds() const { return nanos / 1000000000; }
+    int64_t inWholeMinutes() const { return nanos / 60000000000; }
+    bool isPositive() const { return nanos > 0; }
+    bool isNegative() const { return nanos < 0; }
+    operator std::chrono::nanoseconds() const { return std::chrono::nanoseconds(nanos); }
+    friend constexpr auto operator<=>(const Duration&, const Duration&) = default;
+    friend Duration operator+(Duration a, Duration b) { return {a.nanos + b.nanos}; }
+    friend Duration operator-(Duration a, Duration b) { return {a.nanos - b.nanos}; }
+    friend Duration operator*(Duration a, double k) { return {int64_t(double(a.nanos) * k)}; }
+    friend Duration operator/(Duration a, double k) { return {int64_t(double(a.nanos) / k)}; }
+    Duration operator-() const { return {-nanos}; }
+    // Kotlin's toString: the largest unit it is at least one of, its fraction to three places ("1.5s").
+    std::string toString() const {
+        if (nanos == 0) return "0s";
+        int64_t n = nanos < 0 ? -nanos : nanos;
+        const std::pair<int64_t, const char*> units[] = {{86400000000000, "d"}, {3600000000000, "h"}, {60000000000, "m"},
+                                                         {1000000000, "s"},     {1000000, "ms"},       {1000, "us"}, {1, "ns"}};
+        for (const auto& [size, name] : units)
+            if (n >= size || size == 1) {
+                char buffer[48];
+                std::snprintf(buffer, sizeof buffer, "%.3f", double(n) / double(size));
+                std::string s = buffer;
+                while (s.back() == '0') s.pop_back();
+                if (s.back() == '.') s.pop_back();
+                return (nanos < 0 ? "-" : "") + s + name;
+            }
+        return "0s";
+    }
+};
+inline auto delay(Duration d) { return ::kompoz::delay(std::chrono::milliseconds(d.inWholeMilliseconds())); }
+
 // ---- by lazy { … }: the value made the first time it is read ----
 
 template <class T>
@@ -2311,6 +2353,23 @@ inline Keyframe& infixUsing(Keyframe& frame, const Easing& easing) {
 }
 }  // namespace kt
 }  // namespace kompoz
+
+// 5.seconds, 300.milliseconds, 1.5.minutes (Kotlin's Int, Long and Double extension properties;
+// global: kompozc's KOMPOZ_KT_GET finds them for a number, which has no namespace of its own).
+#define KOMPOZ_KT_DURATION_UNIT(name, nanosPerUnit)                                                \
+    template <class N>                                                                            \
+        requires(std::is_arithmetic_v<N>)                                                         \
+    ::kompoz::kt::Duration kompoz_kt_property_##name(N value) {                                   \
+        return ::kompoz::kt::Duration::ofNanos(double(value) * double(nanosPerUnit));             \
+    }
+KOMPOZ_KT_DURATION_UNIT(nanoseconds, 1)
+KOMPOZ_KT_DURATION_UNIT(microseconds, 1000)
+KOMPOZ_KT_DURATION_UNIT(milliseconds, 1000000)
+KOMPOZ_KT_DURATION_UNIT(seconds, 1000000000LL)
+KOMPOZ_KT_DURATION_UNIT(minutes, 60000000000LL)
+KOMPOZ_KT_DURATION_UNIT(hours, 3600000000000LL)
+KOMPOZ_KT_DURATION_UNIT(days, 86400000000000LL)
+#undef KOMPOZ_KT_DURATION_UNIT
 
 // Unit as a key (LaunchedEffect(Unit), LifecycleResumeEffect(Unit)): one value, one hash.
 template <>

@@ -3376,6 +3376,33 @@ TEST(placeholder_and_shimmer_as_kotlin_writes_them) {
     CHECK(rule.onNodeWithText("Ada Lovelace").exists());
 }
 
+// Toasts as compose-sonner writes them: shown from a click, with a type, an action and a duration.
+@Kompozable
+fun SaveWithToast() {
+    val toaster = rememberToasterState()
+    var undone by remember { mutableStateOf(0) }
+    Column {
+        Button(onClick = {
+            toaster.show("Kaydedildi", type = ToastType.Success, action = TextToastAction("Geri al") { undone++ }, duration = 6.seconds)
+        }) { Text("Kaydet") }
+        Text("geri alınan: $undone", modifier = Modifier.testTag("sayaç"))
+    }
+    Toaster(state = toaster, richColors = true, alignment = Alignment.TopCenter)
+}
+
+TEST(toasts_as_kotlin_writes_them) {
+    KompozTestRule rule([] { SaveWithToast(); }, {400, 800});
+    rule.onNodeWithText("Kaydet").performClick();
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("Kaydedildi").exists());
+    rule.onNodeWithText("Geri al").performClick();
+    CHECK(rule.onNodeWithTag("sayaç").text() == "geri alınan: 1");
+    rule.advanceTimeBy(5000);
+    CHECK(rule.onNodeWithText("Kaydedildi").exists());  // (6 s)
+    rule.advanceTimeBy(1500);
+    CHECK(!rule.onNodeWithText("Kaydedildi").exists());
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **Toast'lar**: dokar3'ün compose-sonner API'siyle `Toaster` ve `rememberToasterState` (Sonner'ın toast'ları):
+  pencerenin kenarında yığılır, en yenisi önde, süreleri dolunca kendiliğinden gider (görünmezken durur), id ile
+  güncellenir, kaydırılınca gider; türe göre Sonner'ın renkleri, bir eylem ve × ile; erişilebilirlik hizmetlerine
+  okunur. kotlin.hpp'de Kotlin'in `Duration`'ı (`6.seconds`, `300.milliseconds`); `Icons.Filled.Warning`.
 - **Yer tutucular ve parıltı**: eygraber'ın compose-placeholder API'siyle `Modifier.placeholder` (Accompanist'inki,
   Material 3 varsayılanlarıyla: `PlaceholderHighlight.fade()`/`shimmer()`, `PlaceholderDefaults`), içerik ile yer
   tutucu çapraz geçişle; valentinilk'in compose-shimmer API'siyle `Modifier.shimmer` (`rememberShimmer`,

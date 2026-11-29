@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Toasts**: `Toaster` and `rememberToasterState` with dokar3's compose-sonner API (Sonner's toasts): stacked at the
+  window's edge, the newest in front, going by themselves after their duration (paused out of sight), updated by id,
+  swiped away, with Sonner's colors by type, an action and a ×; read out to accessibility services. Kotlin's
+  `Duration` (`6.seconds`, `300.milliseconds`) in kotlin.hpp; `Icons.Filled.Warning`.
 - **Placeholders and shimmer**: `Modifier.placeholder` with eygraber's compose-placeholder API (Accompanist's, Material
   3's defaults: `PlaceholderHighlight.fade()`/`shimmer()`, `PlaceholderDefaults`), the content and the placeholder
   cross-fading; `Modifier.shimmer` with valentinilk's compose-shimmer API (`rememberShimmer`, `ShimmerBounds.View`/

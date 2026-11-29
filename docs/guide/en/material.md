@@ -312,6 +312,23 @@ Button(onClick = {
 SnackbarHost(hostState = snackbars)
 ```
 
+### Toasts
+
+Short messages that stack at the window's edge and go by themselves are toasts (Sonner's, the web's best known). Compose has none; Kompoz has compose-sonner's API, its port to Compose: `rememberToasterState()` to show them from anywhere, a `Toaster` to draw them.
+
+```kotlin
+@Kompozable
+fun Save() {
+    val toaster = rememberToasterState()
+    Button(onClick = {
+        toaster.show("Saved", type = ToastType.Success, action = TextToastAction("Undo") { /* … */ })
+    }) { Text("Save") }
+    Toaster(state = toaster, richColors = true)
+}
+```
+
+A toast stays for its `duration` (4 s; `ToasterDefaults.DurationShort` 2 s, `DurationLong` 8 s, or `6.seconds`), then goes; `onToastDismissed` hears each one go. The newest is in front, up to `maxVisibleToasts` (3) behind it, smaller and peeking out (`expanded = true`: one under another); their time stops while they are out of sight (`dismissPause`). A toast with the same `id` updates the one shown ("Uploading…" to "Uploaded"). Its `type` gives it an icon and, with `richColors`, colors of its own (Sonner's, light or `darkTheme`); `action` puts a button in it; `showCloseButton` a ×; it is swiped away (`swipeDirections`: down by default; `ToastSwipeDirections.Down + ToastSwipeDirections.Horizontal`). `alignment` places them (bottom center by default), `offset` and `containerPadding` move them; `iconSlot`, `messageSlot`, `actionSlot`, `closeButton` and `toastBox` replace its parts, `contentColor`, `border`, `background`, `shape`, `contentPadding` and `widthPolicy` its look. Accessibility services read each toast out as it comes. `dismiss(toast)`, `dismiss(id)` and `dismissAll()` take them away from code.
+
 ## Progress
 
 `CircularProgressIndicator` and `LinearProgressIndicator`, with a `progress` lambda or without one (indeterminate); M3 Expressive's `LoadingIndicator`, `ContainedLoadingIndicator` and the wavy indicators. Indeterminate indicators animate in the draw phase, so they don't recompose anything.

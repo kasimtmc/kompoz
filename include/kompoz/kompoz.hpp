@@ -49,6 +49,7 @@
 #include "state.hpp"
 #include "strings.hpp"
 #include "text_measure.hpp"
+#include "toaster.hpp"
 #include "tray.hpp"
 #include "tree.hpp"
 #include "viewmodel.hpp"

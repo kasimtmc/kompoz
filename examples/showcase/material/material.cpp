@@ -14,6 +14,7 @@ fun MaterialScreen(modifier: Modifier, colorSource: MutableState<ColorSource>, n
         ChipTextFieldSection()
         DisclosureSection()
         PlaceholderSection()
+        ToastSection()
         DatePickerSection()
         TimePickerSection()
         InteractionSection()
