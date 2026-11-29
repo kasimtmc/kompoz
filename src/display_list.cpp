@@ -667,6 +667,46 @@ bool DisplayList::quickReject(const Rect& rect) const {
     return rejected;
 }
 
+// The changed commands [lo, hi) of a segment [first, end), widened to all a changed push or pop
+// holds: its pop, its push (within the segment; to its end or start where the other isn't in it).
+void DisplayList::widenToScopes(const std::vector<Command>& commands, uint32_t first, uint32_t end, uint32_t& lo, uint32_t& hi) {
+    // A push that changes how what follows it is drawn, up to its pop, without drawing itself (a
+    // filter's color, a clip, a translation, a blend, a transform, anti-aliasing): changed, what it
+    // holds is. (A layer's push has its bounds: damage there covers what it holds already.)
+    auto statePush = [](Kind k) {
+        return k == Kind::PushClip || k == Kind::PushTranslation || k == Kind::PushBlend || k == Kind::PushAlias || k == Kind::PushFilter ||
+               k == Kind::PushTransform;
+    };
+    auto statePop = [](Kind k) {
+        return k == Kind::PopClip || k == Kind::PopTranslation || k == Kind::PopBlend || k == Kind::PopAlias || k == Kind::PopFilter ||
+               k == Kind::PopTransform;
+    };
+    auto anyPush = [&](Kind k) { return statePush(k) || k == Kind::PushLayer; };
+    auto anyPop = [&](Kind k) { return statePop(k) || k == Kind::PopLayer; };
+    for (bool widened = true; widened;) {
+        widened = false;
+        for (uint32_t i = lo; i < hi; ++i) {
+            Kind k = commands[i].kind;
+            if (statePush(k)) {  // on to its pop
+                uint32_t j = i + 1;
+                for (int depth = 1; j < end; ++j) {
+                    if (anyPush(commands[j].kind)) ++depth;
+                    else if (anyPop(commands[j].kind) && --depth == 0) break;
+                }
+                if (std::min(j + 1, end) > hi) hi = std::min(j + 1, end), widened = true;
+            } else if (statePop(k)) {  // back to its push
+                uint32_t j = i;
+                for (int depth = 1; j > first;) {
+                    --j;
+                    if (anyPop(commands[j].kind)) ++depth;
+                    else if (anyPush(commands[j].kind) && --depth == 0) break;
+                }
+                if (j < lo) lo = j, widened = true;
+            }
+        }
+    }
+}
+
 void DisplayList::addDamage(std::vector<Rect>& damage, const std::vector<Command>& commands, uint32_t first, uint32_t count) {
     std::optional<Rect> all;
     for (uint32_t i = first; i < first + count; ++i) {
@@ -742,8 +782,12 @@ std::optional<Rect> DisplayList::end() {
                     moved_.push_back({si, o, *by});
                     continue;
                 }
-            addDamage(damage, frame_, p.first + head, m - head - tail);
-            addDamage(damage, recording_, s.first + head, n - head - tail);
+            // (a push or pop among them: all it holds, the same commands drawn otherwise)
+            uint32_t frameLo = p.first + head, frameHi = p.first + m - tail, lo = s.first + head, hi = s.first + n - tail;
+            widenToScopes(frame_, p.first, p.first + m, frameLo, frameHi);
+            widenToScopes(recording_, s.first, s.first + n, lo, hi);
+            addDamage(damage, frame_, frameLo, frameHi - frameLo);
+            addDamage(damage, recording_, lo, hi - lo);
         }
         for (uint32_t i = 0; i < frameSegments_.size(); ++i)
             if (!matched_[i]) addDamage(damage, frame_, frameSegments_[i].first, frameSegments_[i].count);

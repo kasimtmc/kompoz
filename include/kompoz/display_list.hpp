@@ -238,6 +238,7 @@ private:
     Offset lightCenterHere() const;  // lightCenter(), not told
     // What `count` commands from `first` touch on the screen, as one rect (none if nothing).
     static void addDamage(std::vector<Rect>& damage, const std::vector<Command>& commands, uint32_t first, uint32_t count);
+    static void widenToScopes(const std::vector<Command>& commands, uint32_t first, uint32_t end, uint32_t& lo, uint32_t& hi);
     // How far all of segment `s` moved (on the screen) from what last frame's `p` drew: the same
     // commands but for their place, all moved alike.
     std::optional<Offset> movedBy(const Segment& s, const Segment& p) const;

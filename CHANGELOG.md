@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **A changed tint is drawn**: where only a push that says how its content is drawn changed (a filter's color, a
+  clip, a translation, a blend, a transform, anti-aliasing), what it holds is damage too, so the kept frame draws it
+  again; an icon given another tint, or an icon button turned from disabled to enabled, stayed as it was drawn.
 - **Autocomplete: ExposedDropdownMenuBox as Compose writes it now**: `Modifier.menuAnchor(ExposedDropdownMenuAnchorType)`
   (`MenuAnchorType`; `PrimaryNotEditable`, `PrimaryEditable`, `SecondaryEditable`) and `exposedDropdownSize`; the menu
   hangs from the anchor at its width (`matchAnchorWidth`), no taller than the room under or above it, with Compose's

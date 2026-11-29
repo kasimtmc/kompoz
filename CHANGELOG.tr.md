@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **Değişen renk tonu çiziliyor**: yalnızca içindekinin nasıl çizileceğini söyleyen bir itme komutu değiştiğinde (bir
+  süzgecin rengi, bir kırpma, bir kaydırma, bir karıştırma, bir dönüşüm, kenar yumuşatma) içindekiler de hasar sayılır,
+  böylece saklanan kare onları yeniden çizer; başka renk tonu verilen bir simge ya da pasiften etkine geçen bir simge
+  düğmesi çizildiği gibi kalıyordu.
 - **Otomatik tamamlama: Compose'un bugünkü yazdığı gibi ExposedDropdownMenuBox**:
   `Modifier.menuAnchor(ExposedDropdownMenuAnchorType)` (`MenuAnchorType`; `PrimaryNotEditable`, `PrimaryEditable`,
   `SecondaryEditable`) ve `exposedDropdownSize`; menü çapadan onun genişliğinde (`matchAnchorWidth`) sarkar, altındaki ya

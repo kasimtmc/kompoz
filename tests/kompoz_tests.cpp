@@ -5565,6 +5565,32 @@ TEST(display_list_damage_is_what_changed_on_the_screen) {
     CHECK(d && d->x == 0 && d->y >= 199 && d->bottom() <= 251 && d->right() < 52);  // only the box that came into view
 }
 
+// A push that only says how what it holds is drawn (an icon's tint, a disabled icon button turned on, a clip or a
+// translation) changed: what it holds is damage, though its commands are the same.
+TEST(display_list_damage_follows_what_a_changed_filter_holds) {
+    auto on = mutableStateOf(false);
+    KompozTestRule rule([&] {
+        Column(Modifier().padding(20), [&] {
+            KompozitionLocalProvider({LocalContentColor.provides(on.get() ? Color{1, 0, 0, 1} : Color{0, 0, 1, 1})},
+                                     [] { Icon(Icons::Filled::Add, "c", Modifier().testTag("simge")); });
+            IconButton([] {}, Modifier().testTag("düğme"), enabled = on.get(), [] { Icon(Icons::Filled::Add, "a"); });
+        });
+    }, {400, 800});
+    DisplayList list(rule.host().textMeasurer());
+    auto frame = [&] {
+        list.begin({400, 800}, 0.5f);
+        rule.host().draw(list);
+        return list.end();
+    };
+    CHECK(frame());
+    CHECK(!frame());
+    on.set(true);  // the icon's tint and the button's content color: only filters change
+    rule.waitForIdle();
+    auto d = frame();
+    Rect icon = rule.onNodeWithTag("simge").bounds(), button = rule.onNodeWithTag("düğme").bounds();
+    CHECK(d && d->x <= icon.x && d->y <= icon.y && d->right() >= icon.right() && d->bottom() >= button.center().y);
+}
+
 // What changed in separate places is drawn again in separate areas (bounded in number: those that
 // grow least by it are made one); end() gives their bounds.
 TEST(display_list_damage_comes_in_separate_areas) {
