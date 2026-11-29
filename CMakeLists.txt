@@ -83,6 +83,7 @@ add_library(kompoz_core STATIC
     src/placeholder.cpp
     src/toaster.cpp
     src/zoomable.cpp
+    src/rating_bar.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp

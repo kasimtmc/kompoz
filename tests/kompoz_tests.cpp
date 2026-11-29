@@ -23682,6 +23682,78 @@ TEST(zoomable_content_location_and_saved_state) {
     }
 }
 
+// ---- Rating bar ------------------------------------------------------------------------------
+
+TEST(rating_bar_rates_by_presses_and_drags_and_shows_fractions) {
+    // compose-ratingbar's star slots: 32 dp stars, 6 dp on each side between them, 44 dp a slot.
+    CHECK(detail::calculateStars(0, 6, 5, StepSize::ONE, 32) == 0 && detail::calculateStars(10, 6, 5, StepSize::ONE, 32) == 1 &&
+          detail::calculateStars(50, 6, 5, StepSize::ONE, 32) == 2 && detail::calculateStars(50, 6, 5, StepSize::HALF, 32) == 1.5f &&
+          detail::calculateStars(70, 6, 5, StepSize::HALF, 32) == 2 && detail::calculateStars(219, 6, 5, StepSize::ONE, 32) == 5);
+    // Its colors (amber, at 40% when inactive; gray outlines).
+    CHECK(RatingBarStyle::Fill{}.activeColor == Color::argb(0xFFFFCA00) && RatingBarStyle::Fill{}.inActiveColor == Color::argb(0x66FFCA00) &&
+          RatingBarStyle::Stroke{}.strokeColor == Color::argb(0xFF888888) && RatingBarStyle::Default == RatingBarStyle(RatingBarStyle::Stroke{}));
+    auto rating = mutableStateOf(0.f);
+    auto changed = std::make_shared<std::vector<float>>();
+    auto options = mutableStateOf(RatingBarOptions{});
+    auto rtl = mutableStateOf(false);
+    KompozTestRule rule([&] {
+        KompozitionLocalProvider({LocalLayoutDirection.provides(rtl.get() ? LayoutDirection::Rtl : LayoutDirection::Ltr)}, [&] {
+            Box(Modifier().fillMaxWidth(), [&] {
+                detail::RatingBar(rating.get(), Modifier().testTag("puan"), options.get(), [&](float v) { rating.set(v); },
+                                  [changed](float v) { changed->push_back(v); });
+            });
+        });
+    }, {400, 800});
+    KompozHost& h = rule.host();
+    auto bounds = [&] { return rule.onNodeWithTag("puan").node()->bounds(); };
+    CHECK(near(bounds().width, 5 * 32 + 8 * 6) && rule.onAllNodesWithTag("RatingStar").size() == 5);
+    // A press: that star, at once; let go: reported.
+    h.pointerDown({50, 16});
+    rule.advanceFrame();
+    CHECK(rating.peek() == 2 && changed->empty());
+    h.pointerUp({50, 16});
+    rule.waitForIdle();
+    CHECK(changed->size() == 1 && changed->back() == 2);
+    // A drag across: the rating follows it; reported once, where it ended.
+    slowDrag(rule, {10, 16}, {200, 16});
+    CHECK(rating.peek() == 5 && changed->size() == 2 && changed->back() == 5);
+    // By halves.
+    options.set(RatingBarOptions{.stepSize = StepSize::HALF});
+    rule.waitForIdle();
+    rule.onNodeWithTag("puan").performClick();  // (its middle: 104 dp, the third star's first half)
+    CHECK(rating.peek() == 2.5f && changed->back() == 2.5f);
+    // To accessibility services: a slider of 0 to 5 by halves, set to the nearest half.
+    auto semantics = detail::semanticsOf(rule.onNodeWithTag("puan").node()->modifier);
+    CHECK(semantics && semantics->role == SemanticsRole::Slider && semantics->stateDescription == "2.5 / 5" && semantics->progressBarRangeInfo &&
+          semantics->progressBarRangeInfo->rangeEnd == 5 && semantics->progressBarRangeInfo->steps == 9 && semantics->setProgress);
+    CHECK(semantics->setProgress(3.4f) && rating.peek() == 3.5f && changed->back() == 3.5f);
+    // Right to left: the first star at the right.
+    rtl.set(true);
+    rule.waitForIdle();
+    float right = bounds().right();
+    tapAt(rule, {right - 10, 16});  // (the first star's first half, by halves)
+    rule.waitForIdle();
+    CHECK(rating.peek() == 0.5f && changed->back() == 0.5f);
+    tapAt(rule, {right - 30, 16});
+    rule.waitForIdle();
+    CHECK(rating.peek() == 1 && changed->back() == 1);
+    rtl.set(false);
+    // An indicator shows a fraction of a star and can't be changed; hiding the inactive stars
+    // leaves only those with some of the rating.
+    rating.set(3.3f);
+    options.set(RatingBarOptions{.isIndicator = true});
+    rule.waitForIdle();
+    size_t before = changed->size();
+    tapAt(rule, {10, 16});
+    rule.waitForIdle();
+    CHECK(rating.peek() == 3.3f && changed->size() == before);
+    semantics = detail::semanticsOf(rule.onNodeWithTag("puan").node()->modifier);
+    CHECK(semantics && semantics->role == SemanticsRole::None && semantics->stateDescription == "3.3 / 5" && !semantics->setProgress);
+    options.set(RatingBarOptions{.hideInactiveStars = true});
+    rule.waitForIdle();
+    CHECK(rule.onAllNodesWithTag("RatingStar").size() == 4);
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

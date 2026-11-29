@@ -193,6 +193,21 @@ fun Volume() {
 
 Pass `null` as the callback of a control inside a row that handles the click itself, as above, so that the row is one touch target and one item for accessibility.
 
+### Rating bars
+
+Material has no rating bar; Kompoz has compose-ratingbar's (a914-gowtham's), the one Compose apps use. A press sets the rating at once, a drag across the stars changes it (`onValueChange`); when the finger is let go, `onRatingChanged` has the rating it ended on:
+
+```kotlin
+@Kompozable
+fun Review() {
+    var rating by remember { mutableStateOf(0f) }
+    RatingBar(value = rating, stepSize = StepSize.HALF, style = RatingBarStyle.Fill(),
+              onValueChange = { rating = it }) { /* save it */ }
+}
+```
+
+`numOfStars` (5), `size` (32 dp) and `spaceBetween` (6 dp on each side) shape it; `stepSize` is `StepSize.ONE` or `StepSize.HALF`; `RatingBarStyle.Stroke(width, activeColor, strokeColor)` (the default) outlines the stars, `RatingBarStyle.Fill(activeColor, inActiveColor)` fills them; `painterEmpty` and `painterFilled` draw your own. `isIndicator = true` only shows a rating, filling a fraction of a star (3.3); `hideInactiveStars` leaves out the stars after it. Accessibility services see a slider of 0 to the number of stars, and can set it.
+
 ## Chips
 
 `AssistChip`, `FilterChip`, `InputChip` and `SuggestionChip`, with `label`, `leadingIcon`, `trailingIcon` and `enabled` as in Compose (and the elevated ones):

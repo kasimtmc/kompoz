@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Rating bars**: `RatingBar` with a914-gowtham's compose-ratingbar API: stars pressed or dragged across, by whole
+  stars or halves, `onRatingChanged` when let go; outlined or filled stars or painters of your own; an indicator
+  filling a fraction of a star; mirrored right to left; a slider to accessibility services.
 - **Zoomable content**: `Modifier.zoomable` and `rememberZoomableState` with saket's telephoto API: pinch, pan once
   zoomed in (else the drag is a pager's), fling, double tap in and out, one-finger quick zoom, rubber banding at the
   limits with haptic feedback, the content kept within its bounds; the keyboard and the wheel while focused;

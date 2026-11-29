@@ -193,6 +193,21 @@ fun Volume() {
 
 Tıklamayı kendisi işleyen bir satırın içindeki kontrole, yukarıdaki gibi geri çağrı olarak `null` verin; böylece satır tek bir dokunma hedefi ve erişilebilirlik için tek bir öğe olur.
 
+### Puanlama çubukları
+
+Material'da puanlama çubuğu yok; Kompoz'da Compose uygulamalarının kullandığı compose-ratingbar'ınki (a914-gowtham'ın) var. Basmak puanı hemen verir, yıldızların üzerinde sürüklemek onu değiştirir (`onValueChange`); parmak kalkınca `onRatingChanged` son puanı alır:
+
+```kotlin
+@Kompozable
+fun Review() {
+    var rating by remember { mutableStateOf(0f) }
+    RatingBar(value = rating, stepSize = StepSize.HALF, style = RatingBarStyle.Fill(),
+              onValueChange = { rating = it }) { /* kaydet */ }
+}
+```
+
+`numOfStars` (5), `size` (32 dp) ve `spaceBetween` (her iki yanda 6 dp) biçimini verir; `stepSize`, `StepSize.ONE` ya da `StepSize.HALF` olur; `RatingBarStyle.Stroke(width, activeColor, strokeColor)` (varsayılanı) yıldızların çevresini çizer, `RatingBarStyle.Fill(activeColor, inActiveColor)` içlerini doldurur; `painterEmpty` ve `painterFilled` kendi çiziminizi kullanır. `isIndicator = true` yalnızca puanı gösterir ve bir yıldızın bir kısmını da doldurur (3,3); `hideInactiveStars` puandan sonraki yıldızları çizmez. Erişilebilirlik hizmetleri onu 0'dan yıldız sayısına giden bir kaydırıcı olarak görür ve değerini değiştirebilir.
+
 ## Chip'ler
 
 `AssistChip`, `FilterChip`, `InputChip` ve `SuggestionChip`, Compose'daki gibi `label`, `leadingIcon`, `trailingIcon` ve `enabled` ile (yükseltilmiş olanları da var):

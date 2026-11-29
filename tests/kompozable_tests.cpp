@@ -3444,6 +3444,33 @@ TEST(zoomable_as_kotlin_writes_it) {
     CHECK(rule.onNodeWithTag("dokunma").text() == "dokunma: 1");
 }
 
+// Rating bars as compose-ratingbar's are written: a value and both callbacks (the last one as the
+// block), a style; an indicator in Fill's colors.
+@Kompozable
+fun RateIt() {
+    var rating by remember { mutableStateOf(0f) }
+    var saved by remember { mutableStateOf(0f) }
+    Column {
+        RatingBar(
+            value = rating,
+            modifier = Modifier.testTag("yıldızlar"),
+            stepSize = StepSize.HALF,
+            style = RatingBarStyle.Stroke(width = 2f, strokeColor = Color.Gray),
+            onValueChange = { rating = it },
+        ) { saved = it }
+        RatingBar(value = 3.5f, isIndicator = true, size = 16.dp, spaceBetween = 2.dp,
+                  style = RatingBarStyle.Fill(activeColor = Color(0xFFFFA000)), onValueChange = {}, onRatingChanged = {})
+        Text("kaydedilen: ${(saved * 10).toInt()}", modifier = Modifier.testTag("kaydedilen"))
+    }
+}
+
+TEST(rating_bar_as_kotlin_writes_it) {
+    KompozTestRule rule([] { RateIt(); }, {400, 800});
+    CHECK(rule.onAllNodesWithTag("RatingStar").size() == 10);
+    rule.onNodeWithTag("yıldızlar").performClick();  // (its middle: the third star's first half)
+    CHECK(rule.onNodeWithTag("kaydedilen").text() == "kaydedilen: 25");
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **Puanlama çubukları**: a914-gowtham'ın compose-ratingbar API'siyle `RatingBar`: yıldızlara basılır ya da
+  üzerlerinde sürüklenir, tam ya da yarım yıldızla, bırakılınca `onRatingChanged`; çevresi çizili ya da dolu
+  yıldızlar ya da kendi çizimleriniz; bir yıldızın bir kısmını dolduran gösterge; sağdan sola aynalanır;
+  erişilebilirlik hizmetlerine bir kaydırıcı.
 - **Yakınlaştırılabilir içerik**: saket'in telephoto API'siyle `Modifier.zoomable` ve `rememberZoomableState`:
   kıstırma, yakınlaşınca kaydırma (yoksa sürükleme pager'ındır), fırlatma, çift dokunuşla yakınlaşıp uzaklaşma, tek
   parmakla yakınlaştırma, sınırlarda titreşimle lastik etkisi, içerik sınırları içinde; odaktayken klavye ve tekerlek;

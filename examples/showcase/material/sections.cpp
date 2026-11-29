@@ -387,6 +387,25 @@ fun ZoomableSection() {
     }
 }
 
+// RatingBar (compose-ratingbar's): stars pressed or dragged across, by whole stars or halves;
+// what was let go on under them; an indicator showing a fraction of a star.
+@Kompozable
+fun RatingSection() {
+    var rating by remember { mutableStateOf(3f) }
+    var halves by remember { mutableStateOf(2.5f) }
+    var saved by remember { mutableStateOf("—") }
+    Section("RatingBar") {
+        RatingBar(value = rating, onValueChange = { rating = it }) { saved = "$it" }
+        RatingBar(value = halves, stepSize = StepSize.HALF, style = RatingBarStyle.Fill(), onValueChange = { halves = it }) { saved = "$it" }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RatingBar(value = 4.3f, isIndicator = true, size = 18.dp, spaceBetween = 1.dp, style = RatingBarStyle.Fill(),
+                      onValueChange = {}, onRatingChanged = {})
+            Text("4,3 (1.284 değerlendirme)", style = MaterialTheme.typography.bodyMedium)
+        }
+        Text("Son verilen: $saved", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

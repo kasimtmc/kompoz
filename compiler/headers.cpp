@@ -291,6 +291,66 @@ std::string namespacesAt(std::string_view text, size_t at) {
     return path;
 }
 
+// The bodies of the classes and structs in a text: where each opens and closes, and its name with
+// the classes it is in (Outer::Inner).
+struct ClassBody {
+    size_t open = 0, close = 0;
+    std::string name;
+};
+std::vector<ClassBody> classBodies(std::string_view text) {
+    std::vector<ClassBody> bodies;
+    std::vector<std::pair<size_t, std::string>> stack;  // each open brace: its body's index (npos: not a class's), and its class
+    for (size_t i = 0; i < text.size(); ++i) {
+        char c = text[i];
+        if (c == '}') {
+            if (!stack.empty()) {
+                if (stack.back().first != std::string::npos) bodies[stack.back().first].close = i;
+                stack.pop_back();
+            }
+            continue;
+        }
+        if (c != '{') continue;
+        // What comes before it: `struct Name …` or `class Name …` (not an enum's, not a function's).
+        size_t back = text.find_last_of(";{}", i == 0 ? 0 : i - 1);
+        std::string head = trim(text.substr(back == std::string::npos ? 0 : back + 1, i - (back == std::string::npos ? 0 : back + 1)));
+        std::string name;
+        for (std::string_view keyword : {"struct", "class"}) {
+            size_t k = head.find(keyword);
+            while (k != std::string::npos && ((k > 0 && identChar(head[k - 1])) || (k + keyword.size() < head.size() && identChar(head[k + keyword.size()]))))
+                k = head.find(keyword, k + 1);
+            if (k == std::string::npos || head.find('(') != std::string::npos || (k >= 5 && head.compare(k - 5, 4, "enum") == 0)) continue;
+            size_t b = k + keyword.size();
+            while (b < head.size() && std::isspace(static_cast<unsigned char>(head[b]))) ++b;
+            size_t e = b;
+            while (e < head.size() && identChar(head[e])) ++e;
+            name = head.substr(b, e - b);
+            break;
+        }
+        std::string outer;
+        for (auto it = stack.rbegin(); it != stack.rend(); ++it)
+            if (it->first != std::string::npos) {
+                outer = it->second;
+                break;
+            }
+        if (name.empty()) {
+            stack.emplace_back(std::string::npos, outer);
+        } else {
+            std::string full = outer.empty() ? name : outer + "::" + name;
+            bodies.push_back({i, text.size(), full});
+            stack.emplace_back(bodies.size() - 1, full);
+        }
+    }
+    return bodies;
+}
+
+// The class whose body `at` is directly in (a function's body in it counts as in it), or "".
+std::string classAt(const std::vector<ClassBody>& bodies, size_t at) {
+    const ClassBody* inner = nullptr;
+    for (const ClassBody& b : bodies)
+        if (b.open < at && at < b.close && (!inner || b.open > inner->open)) inner = &b;
+    return inner ? inner->name : std::string();
+}
+
 void Structs::readText(std::string_view src) {
     std::string text = stripped(src);
     // using Name = Some::Struct; (recorded under its name and, in a namespace, its qualified name:
@@ -324,6 +384,7 @@ void Structs::readText(std::string_view src) {
         if (!name.empty() && k < text.size() && text[k] == '{' && name != "kompoz" && name != "detail" && name != "std") namespaces.insert(name);
     }
 
+    std::vector<ClassBody> bodies = classBodies(text);
     for (size_t i = 0; (i = text.find("struct", i)) != std::string::npos; i += 6) {
         if ((i > 0 && identChar(text[i - 1])) || (i + 6 < text.size() && identChar(text[i + 6]))) continue;
         // Not a template's, nor an enum's (enum struct).
@@ -381,6 +442,9 @@ void Structs::readText(std::string_view src) {
             statement += c;
         }
         if (constructor || hidden || names.empty()) continue;
+        // A struct in a class is known by both names (RatingBarStyle::Stroke): its own alone would be
+        // taken for another of that name (DrawScope's Stroke(width = …)).
+        if (std::string outer = classAt(bodies, i); !outer.empty()) name = outer + "::" + name;
         auto [at, added] = fields.emplace(name, names);
         if (!added && at->second != names) ambiguous.insert(name);
     }
