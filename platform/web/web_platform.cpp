@@ -1,4 +1,5 @@
 #include "web_platform.hpp"
+#include "webview_iframe.hpp"
 
 #include "../app/app_core.hpp"
 #include "../common/clip_formats.hpp"
@@ -296,6 +297,7 @@ public:
         core_ = std::make_unique<AppCore>(*this);
         if (!core_->start(argc, argv)) return false;
         web_install();
+        webiframe::init();  // (WebView's pages: iframes)
         listen();
         emscripten_set_main_loop_arg([](void* p) { static_cast<WebPlatform*>(p)->iterate(); }, this, 0, false);
         return true;

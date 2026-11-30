@@ -295,7 +295,8 @@ if(KOMPOZ_BUILD_APP)
     # On the web the WebGPU backend too: Dawn's webgpu.h for Emscripten (its emdawnwebgpu port), and
     # ASYNCIFY, through which a readback waits for the GPU (WebGPU's mapping is asynchronous).
     if(EMSCRIPTEN)
-        target_sources(kompoz_app PRIVATE platform/gpu/webgpu_device.cpp platform/web/web_platform.cpp)  # (and Kompoz's own web platform)
+        target_sources(kompoz_app PRIVATE platform/gpu/webgpu_device.cpp platform/web/web_platform.cpp  # (and Kompoz's own web platform,
+                       platform/web/webview_iframe.cpp)  # its WebView's pages iframes)
         target_compile_definitions(kompoz_app PRIVATE KOMPOZ_WEB=1)
         set_source_files_properties(platform/gpu/webgpu_device.cpp PROPERTIES COMPILE_OPTIONS --use-port=emdawnwebgpu)
         target_compile_definitions(kompoz_app PRIVATE KOMPOZ_GPU_WEBGPU=1)
@@ -506,6 +507,11 @@ if(KOMPOZ_BUILD_APP)
         set_source_files_properties(tests/platform_tests_macos.mm platform/macos/webview_wk.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
         target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core "-framework AppKit" "-framework WebKit")
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
+    elseif(KOMPOZ_BUILD_TESTS AND EMSCRIPTEN)  # (WebView's engine, in the browser: emrun build-web/kompoz_platform_tests.html)
+        add_executable(kompoz_platform_tests tests/platform_tests_web.cpp platform/web/webview_iframe.cpp)
+        target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core)
+        set_target_properties(kompoz_platform_tests PROPERTIES SUFFIX ".html")
+        target_link_options(kompoz_platform_tests PRIVATE -sASYNCIFY -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 --emrun)
     endif()
 
     # For an app's CMakeLists: copies what every app ships (Kompoz's assets/: the bundled fonts and

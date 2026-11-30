@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **WebView on the web**: an `<iframe>` laid over the canvas where the WebView is and cut to the part of it shown, the
+  browser giving it its own input. For pages of the app's own origin (HTML given to it, the app's files): the title
+  (followed as it changes), the address, scripts (values as JSON), the JS bridge, the console and the scroll, put in
+  every page as the other engines put them; the history is the pages it loaded, gone back to without touching the
+  app's own. HTML with a base URL, POST as a form, `wasmJSWebSettings` (background, border, sandbox, fullscreen, the
+  box's style), JavaScript off as a sandbox without scripts; cookies are the app's origin's. The interceptor isn't
+  asked there. Tested in headless Chrome.
 - **WebView on macOS**: WebKit's WKWebView, a view laid on the window where the WebView is and cut to the part of it
   shown (a new `clip` of the engines: the composable's `boundsInWindow`), taking the mouse, the keyboard, the input
   method and the cursor itself; Kompoz content in the same window is under it. The JS bridge, the console, cookies

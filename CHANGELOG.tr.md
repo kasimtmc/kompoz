@@ -4,6 +4,13 @@
 
 ## Yayımlanmadı
 
+- **Web'de WebView**: WebView'un olduğu yere tuvalin üstüne konan ve görünen kısmına kırpılan bir `<iframe>`; girdisini
+  tarayıcı verir. Uygulamanın kendi kökenindeki sayfalar için (ona verilen HTML, uygulamanın dosyaları): başlık
+  (değiştikçe izlenir), adres, betikler (değerleri JSON olarak), JS köprüsü, konsol ve kaydırma, diğer motorlar gibi
+  her sayfaya konur; geçmiş, yüklediği sayfalardır ve uygulamanın kendi geçmişine dokunmadan geri dönülür. Temel
+  URL'li HTML, form olarak POST, `wasmJSWebSettings` (arka plan, çerçeve, korumalı alan, tam ekran, kutunun stili),
+  betiksiz bir korumalı alan olarak kapalı JavaScript; çerezler uygulamanın kökenininkidir. Yakalayıcıya orada
+  sorulmaz. Başsız Chrome'da sınanır.
 - **macOS'ta WebView**: WebKit'in WKWebView'u; WebView'un olduğu yere pencerenin üstüne konan ve görünen kısmına
   kırpılan bir görünüm (motorların yeni `clip`'i: bileşenin `boundsInWindow`'u); fareyi, klavyeyi, giriş yöntemini ve
   imleci kendisi alır, aynı penceredeki Kompoz içeriği onun altında kalır. JS köprüsü, konsol, çerezler (varsayılan
