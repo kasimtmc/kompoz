@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **WebView's bridges**: the JS bridge (`rememberWebViewJsBridge`, `IJsMessageHandler` objects, `processParams` and
+  `dataToJsonString` for `@Serializable` classes), `ConsoleBridge`, the cookies (`state.cookieManager`, suspending),
+  `RequestInterceptor` (Allow, Reject, Modify), each platform's settings and `logSeverity`; on Linux through WebKit's
+  message handlers, user scripts, cookie manager and policy decisions. kompozc: an object's members a line each inside
+  a call's parentheses (`override fun methodName() = "Greet"` before another member).
 - **Web pages**: `WebView` with KevinnZou's compose-webview-multiplatform API, on Linux through WPE WebKit (when built
   with it): `rememberWebViewState` (a URL, HTML, a file), `rememberWebViewNavigator` (back, forward, reload, stop,
   load, JavaScript), the title, URL, progress and errors as state, settings; the page drawn as any other content and

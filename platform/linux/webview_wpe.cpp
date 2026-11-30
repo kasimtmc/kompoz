@@ -14,6 +14,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <set>
 #include <thread>
 
 // ---- The WPE platform: a display, toplevels and views of Kompoz's -----------------------------
@@ -346,6 +347,15 @@ public:
     void key(const KeyEvent& event) override {
         onWeb([event](Shared& s) { s.key(event); });
     }
+    void setJsBridge(const std::string& name) override {
+        onWeb([name](Shared& s) { s.setBridge(name); });
+    }
+    void setConsoleCapture(bool capture) override {
+        onWeb([capture](Shared& s) { s.setConsole(capture); });
+    }
+    void setIntercepting(bool intercepting) override {
+        onWeb([intercepting](Shared& s) { s.intercepting = intercepting; });
+    }
     void focus(bool focused) override {
         onWeb([focused](Shared& s) {
             if (focused) wpe_view_focus_in(s.view());
@@ -366,6 +376,12 @@ private:
         std::mutex frameMutex;
         std::vector<uint8_t> frame;  // premultiplied RGBA
         int frameWidth = 0, frameHeight = 0;
+        WebKitUserScript* bridgeScript = nullptr;
+        WebKitUserScript* consoleScript = nullptr;
+        bool bridgeHandler = false, consoleHandler = false;
+        bool intercepting = false;
+        std::set<std::string> redirects;  // the main frame's navigations that were redirects, until its response
+        bool popupsHere = false;  // DesktopWebSettings.disablePopupWindows: a popup's page loads in the WebView itself
 
         WPEView* view() const { return webkit_web_view_get_wpe_view(web); }
 
@@ -407,10 +423,17 @@ private:
                 static_cast<Shared*>(data)->toUi([u](Events& e) { if (e.urlChanged) e.urlChanged(u); });
             }), this);
             connectSignal(web, "load-failed", reinterpret_cast<GCallback>(+[](WebKitWebView*, WebKitLoadEvent, char*, GError* error, gpointer data) -> gboolean {
+                // (a load the interceptor stopped: no error of the page's)
+                if (error && error->domain == WEBKIT_POLICY_ERROR && error->code == WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE) return FALSE;
                 WebViewError e{error ? error->code : 0, error && error->message ? error->message : "", true};
                 static_cast<Shared*>(data)->toUi([e](Events& ev) { if (ev.error) ev.error(e); });
                 return FALSE;  // (WebKit shows its error page)
             }), this);
+            connectSignal(web, "decide-policy",
+                          reinterpret_cast<GCallback>(+[](WebKitWebView* web, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, gpointer data) -> gboolean {
+                              return static_cast<Shared*>(data)->decide(web, decision, type);
+                          }),
+                          this);
             connectSignal(webkit_web_view_get_back_forward_list(web), "changed",
                              reinterpret_cast<GCallback>(+[](WebKitBackForwardList*, WebKitBackForwardListItem*, GList*, gpointer data) {
                                  auto* s = static_cast<Shared*>(data);
@@ -423,6 +446,10 @@ private:
             if (!web) return;
             g_signal_handlers_disconnect_by_data(webkit_web_view_get_back_forward_list(web), this);
             g_signal_handlers_disconnect_by_data(web, this);
+            g_signal_handlers_disconnect_by_data(webkit_web_view_get_user_content_manager(web), this);
+            if (bridgeScript) webkit_user_script_unref(bridgeScript);
+            if (consoleScript) webkit_user_script_unref(consoleScript);
+            bridgeScript = consoleScript = nullptr;
             KOMPOZ_WPE_VIEW(view())->onFrame = nullptr;
             g_object_unref(web);
             web = nullptr;
@@ -565,6 +592,171 @@ private:
             WebKitColor color{settings.backgroundColor.red(), settings.backgroundColor.green(), settings.backgroundColor.blue(),
                               settings.backgroundColor.alpha()};
             webkit_web_view_set_background_color(web, &color);
+            popupsHere = settings.desktopWebSettings.disablePopupWindows;
+        }
+
+        // A popup's navigation (WebKit opens none of its own here: in the WebView itself when popups
+        // are disabled), and the interceptor's: asked of the main frame's page as its response comes
+        // (WebKit's navigation decisions don't tell the main frame's from a subframe's before 2.56;
+        // its response decisions do), whether it was a redirect told by the navigation before it.
+        gboolean decide(WebKitWebView* web, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type) {
+            if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+                auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+                const char* uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+                if (popupsHere && uri && *uri) webkit_web_view_load_uri(web, uri);
+                webkit_policy_decision_ignore(decision);
+                return TRUE;
+            }
+            if (!intercepting) return FALSE;
+            if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
+                auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+                const char* uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+                if (webkit_navigation_action_is_redirect(action) && uri) redirects.insert(uri);
+                return FALSE;
+            }
+            auto* response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
+            if (!webkit_response_policy_decision_is_main_frame_main_resource(response)) return FALSE;
+            WebKitURIRequest* r = webkit_response_policy_decision_get_request(response);
+            const char* uri = webkit_uri_request_get_uri(r);
+            const char* method = webkit_uri_request_get_http_method(r);
+            WebRequest request{.url = uri ? uri : "", .isForMainFrame = true, .isRedirect = redirects.erase(uri ? uri : "") > 0,
+                               .method = method && *method ? method : "GET"};
+            redirects.clear();
+            if (SoupMessageHeaders* headers = webkit_uri_request_get_http_headers(r))
+                soup_message_headers_foreach(headers, [](const char* name, const char* value, gpointer out) {
+                    (*static_cast<std::map<std::string, std::string>*>(out))[name] = value;
+                }, &request.headers);
+            bool supported = webkit_response_policy_decision_is_mime_type_supported(response);
+            g_object_ref(decision);
+            auto self = shared_from_this();
+            // (decided on the UI thread; the decision kept until then, WebKit's load waiting for it; let
+            // go, as WebKit would: shown if it can be, else not)
+            auto decided = [decision, supported](bool allow) {
+                WebThread::get().run([decision, allow, supported] {
+                    if (allow && supported) webkit_policy_decision_use(decision);
+                    else webkit_policy_decision_ignore(decision);
+                    g_object_unref(decision);
+                });
+            };
+            post([self, request, decided] {
+                if (self->alive && self->events.navigation) self->events.navigation(request, decided);
+                else decided(true);
+            });
+            return TRUE;
+        }
+
+        // The JS bridge: window[name] in every page (as compose-webview-multiplatform injects it),
+        // its postMessage to the kompozJsBridge message handler.
+        void setBridge(const std::string& name) {
+            WebKitUserContentManager* manager = webkit_web_view_get_user_content_manager(web);
+            if (bridgeScript) {
+                webkit_user_content_manager_remove_script(manager, bridgeScript);
+                webkit_user_script_unref(bridgeScript);
+                bridgeScript = nullptr;
+            }
+            if (name.empty()) return;
+            if (!std::exchange(bridgeHandler, true)) {
+                webkit_user_content_manager_register_script_message_handler(manager, "kompozJsBridge", nullptr);
+                connectSignal(manager, "script-message-received::kompozJsBridge",
+                              reinterpret_cast<GCallback>(+[](WebKitUserContentManager*, JSCValue* value, gpointer data) {
+                                  char* text = jsc_value_to_string(value);
+                                  std::string t = text ? text : "";
+                                  g_free(text);
+                                  static_cast<Shared*>(data)->toUi([t](Events& e) { if (e.jsMessage) e.jsMessage(t); });
+                              }),
+                              this);
+            }
+            std::string quoted;
+            json::quote(quoted, name);
+            std::string js = "(function () { var name = " + quoted + R"(;
+if (typeof window[name] === 'undefined') {
+    var bridge = window[name] = {
+        callbacks: {},
+        callbackId: 0,
+        callNative: function (methodName, params, callback) {
+            var message = { methodName: methodName, params: params, callbackId: callback ? bridge.callbackId++ : -1 };
+            if (callback) bridge.callbacks[message.callbackId] = callback;
+            bridge.postMessage(JSON.stringify(message));
+        },
+        onCallback: function (callbackId, data) {
+            var callback = bridge.callbacks[callbackId];
+            if (callback) {
+                callback(data);
+                delete bridge.callbacks[callbackId];
+            }
+        }
+    };
+}
+window[name].postMessage = function (message) { window.webkit.messageHandlers.kompozJsBridge.postMessage(message); };
+})();)";
+            bridgeScript = webkit_user_script_new(js.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
+            webkit_user_content_manager_add_script(manager, bridgeScript);
+            webkit_web_view_evaluate_javascript(web, js.c_str(), -1, nullptr, nullptr, nullptr, nullptr, nullptr);  // (the page shown now too)
+        }
+
+        // The console: its log, info, warn, error and debug (and uncaught errors) to the kompozConsole
+        // message handler, with where they were called.
+        void setConsole(bool capture) {
+            WebKitUserContentManager* manager = webkit_web_view_get_user_content_manager(web);
+            if (consoleScript) {
+                webkit_user_content_manager_remove_script(manager, consoleScript);
+                webkit_user_script_unref(consoleScript);
+                consoleScript = nullptr;
+            }
+            if (!capture) return;
+            if (!std::exchange(consoleHandler, true)) {
+                webkit_user_content_manager_register_script_message_handler(manager, "kompozConsole", nullptr);
+                connectSignal(manager, "script-message-received::kompozConsole",
+                              reinterpret_cast<GCallback>(+[](WebKitUserContentManager*, JSCValue* value, gpointer data) {
+                                  char* text = jsc_value_to_string(value);
+                                  std::string t = text ? text : "";
+                                  g_free(text);
+                                  std::string level, content;
+                                  std::optional<std::string> source;
+                                  int line = 0;
+                                  try {
+                                      json::Value v = json::parse(t);
+                                      for (const auto& [key, item] : v.members) {
+                                          if (key == "level") level = item.text;
+                                          else if (key == "content") content = item.text;
+                                          else if (key == "sourceId" && item.kind == json::Value::String) source = item.text;
+                                          else if (key == "lineNumber" && item.kind == json::Value::Number) line = std::atoi(item.text.c_str());
+                                      }
+                                  } catch (const std::invalid_argument&) {
+                                      return;
+                                  }
+                                  static_cast<Shared*>(data)->toUi([level, content, source, line](Events& e) {
+                                      if (e.console) e.console(level, content, source, line);
+                                  });
+                              }),
+                              this);
+            }
+            const char* js = R"((function () {
+    if (window.__kompozConsole) return;
+    window.__kompozConsole = true;
+    function post(level, content, source, line) {
+        try {
+            window.webkit.messageHandlers.kompozConsole.postMessage(JSON.stringify({ level: level, content: content, sourceId: source, lineNumber: line }));
+        } catch (e) {}
+    }
+    function text(a) {
+        if (typeof a === 'string') return a;
+        try { var s = JSON.stringify(a); return s === undefined ? String(a) : s; } catch (e) { return String(a); }
+    }
+    ['log', 'info', 'warn', 'error', 'debug'].forEach(function (level) {
+        var original = console[level];
+        console[level] = function () {
+            var where = ((new Error()).stack || '').split('\n')[1] || '';
+            var m = /([^@]*):(\d+):\d+$/.exec(where);
+            post(level, Array.prototype.map.call(arguments, text).join(' '), m ? m[1] : null, m ? parseInt(m[2], 10) : 0);
+            return original.apply(console, arguments);
+        };
+    });
+    window.addEventListener('error', function (e) { post('error', 'Uncaught ' + e.message, e.filename || null, e.lineno || 0); });
+})();)";
+            consoleScript = webkit_user_script_new(js, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
+            webkit_user_content_manager_add_script(manager, consoleScript);
+            webkit_web_view_evaluate_javascript(web, js, -1, nullptr, nullptr, nullptr, nullptr, nullptr);
         }
 
         void pointer(PointerKind kind, float x, float y, int button, KeyModifiers modifiers, int clickCount) {
@@ -639,6 +831,109 @@ private:
     std::shared_ptr<Shared> shared_;
 };
 
+// The WebViews' cookies: WebKit's default network session's (WebKitCookieManager), on the web thread.
+class WpeCookieStore final : public WebCookieStore {
+public:
+    void set(const std::string& url, const Cookie& cookie, std::function<void()> done) override {
+        WebThread::get().run([url, cookie, done] {
+            // (a cookie without a domain or path: the URL's host, the whole site; seconds since the epoch)
+            std::string domain = cookie.domain.value_or(hostOf(url));
+            int maxAge = cookie.isSessionOnly || (!cookie.expiresDate && !cookie.maxAge) ? -1 : cookie.maxAge ? int(*cookie.maxAge) : -1;
+            SoupCookie* c = soup_cookie_new(cookie.name.c_str(), cookie.value.c_str(), domain.c_str(), cookie.path.value_or("/").c_str(), maxAge);
+            if (cookie.expiresDate && !cookie.isSessionOnly && !cookie.maxAge) {
+                GDateTime* at = g_date_time_new_from_unix_utc(*cookie.expiresDate);
+                soup_cookie_set_expires(c, at);
+                g_date_time_unref(at);
+            }
+            if (cookie.isSecure) soup_cookie_set_secure(c, *cookie.isSecure);
+            if (cookie.isHttpOnly) soup_cookie_set_http_only(c, *cookie.isHttpOnly);
+            if (cookie.sameSite)
+                soup_cookie_set_same_site_policy(c, *cookie.sameSite == Cookie::HTTPCookieSameSitePolicy::NONE  ? SOUP_SAME_SITE_POLICY_NONE
+                                                    : *cookie.sameSite == Cookie::HTTPCookieSameSitePolicy::LAX ? SOUP_SAME_SITE_POLICY_LAX
+                                                                                                                : SOUP_SAME_SITE_POLICY_STRICT);
+            webkit_cookie_manager_add_cookie(manager(), c, nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
+                webkit_cookie_manager_add_cookie_finish(WEBKIT_COOKIE_MANAGER(source), result, nullptr);
+                finish(data);
+            }, new std::function<void()>(done));
+            soup_cookie_free(c);
+        });
+    }
+    void get(const std::string& url, std::function<void(std::vector<Cookie>)> done) override {
+        WebThread::get().run([url, done] {
+            webkit_cookie_manager_get_cookies(manager(), url.c_str(), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
+                GList* list = webkit_cookie_manager_get_cookies_finish(WEBKIT_COOKIE_MANAGER(source), result, nullptr);
+                std::vector<Cookie> cookies;
+                for (GList* l = list; l; l = l->next) cookies.push_back(cookieOf(static_cast<SoupCookie*>(l->data)));
+                g_list_free_full(list, reinterpret_cast<GDestroyNotify>(soup_cookie_free));
+                auto* call = static_cast<std::function<void(std::vector<Cookie>)>*>(data);
+                runOnUiThread([call = std::move(*call), cookies = std::move(cookies)] { call(cookies); });
+                delete call;
+            }, new std::function<void(std::vector<Cookie>)>(done));
+        });
+    }
+    void removeAll(std::function<void()> done) override {
+        WebThread::get().run([done] {
+            WebKitWebsiteDataManager* data = webkit_network_session_get_website_data_manager(webkit_network_session_get_default());
+            webkit_website_data_manager_clear(data, WEBKIT_WEBSITE_DATA_COOKIES, 0, nullptr, [](GObject* source, GAsyncResult* result, gpointer call) {
+                webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(source), result, nullptr);
+                finish(call);
+            }, new std::function<void()>(done));
+        });
+    }
+    void remove(const std::string& url, std::function<void()> done) override {
+        // (the URL's cookies, each deleted; done when the last is)
+        WebThread::get().run([url, done] {
+            webkit_cookie_manager_get_cookies(manager(), url.c_str(), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
+                GList* list = webkit_cookie_manager_get_cookies_finish(WEBKIT_COOKIE_MANAGER(source), result, nullptr);
+                auto* call = static_cast<std::function<void()>*>(data);
+                auto left = std::make_shared<std::pair<int, std::function<void()>>>(int(g_list_length(list)), std::move(*call));
+                delete call;
+                if (left->first == 0) runOnUiThread(left->second);
+                for (GList* l = list; l; l = l->next) {
+                    webkit_cookie_manager_delete_cookie(WEBKIT_COOKIE_MANAGER(source), static_cast<SoupCookie*>(l->data), nullptr,
+                                                        [](GObject* source, GAsyncResult* result, gpointer data) {
+                                                            webkit_cookie_manager_delete_cookie_finish(WEBKIT_COOKIE_MANAGER(source), result, nullptr);
+                                                            auto* left = static_cast<std::shared_ptr<std::pair<int, std::function<void()>>>*>(data);
+                                                            if (--(*left)->first == 0) runOnUiThread((*left)->second);
+                                                            delete left;
+                                                        },
+                                                        new std::shared_ptr<std::pair<int, std::function<void()>>>(left));
+                }
+                g_list_free_full(list, reinterpret_cast<GDestroyNotify>(soup_cookie_free));
+            }, new std::function<void()>(done));
+        });
+    }
+
+private:
+    static WebKitCookieManager* manager() { return webkit_network_session_get_cookie_manager(webkit_network_session_get_default()); }
+    static void finish(gpointer data) {
+        auto* call = static_cast<std::function<void()>*>(data);
+        runOnUiThread(std::move(*call));
+        delete call;
+    }
+    static std::string hostOf(const std::string& url) {
+        GUri* uri = g_uri_parse(url.c_str(), G_URI_FLAGS_NONE, nullptr);
+        std::string host = uri && g_uri_get_host(uri) ? g_uri_get_host(uri) : "";
+        if (uri) g_uri_unref(uri);
+        return host;
+    }
+    static Cookie cookieOf(SoupCookie* c) {
+        Cookie cookie{.name = soup_cookie_get_name(c), .value = soup_cookie_get_value(c)};
+        if (const char* d = soup_cookie_get_domain(c)) cookie.domain = d;
+        if (const char* p = soup_cookie_get_path(c)) cookie.path = p;
+        if (GDateTime* at = soup_cookie_get_expires(c)) cookie.expiresDate = g_date_time_to_unix(at);
+        cookie.isSessionOnly = !cookie.expiresDate;
+        switch (soup_cookie_get_same_site_policy(c)) {
+        case SOUP_SAME_SITE_POLICY_NONE: cookie.sameSite = Cookie::HTTPCookieSameSitePolicy::NONE; break;
+        case SOUP_SAME_SITE_POLICY_LAX: cookie.sameSite = Cookie::HTTPCookieSameSitePolicy::LAX; break;
+        case SOUP_SAME_SITE_POLICY_STRICT: cookie.sameSite = Cookie::HTTPCookieSameSitePolicy::STRICT; break;
+        }
+        cookie.isSecure = bool(soup_cookie_get_secure(c));
+        cookie.isHttpOnly = bool(soup_cookie_get_http_only(c));
+        return cookie;
+    }
+};
+
 } // namespace
 
 } // namespace kompoz::detail
@@ -649,5 +944,6 @@ void useWpeWebEngine() {
     detail::setWebEngineFactory([](detail::WebEngine::Events events, std::function<void(std::function<void()>)> post) -> std::unique_ptr<detail::WebEngine> {
         return std::make_unique<detail::WpeEngine>(std::move(events), std::move(post));
     });
+    detail::setWebCookieStore(std::make_shared<detail::WpeCookieStore>());
 }
 } // namespace kompoz::platform

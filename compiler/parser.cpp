@@ -1425,6 +1425,7 @@ NodeP Parser::objectExpression() {
         expectOp(")");
     }
     skipNewlines();
+    NewlineMode body(newlines_, true);  // (its members a line each, as a block's statements, inside a call's parentheses too)
     expectOp("{");
     for (skipNewlines(); !isOp("}"); skipNewlines()) {
         annotations(nullptr);

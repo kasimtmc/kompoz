@@ -3644,7 +3644,7 @@ struct BrowserEngine final : detail::WebEngine {
     void goForward() override {}
     void reload() override {}
     void stopLoading() override {}
-    void evaluateJavaScript(const std::string&, std::function<void(std::string)>) override {}
+    void evaluateJavaScript(const std::string& script, std::function<void(std::string)>) override { log->push_back(script); }
     void applySettings(const WebSettings& s) override { log->push_back(s.customUserAgentString.value_or("") + " " + std::to_string(s.zoomLevel).substr(0, 3)); }
     bool lastFrame(std::vector<uint8_t>&, int&, int&) override { return false; }
     void pointer(PointerKind, float, float, int, KeyModifiers, int) override {}
@@ -3664,7 +3664,7 @@ TEST(web_view_as_compose_webview_multiplatform_writes_it) {
     });
     KompozTestRule rule([] { Browser(); }, {400, 800});
     // Made with the settings onCreated gave (before the first load), loading what the state says.
-    CHECK(engine && (log == std::vector<std::string>{"https://github.com/KevinnZou/compose-webview-multiplatform", "Kompoz 1.5"}));
+    CHECK(engine && (log == std::vector<std::string>{"Kompoz 1.5", "https://github.com/KevinnZou/compose-webview-multiplatform"}));
     CHECK(rule.onNodeWithTag("başlık").text() == "-" && !rule.onNodeWithTag("yükleniyor").exists());
     engine->events.loading(LoadingState::Loading{0.3f});
     engine->events.titleChanged("Sayfa");
@@ -3678,6 +3678,84 @@ TEST(web_view_as_compose_webview_multiplatform_writes_it) {
     rule.waitForIdle();
     CHECK(!rule.onNodeWithTag("yükleniyor").exists());
     detail::setWebEngineFactory({});
+}
+
+// The page and the app as compose-webview-multiplatform's README writes them: a JS bridge with a
+// handler object (its params a @Serializable class, its answer as JSON), a request interceptor
+// object, the console's messages, cookies in a coroutine.
+@Serializable
+data class JsGreeting(val message: String, val count: Int = 0)
+
+@Kompozable
+fun BridgedPage() {
+    val state = rememberWebViewStateWithHTMLData(data = "<p>hi</p>")
+    val navigator = rememberWebViewNavigator(requestInterceptor = object : RequestInterceptor {
+        override fun onInterceptUrlRequest(request: WebRequest, navigator: WebViewNavigator): WebRequestInterceptResult {
+            return if (request.url.contains("ads")) WebRequestInterceptResult.Reject else WebRequestInterceptResult.Allow
+        }
+    })
+    val jsBridge = rememberWebViewJsBridge(navigator)
+    var console by remember { mutableStateOf("") }
+    var cookies by remember { mutableStateOf("") }
+    LaunchedEffect(jsBridge) {
+        jsBridge.register(object : IJsMessageHandler {
+            override fun methodName(): String = "Greet"
+            override fun handle(message: JsMessage, navigator: WebViewNavigator?, callback: (String) -> Unit) {
+                val param = processParams<JsGreeting>(message)
+                callback(dataToJsonString(JsGreeting("Kompoz: ${param.message}", param.count + 1)))
+            }
+        })
+    }
+    LaunchedEffect(Unit) {
+        state.cookieManager.setCookie("https://kotlinlang.org", Cookie(name = "theme", value = "dark", isSecure = true))
+        cookies = state.cookieManager.getCookies("https://kotlinlang.org").joinToString { it.name + "=" + it.value }
+    }
+    Column {
+        Text(console, modifier = Modifier.testTag("konsol"))
+        Text(cookies, modifier = Modifier.testTag("çerezler"))
+        WebView(state = state, navigator = navigator, webViewJsBridge = jsBridge, consoleBridge = ConsoleBridge(onLog = { console = it }),
+                modifier = Modifier.fillMaxSize())
+    }
+}
+
+namespace {
+struct ListCookieStore final : detail::WebCookieStore {
+    std::vector<Cookie> cookies;
+    void set(const std::string&, const Cookie& cookie, std::function<void()> done) override {
+        cookies.push_back(cookie);
+        runOnUiThread(done);
+    }
+    void get(const std::string&, std::function<void(std::vector<Cookie>)> done) override {
+        runOnUiThread([done, c = cookies] { done(c); });
+    }
+    void removeAll(std::function<void()> done) override { runOnUiThread(done); }
+    void remove(const std::string&, std::function<void()> done) override { runOnUiThread(done); }
+};
+} // namespace
+
+TEST(web_view_js_bridge_and_cookies_as_kotlin_writes_them) {
+    std::vector<std::string> log;
+    BrowserEngine* engine = nullptr;
+    detail::setWebEngineFactory([&](detail::WebEngine::Events events, std::function<void(std::function<void()>)>) {
+        auto e = std::make_unique<BrowserEngine>(&log, std::move(events));
+        engine = e.get();
+        return e;
+    });
+    detail::setWebCookieStore(std::make_shared<ListCookieStore>());
+    KompozTestRule rule([] { BridgedPage(); }, {400, 800});
+    CHECK(rule.onNodeWithTag("çerezler").text() == "theme=dark");
+    log.clear();
+    engine->events.jsMessage(R"({"methodName":"Greet","params":"{\"message\":\"merhaba\"}","callbackId":0})");
+    CHECK(log.size() == 1 && log[0] == R"(window.kmpJsBridge.onCallback(0, "{\"message\":\"Kompoz: merhaba\",\"count\":1}"))");
+    engine->events.console("log", "yüklendi", std::nullopt, 0);
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithTag("konsol").text().find(R"("content":"yüklendi")") != std::string::npos);
+    std::vector<bool> decided;
+    engine->events.navigation(WebRequest{.url = "https://ads.example"}, [&](bool allow) { decided.push_back(allow); });
+    engine->events.navigation(WebRequest{.url = "https://kotlinlang.org"}, [&](bool allow) { decided.push_back(allow); });
+    CHECK((decided == std::vector<bool>{false, true}));
+    detail::setWebEngineFactory({});
+    detail::setWebCookieStore(nullptr);
 }
 
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },

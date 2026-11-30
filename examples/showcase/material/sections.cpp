@@ -507,14 +507,26 @@ fun ColorPickerSection() {
 }
 
 // Web pages (compose-webview-multiplatform's WebView): a page of its own, its title and loading
-// progress from the state, the navigator going back, reloading, loading kotlinlang.org.
+// progress from the state, the navigator going back, reloading, loading kotlinlang.org; the page
+// calling the app through the JS bridge (its answer shown in the page), its console's last message.
 @Kompozable
 fun WebViewSection() {
     val state = rememberWebViewStateWithHTMLData(
         "<html><head><title>Kompoz</title></head><body style='font-family:sans-serif'><h2>Merhaba</h2>" +
-            "<p>Bu sayfayı WebView gösteriyor.</p><button onclick=\"document.title='Tıklandı'\">Tıkla</button> <input placeholder='Yaz'></body></html>"
+            "<p>Bu sayfayı WebView gösteriyor.</p><button onclick=\"document.title='Tıklandı'\">Tıkla</button> <input placeholder='Yaz'>" +
+            "<p><button onclick=\"window.kmpJsBridge.callNative('Saat', '', function (r) { document.getElementById('cevap').textContent = r; console.log('Uygulama yanıtladı'); })\">Uygulamaya sor</button> <span id=cevap></span></p></body></html>"
     )
     val navigator = rememberWebViewNavigator()
+    val jsBridge = rememberWebViewJsBridge(navigator)
+    var consoleMessage by remember { mutableStateOf("") }
+    LaunchedEffect(jsBridge) {
+        jsBridge.register(object : IJsMessageHandler {
+            override fun methodName(): String = "Saat"
+            override fun handle(message: JsMessage, navigator: WebViewNavigator?, callback: (String) -> Unit) {
+                callback("Kompoz'dan merhaba")
+            }
+        })
+    }
     Section("WebView") {
         val loadingState = state.loadingState
         if (loadingState is LoadingState.Loading) {
@@ -526,7 +538,9 @@ fun WebViewSection() {
             OutlinedButton(onClick = { navigator.reload() }) { Text("Yenile") }
             OutlinedButton(onClick = { navigator.loadUrl("https://kotlinlang.org") }) { Text("kotlinlang.org") }
         }
-        WebView(state = state, navigator = navigator, modifier = Modifier.width(400.dp).height(300.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant))
+        WebView(state = state, navigator = navigator, webViewJsBridge = jsBridge, consoleBridge = ConsoleBridge(onLog = { consoleMessage = it }),
+                modifier = Modifier.width(400.dp).height(300.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant))
+        if (consoleMessage.isNotEmpty()) Text(consoleMessage, style = MaterialTheme.typography.bodySmall, maxLines = 2)
     }
 }
 

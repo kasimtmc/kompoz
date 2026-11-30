@@ -4,6 +4,11 @@
 
 ## Yayımlanmadı
 
+- **WebView köprüleri**: JS köprüsü (`rememberWebViewJsBridge`, `IJsMessageHandler` nesneleri, `@Serializable` sınıflar
+  için `processParams` ve `dataToJsonString`), `ConsoleBridge`, çerezler (`state.cookieManager`, askıya alınan),
+  `RequestInterceptor` (Allow, Reject, Modify), her platformun ayarları ve `logSeverity`; Linux'ta WebKit'in ileti
+  işleyicileri, kullanıcı betikleri, çerez yöneticisi ve gezinme kararlarıyla. kompozc: bir çağrının parantezleri
+  içinde de bir nesnenin üyeleri ayrı satırlarda (`override fun methodName() = "Greet"` ardından başka bir üye).
 - **Web sayfaları**: KevinnZou'nun compose-webview-multiplatform API'siyle `WebView`, Linux'ta WPE WebKit üzerinden
   (onunla derlenmişse): `rememberWebViewState` (bir URL, HTML, bir dosya), `rememberWebViewNavigator` (geri, ileri,
   yeniden yükleme, durdurma, yükleme, JavaScript), durum olarak başlık, URL, ilerleme ve hatalar, ayarlar; sayfa

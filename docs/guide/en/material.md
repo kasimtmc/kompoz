@@ -462,6 +462,37 @@ fun Browser() {
 
 The page is drawn as anything else here (clipped, turned, drawn over), and takes the mouse, the wheel and the keys while it has the focus (a press gives it the focus). The engine is the platform's: on Linux WPE WebKit, when Kompoz is built with it (`KOMPOZ_WITH_WPE`, on by default when `wpe-webkit-2.0` is installed). Where there is none yet, the WebView says so where the page would be.
 
+The page calls the app through a JS bridge: `window.kmpJsBridge.callNative(methodName, params, callback)` in every page reaches the handler registered for its method, and what the handler gives `callback` comes back to the page's callback. `processParams` reads the params as a `@Serializable` class, `dataToJsonString` writes one:
+
+```kotlin
+@Serializable
+data class Greeting(val message: String)
+
+@Kompozable
+fun BridgedPage() {
+    val state = rememberWebViewStateWithHTMLData(data = "<button onclick=\"window.kmpJsBridge.callNative('Greet', JSON.stringify({message: 'hi'}), function (r) { document.title = r })\">Greet</button>")
+    val navigator = rememberWebViewNavigator(requestInterceptor = object : RequestInterceptor {
+        override fun onInterceptUrlRequest(request: WebRequest, navigator: WebViewNavigator): WebRequestInterceptResult {
+            return if (request.url.contains("ads")) WebRequestInterceptResult.Reject else WebRequestInterceptResult.Allow
+        }
+    })
+    val jsBridge = rememberWebViewJsBridge(navigator)
+    LaunchedEffect(jsBridge) {
+        jsBridge.register(object : IJsMessageHandler {
+            override fun methodName(): String = "Greet"
+            override fun handle(message: JsMessage, navigator: WebViewNavigator?, callback: (String) -> Unit) {
+                val greeting = processParams<Greeting>(message)
+                callback(dataToJsonString(Greeting("Kompoz got ${greeting.message}")))
+            }
+        })
+    }
+    WebView(state = state, navigator = navigator, webViewJsBridge = jsBridge,
+            consoleBridge = ConsoleBridge(onLog = { println(it) }), modifier = Modifier.fillMaxSize())
+}
+```
+
+The navigator's `requestInterceptor` is asked of the main frame's pages before they show (on Linux as each one's response comes): `Allow`, `Reject`, or `Modify(request)` to load another request instead. A `ConsoleBridge` hears the page's `console.log`, `info`, `warn`, `error` and `debug` (and its uncaught errors) as JSON: the level, the content, the file and line. `state.cookieManager` sets, reads and removes the WebViews' cookies (`Cookie(name, value, domain, path, expiresDate, …)`), its calls suspending in a coroutine: `state.cookieManager.getCookies("https://kotlinlang.org")`. `webSettings.logSeverity` sets what the WebView logs; each platform's settings are in `androidWebSettings`, `desktopWebSettings` (on Linux `disablePopupWindows`: a popup's page opens in the WebView itself; otherwise popups don't open), `iOSWebSettings` and `wasmJSWebSettings`.
+
 ## Other components
 
 Badges (`BadgedBox`, `Badge`), dividers (`HorizontalDivider`, `VerticalDivider`), carousels (see [Lists and grids](lists.md#carousels)), pull to refresh, swipe to dismiss (`SwipeToDismissBox`), floating toolbars, and more. The [API page](api.md) has the complete list.

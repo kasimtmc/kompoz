@@ -462,6 +462,37 @@ fun Browser() {
 
 Sayfa buradaki her şey gibi çizilir (kırpılır, döndürülür, üstüne çizilir); odak ondayken fareyi, tekerleği ve tuşları alır (bir basış ona odağı verir). Motor platformunkidir: Linux'ta, Kompoz onunla derlenmişse WPE WebKit (`KOMPOZ_WITH_WPE`, `wpe-webkit-2.0` kuruluysa varsayılan olarak açık). Henüz olmayan yerlerde WebView, sayfanın duracağı yerde bunu söyler.
 
+Sayfa, uygulamayı bir JS köprüsüyle çağırır: her sayfadaki `window.kmpJsBridge.callNative(methodName, params, callback)`, yöntemi için kaydedilmiş işleyiciye ulaşır; işleyicinin `callback`'e verdiği, sayfanın geri çağrısına döner. `processParams` parametreleri bir `@Serializable` sınıf olarak okur, `dataToJsonString` bir sınıfı yazar:
+
+```kotlin
+@Serializable
+data class Greeting(val message: String)
+
+@Kompozable
+fun BridgedPage() {
+    val state = rememberWebViewStateWithHTMLData(data = "<button onclick=\"window.kmpJsBridge.callNative('Greet', JSON.stringify({message: 'merhaba'}), function (r) { document.title = r })\">Selamla</button>")
+    val navigator = rememberWebViewNavigator(requestInterceptor = object : RequestInterceptor {
+        override fun onInterceptUrlRequest(request: WebRequest, navigator: WebViewNavigator): WebRequestInterceptResult {
+            return if (request.url.contains("ads")) WebRequestInterceptResult.Reject else WebRequestInterceptResult.Allow
+        }
+    })
+    val jsBridge = rememberWebViewJsBridge(navigator)
+    LaunchedEffect(jsBridge) {
+        jsBridge.register(object : IJsMessageHandler {
+            override fun methodName(): String = "Greet"
+            override fun handle(message: JsMessage, navigator: WebViewNavigator?, callback: (String) -> Unit) {
+                val greeting = processParams<Greeting>(message)
+                callback(dataToJsonString(Greeting("Kompoz aldı: ${greeting.message}")))
+            }
+        })
+    }
+    WebView(state = state, navigator = navigator, webViewJsBridge = jsBridge,
+            consoleBridge = ConsoleBridge(onLog = { println(it) }), modifier = Modifier.fillMaxSize())
+}
+```
+
+Gezginin `requestInterceptor`'ı ana çerçevenin sayfaları gösterilmeden önce sorulur (Linux'ta her birinin yanıtı gelirken): `Allow`, `Reject` ya da yerine başka bir istek yüklemek için `Modify(request)`. Bir `ConsoleBridge`, sayfanın `console.log`, `info`, `warn`, `error` ve `debug` iletilerini (ve yakalanmamış hatalarını) JSON olarak duyar: düzey, içerik, dosya ve satır. `state.cookieManager` WebView'ların çerezlerini ayarlar, okur ve siler (`Cookie(name, value, domain, path, expiresDate, …)`); çağrıları bir eşyordamda askıya alınır: `state.cookieManager.getCookies("https://kotlinlang.org")`. `webSettings.logSeverity` WebView'un ne kadar günlük yazacağını belirler; her platformun ayarları `androidWebSettings`, `desktopWebSettings` (Linux'ta `disablePopupWindows`: açılır pencerenin sayfası WebView'un kendisinde açılır; yoksa açılır pencereler açılmaz), `iOSWebSettings` ve `wasmJSWebSettings` içindedir.
+
 ## Diğer bileşenler
 
 Rozetler (`BadgedBox`, `Badge`), ayırıcılar (`HorizontalDivider`, `VerticalDivider`), carousel'ler (bkz. [Listeler ve ızgaralar](lists.md#carouseller)), çekip yenileme, kaydırarak kapatma (`SwipeToDismissBox`), yüzen araç çubukları ve daha fazlası. Tam listesi [API sayfasında](api.md).

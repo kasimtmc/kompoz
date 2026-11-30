@@ -16,11 +16,16 @@
 // without an engine the WebView says so where the page would be.
 
 #include "layout.hpp"
+#include "coroutines.hpp"
 #include "named.hpp"
 #include "runtime.hpp"
 
+#include <charconv>
+#include <concepts>
+#include <coroutine>
 #include <functional>
 #include <map>
+#include <stdexcept>
 #include <memory>
 #include <optional>
 #include <string>
@@ -103,15 +108,123 @@ struct WebViewError {
 // The page's settings (compose-webview-multiplatform's WebSettings, the ones every engine has):
 // the state's own, changed in place (state.webSettings().isJavaScriptEnabled = false), taken by
 // the WebView as it is composed.
+// How much the WebView logs (compose-webview-multiplatform's KLogSeverity): what it tells of its
+// work (to stderr, "kompoz: webview: …"), from this level up.
+enum class KLogSeverity { Verbose, Debug, Info, Warn, Error, Assert };
+
+// Each platform's own settings (compose-webview-multiplatform's PlatformWebSettings), taken where
+// that platform's engine is.
+struct PlatformWebSettings {
+    struct AndroidWebSettings {
+        bool allowFileAccess = false;
+        int textZoom = 100;
+        bool useWideViewPort = false;
+        std::string standardFontFamily = "sans-serif";
+        int defaultFontSize = 16;
+        bool loadsImagesAutomatically = true, isAlgorithmicDarkeningAllowed = false, safeBrowsingEnabled = true, domStorageEnabled = false;
+        bool mediaPlaybackRequiresUserGesture = true, allowProtectedMedia = false, allowMidiSysexMessages = false, hideDefaultVideoPoster = false;
+        struct LayerType {
+            static constexpr int NONE = 0, SOFTWARE = 1, HARDWARE = 2;
+        };
+        int layerType = LayerType::HARDWARE;
+        bool enableSandbox = false;
+        std::string sandboxSubdomain = "/app/";
+        friend bool operator==(const AndroidWebSettings&, const AndroidWebSettings&) = default;
+    };
+    // (the desktop's: Linux takes disablePopupWindows; the others are its KCEF's)
+    struct DesktopWebSettings {
+        bool offScreenRendering = false, transparent = true, disablePopupWindows = false;
+        friend bool operator==(const DesktopWebSettings&, const DesktopWebSettings&) = default;
+    };
+    struct IOSWebSettings {
+        bool opaque = false;
+        std::optional<Color> backgroundColor, underPageBackgroundColor;
+        bool bounces = true, scrollEnabled = true, showHorizontalScrollIndicator = true, showVerticalScrollIndicator = true;
+        bool mediaPlaybackRequiresUserGesture = true, isInspectable = false;
+        friend bool operator==(const IOSWebSettings&, const IOSWebSettings&) = default;
+    };
+    struct WasmJSWebSettings {
+        std::optional<Color> backgroundColor;
+        bool showBorder = false;
+        std::string borderStyle = "1px solid #ccc";
+        bool enableSandbox = false;
+        std::string sandboxPermissions = "allow-scripts allow-same-origin allow-forms";
+        bool allowFullscreen = true;
+        std::optional<std::string> customContainerStyle;
+        bool enableConsoleLogging = false;
+        friend bool operator==(const WasmJSWebSettings&, const WasmJSWebSettings&) = default;
+    };
+};
+
 struct WebSettings {
     bool isJavaScriptEnabled = true;
     std::optional<std::string> customUserAgentString;
     double zoomLevel = 1;
     bool supportZoom = true;
     bool allowFileAccessFromFileURLs = false, allowUniversalAccessFromFileURLs = false;
+    KLogSeverity logSeverity = KLogSeverity::Info;
     Color backgroundColor = colors::Transparent;
+    PlatformWebSettings::AndroidWebSettings androidWebSettings;
+    PlatformWebSettings::DesktopWebSettings desktopWebSettings;
+    PlatformWebSettings::IOSWebSettings iOSWebSettings;
+    PlatformWebSettings::WasmJSWebSettings wasmJSWebSettings;
     friend bool operator==(const WebSettings&, const WebSettings&) = default;
 };
+
+// A cookie (compose-webview-multiplatform's Cookie): expiresDate and maxAge in seconds; one without
+// an expiry, or isSessionOnly, lasts as long as the app. toString() is its Set-Cookie line.
+struct Cookie {
+    enum class HTTPCookieSameSitePolicy { NONE, LAX, STRICT };
+    std::string name, value;
+    std::optional<std::string> domain, path;
+    std::optional<int64_t> expiresDate;
+    bool isSessionOnly = false;
+    std::optional<HTTPCookieSameSitePolicy> sameSite;
+    std::optional<bool> isSecure, isHttpOnly;
+    std::optional<int64_t> maxAge;
+    std::string toString() const;
+    friend bool operator==(const Cookie&, const Cookie&) = default;
+};
+
+namespace detail {
+// Runs `begin` and suspends the coroutine until the call it is given (`resume`, on the UI thread)
+// says it is done (not when it was cancelled meanwhile).
+void awaitWebCall(JobState& job, std::coroutine_handle<> h, std::function<void(std::function<void()> resume)> begin);
+// What a cookie call gives back when it is done, awaited in a coroutine (co_await).
+template <class T>
+struct CookieAwaiter {
+    std::function<void(std::function<void(T)>)> start;  // begins it; the call it is given has the result (on the UI thread)
+    std::shared_ptr<std::optional<T>> result = std::make_shared<std::optional<T>>();
+    bool await_ready() const noexcept { return false; }
+    template <class P>
+    void await_suspend(std::coroutine_handle<P> h) {
+        suspend(*h.promise().job, h);
+    }
+    T await_resume() { return std::move(**result); }
+
+private:
+    void suspend(JobState& job, std::coroutine_handle<> h) {
+        awaitWebCall(job, h, [start = start, result = result](std::function<void()> resume) {
+            start([result, resume](T value) {
+                *result = std::move(value);
+                resume();
+            });
+        });
+    }
+};
+struct Done {};  // (a call giving nothing)
+} // namespace detail
+
+// The WebViews' cookies (compose-webview-multiplatform's CookieManager; one store for all of an app's
+// WebViews): their calls suspend until done, in a coroutine (LaunchedEffect's, a scope's).
+class CookieManager {
+public:
+    detail::CookieAwaiter<detail::Done> setCookie(std::string url, Cookie cookie) const;
+    detail::CookieAwaiter<std::vector<Cookie>> getCookies(std::string url) const;
+    detail::CookieAwaiter<detail::Done> removeAllCookies() const;
+    detail::CookieAwaiter<detail::Done> removeCookies(std::string url) const;
+};
+CookieManager WebViewCookieManager();
 
 namespace detail {
 struct WebViewData;
@@ -131,6 +244,7 @@ public:
     std::optional<std::string> pageTitle() const;
     std::vector<WebViewError> errorsForCurrentRequest() const;
     WebSettings& webSettings() const;
+    CookieManager cookieManager() const { return {}; }
     friend bool operator==(const WebViewState& a, const WebViewState& b) { return a.data_ == b.data_; }
     std::shared_ptr<detail::WebViewData> data_;
 };
@@ -181,12 +295,53 @@ WebViewState rememberWebViewStateWithHTMLFile(A&&... args) {
     return rememberWebViewStateWithHTMLFile(std::string(P::template arg<n::FileName>(args...)), readType);
 }
 
+class WebViewNavigator;
+
+// A navigation the page is about to make (compose-webview-multiplatform's WebRequest), and what a
+// RequestInterceptor makes of it: let it go, stop it, or load another request instead.
+struct WebRequest {
+    std::string url;
+    std::map<std::string, std::string> headers;
+    bool isForMainFrame = false, isRedirect = false;
+    std::string method = "GET";
+    friend bool operator==(const WebRequest&, const WebRequest&) = default;
+};
+struct WebRequestInterceptResult {
+    struct AllowResult {
+        friend bool operator==(const AllowResult&, const AllowResult&) = default;
+    };
+    struct RejectResult {
+        friend bool operator==(const RejectResult&, const RejectResult&) = default;
+    };
+    struct Modify {
+        WebRequest request;
+        friend bool operator==(const Modify&, const Modify&) = default;
+    };
+    // (results themselves, as Kotlin's data objects: `if (…) Reject else Allow` is one type)
+    static const WebRequestInterceptResult Allow, Reject;
+    std::variant<AllowResult, RejectResult, Modify> kompoz_value;  // (a sealed class's)
+    WebRequestInterceptResult(AllowResult r = {}) : kompoz_value(r) {}
+    WebRequestInterceptResult(RejectResult r) : kompoz_value(r) {}
+    WebRequestInterceptResult(Modify r) : kompoz_value(std::move(r)) {}
+    friend bool operator==(const WebRequestInterceptResult&, const WebRequestInterceptResult&) = default;
+};
+inline const WebRequestInterceptResult WebRequestInterceptResult::Allow{AllowResult{}};
+inline const WebRequestInterceptResult WebRequestInterceptResult::Reject{RejectResult{}};
+// Asked of the main frame's pages before they show (not of the load a Modify made); on Linux as each
+// one's response comes (WebKit's navigation decisions don't tell a subframe's apart before 2.56).
+class RequestInterceptor {
+public:
+    virtual ~RequestInterceptor() = default;
+    virtual WebRequestInterceptResult onInterceptUrlRequest(WebRequest request, WebViewNavigator navigator) = 0;
+};
+
 // Moves a WebView (compose-webview-multiplatform's WebViewNavigator): back and forward, reload,
 // stop, load something else, run JavaScript (its result, as JSON, to the callback). What it is
 // asked while no WebView uses it waits for one.
 class WebViewNavigator {
 public:
-    WebViewNavigator();
+    explicit WebViewNavigator(std::shared_ptr<RequestInterceptor> requestInterceptor = nullptr);
+    std::shared_ptr<RequestInterceptor> requestInterceptor() const;
     bool canGoBack() const;     // (observed)
     bool canGoForward() const;  // (observed)
     void navigateBack() const;
@@ -255,25 +410,103 @@ public:
     struct Data;
     std::shared_ptr<Data> data_;
 };
-WebViewNavigator rememberWebViewNavigator(CallSite site = CallSite::current());
+WebViewNavigator rememberWebViewNavigator(std::shared_ptr<RequestInterceptor> requestInterceptor = nullptr, CallSite site = CallSite::current());
+// rememberWebViewNavigator(requestInterceptor = object : RequestInterceptor { … })
+template <class... A>
+    requires(detail::anyNamedArgument<A...>)
+WebViewNavigator rememberWebViewNavigator(A&&... args) {
+    namespace n = detail::names;
+    using P = detail::Params<n::RequestInterceptor>;
+    static_assert(P::check<A...>());
+    std::shared_ptr<RequestInterceptor> interceptor;
+    P::template set<n::RequestInterceptor>(interceptor, args...);
+    return rememberWebViewNavigator(std::move(interceptor));
+}
+
+// ---- JavaScript and the app (compose-webview-multiplatform's JS bridge) ----
+
+// A call from the page: window.kmpJsBridge.callNative(methodName, params, callback) (params a string,
+// JSON as a rule), its callback's id (-1: none).
+struct JsMessage {
+    int callbackId = -1;
+    std::string methodName, params;
+    friend bool operator==(const JsMessage&, const JsMessage&) = default;
+};
+// What handles one method of the page's calls: callback(result) answers it (the page's callback is
+// given the result).
+class IJsMessageHandler {
+public:
+    virtual ~IJsMessageHandler() = default;
+    virtual std::string methodName() = 0;
+    virtual bool canHandle(std::string methodName) { return this->methodName() == methodName; }
+    virtual void handle(JsMessage message, std::optional<WebViewNavigator> navigator, std::function<void(std::string)> callback) = 0;
+};
+// The page's calls to the app: window.<jsBridgeName>.callNative(…) in every page the WebView shows,
+// each to the handler registered for its method. Copies share it.
+class WebViewJsBridge {
+public:
+    explicit WebViewJsBridge(std::optional<WebViewNavigator> navigator = std::nullopt, std::string jsBridgeName = "kmpJsBridge");
+    std::optional<WebViewNavigator> navigator() const;
+    std::string jsBridgeName() const;
+    void register_(std::shared_ptr<IJsMessageHandler> handler) const;  // (Kotlin's register)
+    template <class H>
+        requires std::derived_from<H, IJsMessageHandler>
+    void register_(H handler) const {
+        register_(std::shared_ptr<IJsMessageHandler>(std::make_shared<H>(std::move(handler))));
+    }
+    void unregister(const std::shared_ptr<IJsMessageHandler>& handler) const;  // (the one of its method)
+    template <class H>
+        requires std::derived_from<H, IJsMessageHandler>
+    void unregister(H handler) const {
+        unregister(std::shared_ptr<IJsMessageHandler>(std::make_shared<H>(std::move(handler))));
+    }
+    void clear() const;
+    void dispatch(JsMessage message) const;
+    friend bool operator==(const WebViewJsBridge& a, const WebViewJsBridge& b) { return a.data_ == b.data_; }
+    struct Data;
+    std::shared_ptr<Data> data_;
+};
+WebViewJsBridge rememberWebViewJsBridge(std::optional<WebViewNavigator> navigator = std::nullopt, CallSite site = CallSite::current());
+
+// A message's params as T, and T as JSON (compose-webview-multiplatform's processParams and
+// dataToJsonString, with kotlinx.serialization's Json): T a @Serializable class (its fields strings,
+// numbers, booleans, lists, maps, nullable, other @Serializable classes). A JSON that isn't one
+// throws std::invalid_argument.
+template <class T>
+T processParams(const JsMessage& message);
+template <class T>
+std::string dataToJsonString(const T& value);
+
+// The page's console (compose-webview-multiplatform's ConsoleBridge): each console.log, info, warn,
+// error and debug as JSON (emoji, type, level, content, cause, lineNumber, fileName, filePath,
+// timestamp) to onLog.
+struct ConsoleBridge {
+    std::function<void(std::string)> onLog;
+    void emitFromPlatform(std::string level, std::string content, std::optional<std::string> sourceId, int lineNumber, std::string timestamp) const;
+};
 
 // WebView's (captureBackPresses: the system's back goes back in the page's history while it can).
 struct WebViewOptions {
     bool captureBackPresses = true;
     std::optional<WebViewNavigator> navigator;  // unset: one of its own
+    std::optional<WebViewJsBridge> webViewJsBridge;
+    std::optional<ConsoleBridge> consoleBridge;
     std::function<void()> onCreated, onDispose;
 };
 
 namespace detail {
 void WebView(const WebViewState& state, const Modifier& modifier, const WebViewOptions& options, CallSite site = CallSite::current());
 struct WebViewImpl {
-    using P = Params<names::State, names::Modifier, names::CaptureBackPresses, names::Navigator, names::OnCreated, names::OnDispose>;
+    using P = Params<names::State, names::Modifier, names::CaptureBackPresses, names::Navigator, names::WebViewJsBridge, names::ConsoleBridge,
+                     names::OnCreated, names::OnDispose>;
     template <class... A>
     static void call(CallSite site, A&&... args) {
         static_assert(P::check<A...>());
         WebViewOptions o;
         P::set<names::CaptureBackPresses>(o.captureBackPresses, args...);
         if constexpr (P::template given<names::Navigator, A...>()) o.navigator = WebViewNavigator(P::arg<names::Navigator>(args...));
+        if constexpr (P::template given<names::WebViewJsBridge, A...>()) o.webViewJsBridge = P::arg<names::WebViewJsBridge>(args...);
+        if constexpr (P::template given<names::ConsoleBridge, A...>()) o.consoleBridge = P::arg<names::ConsoleBridge>(args...);
         P::set<names::OnCreated>(o.onCreated, args...);
         P::set<names::OnDispose>(o.onDispose, args...);
         WebView(P::arg<names::State>(args...), P::get<names::Modifier>(Modifier{}, args...), o, site);
@@ -291,6 +524,10 @@ struct WebEngine {
         std::function<void(std::string title)> titleChanged;
         std::function<void(bool canGoBack, bool canGoForward)> historyChanged;
         std::function<void(WebViewError)> error;
+        std::function<void(std::string json)> jsMessage;  // the page's postMessage to the JS bridge
+        std::function<void(std::string level, std::string content, std::optional<std::string> sourceId, int lineNumber)> console;
+        // A navigation to decide on (when intercepting): `decide(true)` lets it go, `decide(false)` stops it.
+        std::function<void(WebRequest request, std::function<void(bool allow)> decide)> navigation;
     };
     virtual ~WebEngine() = default;
     virtual void resize(int widthPx, int heightPx, float scale) = 0;
@@ -309,6 +546,11 @@ struct WebEngine {
     virtual void scroll(float x, float y, float dx, float dy, KeyModifiers modifiers) = 0;
     virtual void key(const KeyEvent& event) = 0;
     virtual void focus(bool focused) = 0;
+    // The JS bridge as window.<name> in every page (empty: none); the console's messages to
+    // Events::console; the navigations to Events::navigation. (An engine without them: nothing.)
+    virtual void setJsBridge(const std::string& name) { (void)name; }
+    virtual void setConsoleCapture(bool capture) { (void)capture; }
+    virtual void setIntercepting(bool intercepting) { (void)intercepting; }
 };
 // The platform's engine maker (set by the platform layer as it starts: Linux's WPE WebKit when built
 // with it; a test's own): none set, the WebView says pages can't be shown. `post` runs a call on the
@@ -316,8 +558,153 @@ struct WebEngine {
 using WebEngineFactory = std::function<std::unique_ptr<WebEngine>(WebEngine::Events events, std::function<void(std::function<void()>)> post)>;
 void setWebEngineFactory(WebEngineFactory factory);
 std::unique_ptr<WebEngine> makeWebEngine(WebEngine::Events events, std::function<void(std::function<void()>)> post);
+
+// The platform's cookie store (its WebViews'), set with its engine: each call's `done` on the UI thread.
+struct WebCookieStore {
+    virtual ~WebCookieStore() = default;
+    virtual void set(const std::string& url, const Cookie& cookie, std::function<void()> done) = 0;
+    virtual void get(const std::string& url, std::function<void(std::vector<Cookie>)> done) = 0;
+    virtual void removeAll(std::function<void()> done) = 0;
+    virtual void remove(const std::string& url, std::function<void()> done) = 0;
+};
+void setWebCookieStore(std::shared_ptr<WebCookieStore> store);
+std::shared_ptr<WebCookieStore> webCookieStore();
 } // namespace detail
 
 inline constexpr Composable<detail::WebViewImpl> WebView;
+
+// ---- processParams, dataToJsonString: JSON for @Serializable classes ----
+
+namespace detail::json {
+struct Value {
+    enum Kind { Null, Bool, Number, String, Array, Object } kind = Null;
+    bool boolean = false;
+    std::string text;  // a string's, or a number as written
+    std::vector<Value> items;
+    std::vector<std::pair<std::string, Value>> members;
+};
+Value parse(std::string_view json);           // throws std::invalid_argument
+void quote(std::string& out, std::string_view s);  // a JSON string literal
+template <class T>
+concept Serializable = requires(const T* p) { kompozRouteSpec(p); };
+template <class T>
+inline constexpr bool isOptional = false;
+template <class T>
+inline constexpr bool isOptional<std::optional<T>> = true;
+template <class T>
+inline constexpr bool isVector = false;
+template <class T>
+inline constexpr bool isVector<std::vector<T>> = true;
+template <class T>
+inline constexpr bool isMap = false;
+template <class T>
+inline constexpr bool isMap<std::map<std::string, T>> = true;
+
+[[noreturn]] inline void fail(const std::string& what) { throw std::invalid_argument("kompoz: JSON: " + what); }
+
+template <class T>
+T decode(const Value& v) {
+    if constexpr (isOptional<T>) {
+        if (v.kind == Value::Null) return std::nullopt;
+        return decode<typename T::value_type>(v);
+    } else if constexpr (std::is_same_v<T, std::string>) {
+        if (v.kind != Value::String) fail("a string expected");
+        return v.text;
+    } else if constexpr (std::is_same_v<T, bool>) {
+        if (v.kind != Value::Bool) fail("a boolean expected");
+        return v.boolean;
+    } else if constexpr (std::is_arithmetic_v<T>) {
+        if (v.kind != Value::Number) fail("a number expected");
+        T n{};
+        auto [end, error] = std::from_chars(v.text.data(), v.text.data() + v.text.size(), n);
+        if (error != std::errc() || end != v.text.data() + v.text.size()) fail("not a number of its type: " + v.text);
+        return n;
+    } else if constexpr (isVector<T>) {
+        if (v.kind != Value::Array) fail("an array expected");
+        T out;
+        for (const Value& item : v.items) out.push_back(decode<typename T::value_type>(item));
+        return out;
+    } else if constexpr (isMap<T>) {
+        if (v.kind != Value::Object) fail("an object expected");
+        T out;
+        for (const auto& [k, item] : v.members) out.emplace(k, decode<typename T::mapped_type>(item));
+        return out;
+    } else if constexpr (Serializable<T>) {
+        // (as kotlinx.serialization's Json: a key the class hasn't is an error; one it lacks keeps its default)
+        if (v.kind != Value::Object) fail("an object expected");
+        T out{};
+        auto spec = kompozRouteSpec(static_cast<const T*>(nullptr));
+        for (const auto& [key, item] : v.members) {
+            bool known = false;
+            std::apply([&](const auto&... f) { ((key == f.name ? (out.*f.member = decode<std::remove_cvref_t<decltype(out.*f.member)>>(item), known = true) : false), ...); },
+                       spec.fields);
+            if (!known) fail("no field '" + key + "' in " + std::string(spec.name));
+        }
+        return out;
+    } else {
+        static_assert(sizeof(T) == 0, "kompoz: processParams: a type JSON doesn't have here (a @Serializable class, a string, a number, a boolean, a list, a map)");
+    }
+}
+
+template <class T>
+void encode(std::string& out, const T& v) {
+    if constexpr (isOptional<T>) {
+        if (!v) out += "null";
+        else encode(out, *v);
+    } else if constexpr (std::is_same_v<T, std::string>) {
+        quote(out, v);
+    } else if constexpr (std::is_same_v<T, bool>) {
+        out += v ? "true" : "false";
+    } else if constexpr (std::is_integral_v<T>) {
+        out += std::to_string(v);
+    } else if constexpr (std::is_floating_point_v<T>) {
+        char buffer[64];
+        auto [end, error] = std::to_chars(buffer, buffer + sizeof buffer, v);
+        std::string_view n(buffer, size_t(end - buffer));
+        out += n;
+        if (n.find_first_of(".eEn") == std::string_view::npos) out += ".0";  // (Kotlin's 1.0, not 1)
+    } else if constexpr (isVector<T>) {
+        out += '[';
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i) out += ',';
+            encode(out, v[i]);
+        }
+        out += ']';
+    } else if constexpr (isMap<T>) {
+        out += '{';
+        bool first = true;
+        for (const auto& [k, item] : v) {
+            if (!std::exchange(first, false)) out += ',';
+            quote(out, k);
+            out += ':';
+            encode(out, item);
+        }
+        out += '}';
+    } else if constexpr (Serializable<T>) {
+        out += '{';
+        bool first = true;
+        auto spec = kompozRouteSpec(static_cast<const T*>(nullptr));
+        std::apply(
+            [&](const auto&... f) {
+                ((out += std::exchange(first, false) ? "" : ",", quote(out, f.name), out += ':', encode(out, v.*f.member)), ...);
+            },
+            spec.fields);
+        out += '}';
+    } else {
+        static_assert(sizeof(T) == 0, "kompoz: dataToJsonString: a type JSON doesn't have here (a @Serializable class, a string, a number, a boolean, a list, a map)");
+    }
+}
+} // namespace detail::json
+
+template <class T>
+T processParams(const JsMessage& message) {
+    return detail::json::decode<T>(detail::json::parse(message.params));
+}
+template <class T>
+std::string dataToJsonString(const T& value) {
+    std::string out;
+    detail::json::encode(out, value);
+    return out;
+}
 
 } // namespace kompoz

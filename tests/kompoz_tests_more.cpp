@@ -6897,6 +6897,49 @@ struct FakeWebEngine final : detail::WebEngine {
         else if (e.type == KeyEventType::KeyDown) log->push_back("key");
     }
     void focus(bool focused) override { log->push_back(focused ? "focus" : "blur"); }
+    void setJsBridge(const std::string& name) override { log->push_back("bridge " + name); }
+    void setConsoleCapture(bool capture) override { log->push_back(capture ? "console on" : "console off"); }
+    void setIntercepting(bool intercepting) override { log->push_back(intercepting ? "intercept on" : "intercept off"); }
+};
+
+// A message's params (a @Serializable class's: its fields by name).
+struct GreetModel {
+    std::string message;
+    int count = 0;
+    std::optional<std::string> note;
+    std::vector<double> scores;
+    KOMPOZ_ROUTE(GreetModel, message, count, note, scores)
+};
+struct GreetHandler : IJsMessageHandler {
+    std::string methodName() override { return "Greet"; }
+    void handle(JsMessage message, std::optional<WebViewNavigator> navigator, std::function<void(std::string)> callback) override {
+        auto model = processParams<GreetModel>(message);
+        model.message = "got " + model.message;
+        model.count += navigator ? 10 : 1;
+        callback(dataToJsonString(model));
+    }
+};
+// A platform's cookie store of the test's: a list.
+struct FakeCookieStore final : detail::WebCookieStore {
+    std::vector<std::pair<std::string, Cookie>> cookies;
+    void set(const std::string& url, const Cookie& cookie, std::function<void()> done) override {
+        cookies.emplace_back(url, cookie);
+        runOnUiThread(done);
+    }
+    void get(const std::string& url, std::function<void(std::vector<Cookie>)> done) override {
+        std::vector<Cookie> out;
+        for (auto& [u, c] : cookies)
+            if (u == url) out.push_back(c);
+        runOnUiThread([done, out] { done(out); });
+    }
+    void removeAll(std::function<void()> done) override {
+        cookies.clear();
+        runOnUiThread(done);
+    }
+    void remove(const std::string& url, std::function<void()> done) override {
+        std::erase_if(cookies, [&](auto& c) { return c.first == url; });
+        runOnUiThread(done);
+    }
 };
 } // namespace
 
@@ -6914,15 +6957,18 @@ TEST(web_view_loads_what_its_state_says_and_its_navigator_moves_it) {
     std::optional<WebViewNavigator> navigator;
     int created = 0, disposed = 0;
     KompozTestRule rule([&] {
-        state = rememberWebViewState(url.get(), {}, [](WebSettings& s) { s.isJavaScriptEnabled = false; });
+        state = rememberWebViewState(url.get(), {}, [](WebSettings& s) {
+            s.isJavaScriptEnabled = false;
+            s.logSeverity = KLogSeverity::Assert;  // (its 404 below not logged)
+        });
         navigator = rememberWebViewNavigator();
         if (shown.get())
             WebView(*state, Modifier().size(200, 100).testTag("sayfa"), kompoz::arg::navigator = *navigator,
                     kompoz::arg::onCreated = [&] { ++created; }, kompoz::arg::onDispose = [&] { ++disposed; });
     });
-    // Made once, sized, told the settings and what to load.
+    // Made once, told the settings and what to load, sized.
     CHECK(engine && created == 1);
-    CHECK((log == std::vector<std::string>{"url https://kotlinlang.org", "settings js=off", "size 200x100 @1"}));
+    CHECK((log == std::vector<std::string>{"settings js=off", "url https://kotlinlang.org", "size 200x100 @1"}));
     // How loading goes, the title, the URL, the history: in the state and the navigator.
     log.clear();
     CHECK(state->loadingState() == LoadingState{} && state->isLoading() && !state->pageTitle());
@@ -6947,7 +6993,7 @@ TEST(web_view_loads_what_its_state_says_and_its_navigator_moves_it) {
     rule.waitForIdle();
     url.set("https://example.com");
     rule.waitForIdle();
-    CHECK((log == std::vector<std::string>{"url https://example.com", "settings js=off"}));
+    CHECK((log == std::vector<std::string>{"settings js=off", "url https://example.com"}));
     // The navigator's commands, JavaScript's result on the UI thread.
     log.clear();
     std::string result;
@@ -7026,6 +7072,101 @@ TEST(web_view_draws_its_frames_and_takes_input) {
     rule.host().scroll({10, 20}, -1);
     CHECK((log == std::vector<std::string>{"text ğ", "key", "scroll 1"}));
     detail::setWebEngineFactory({});
+}
+
+TEST(web_view_js_bridge_console_and_request_interceptor) {
+    std::vector<std::string> log;
+    FakeWebEngine* engine = nullptr;
+    detail::setWebEngineFactory([&](detail::WebEngine::Events events, std::function<void(std::function<void()>)> post) {
+        auto e = std::make_unique<FakeWebEngine>(&log, std::move(events), std::move(post));
+        engine = e.get();
+        return e;
+    });
+    // The interceptor: stops bad.example, sends old.example to new.example with a header.
+    struct Interceptor : RequestInterceptor {
+        int asked = 0;
+        WebRequestInterceptResult onInterceptUrlRequest(WebRequest request, WebViewNavigator) override {
+            ++asked;
+            if (request.url.starts_with("https://bad.example")) return WebRequestInterceptResult::Reject;
+            if (request.url.starts_with("https://old.example"))
+                return WebRequestInterceptResult::Modify{WebRequest{.url = "https://new.example", .headers = {{"X-Kompoz", "1"}}}};
+            return WebRequestInterceptResult::Allow;
+        }
+    };
+    auto interceptor = std::make_shared<Interceptor>();
+    std::vector<std::string> logs;
+    std::optional<WebViewJsBridge> bridge;
+    KompozTestRule rule([&] {
+        auto state = rememberWebViewState("https://kotlinlang.org");
+        auto navigator = rememberWebViewNavigator(interceptor);
+        bridge = rememberWebViewJsBridge(navigator);
+        WebView(state, Modifier().size(200, 100), kompoz::arg::navigator = navigator, kompoz::arg::webViewJsBridge = *bridge,
+                kompoz::arg::consoleBridge = ConsoleBridge{[&](std::string payload) { logs.push_back(payload); }});
+    });
+    // Told before the page loads: the bridge's name, the console, the interceptor.
+    CHECK((std::vector<std::string>(log.begin(), log.begin() + 4) == std::vector<std::string>{"bridge kmpJsBridge", "console on", "intercept on", "settings js=on"}));
+    // A call from the page: to its handler, the params as the model, the answer to the page's callback.
+    bridge->register_(std::make_shared<GreetHandler>());
+    log.clear();
+    engine->events.jsMessage(R"({"methodName":"Greet","params":"{\"message\":\"hi\",\"count\":2,\"note\":null,\"scores\":[1.5,2]}","callbackId":3})");
+    CHECK(log.size() == 1 && log[0] == R"(js window.kmpJsBridge.onCallback(3, "{\"message\":\"got hi\",\"count\":12,\"note\":null,\"scores\":[1.5,2.0]}"))");
+    // None for the method, or no callback asked: nothing; unregistered: not handled.
+    engine->events.jsMessage(R"({"methodName":"Other","params":"{}","callbackId":4})");
+    engine->events.jsMessage(R"({"methodName":"Greet","params":"{\"message\":\"x\"}","callbackId":-1})");
+    bridge->unregister(std::make_shared<GreetHandler>());
+    engine->events.jsMessage(R"({"methodName":"Greet","params":"{\"message\":\"y\"}","callbackId":5})");
+    CHECK(log.size() == 1);
+    // JSON as kotlinx.serialization's: a key the class hasn't is an error; one it lacks keeps its default.
+    bool threw = false;
+    try {
+        processParams<GreetModel>(JsMessage{.params = R"({"message":"a","age":3})"});
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+    GreetModel lacking = processParams<GreetModel>(JsMessage{.params = R"({"message":"ç\"\\ 😀"})"});
+    CHECK(lacking.message == "ç\"\\ 😀" && lacking.count == 0 && !lacking.note);
+    // The console: as the platforms' console bridge gives it.
+    engine->events.console("warn", "dikkat", "https://kotlinlang.org/js/app.js", 12);
+    CHECK(logs.size() == 1 && logs[0].starts_with(R"({"emoji":"⚠","type":"normal","level":"warn","content":"dikkat","cause":"warning","lineNumber":12,"fileName":"app.js","filePath":"https://kotlinlang.org/js/app.js","timestamp":")"));
+    CHECK(logs[0].ends_with("Z\"}") && logs[0].size() == logs[0].find("\"timestamp\":\"") + 13 + 24 + 2);
+    // Navigations: allowed, rejected, or another loaded instead (that one not asked again).
+    std::vector<bool> decided;
+    auto decide = [&](bool allow) { decided.push_back(allow); };
+    log.clear();
+    engine->events.navigation(WebRequest{.url = "https://kotlinlang.org/docs", .isForMainFrame = true}, decide);
+    engine->events.navigation(WebRequest{.url = "https://bad.example/x", .isForMainFrame = true}, decide);
+    engine->events.navigation(WebRequest{.url = "https://old.example/", .isForMainFrame = true}, decide);
+    engine->events.navigation(WebRequest{.url = "https://new.example", .isForMainFrame = true}, decide);
+    CHECK((decided == std::vector<bool>{true, false, false, true}) && interceptor->asked == 3);
+    CHECK((log == std::vector<std::string>{"stop", "url https://new.example +headers"}));
+    detail::setWebEngineFactory({});
+}
+
+TEST(web_view_cookies_in_a_coroutine) {
+    auto store = std::make_shared<FakeCookieStore>();
+    detail::setWebCookieStore(store);
+    std::optional<CoroutineScope> scope;
+    std::optional<WebViewState> state;
+    KompozTestRule rule([&] {
+        scope = rememberCoroutineScope();
+        state = rememberWebViewState("https://kotlinlang.org");
+    });
+    auto seen = std::make_shared<std::vector<std::string>>();
+    CookieManager cookies = state->cookieManager();
+    scope->launch([cookies, seen]() -> Task {
+        co_await cookies.setCookie("https://kotlinlang.org", Cookie{.name = "a", .value = "1", .domain = "kotlinlang.org", .expiresDate = 1896863778});
+        co_await cookies.setCookie("https://kotlinlang.org", Cookie{.name = "b", .value = "2", .isSecure = true});
+        co_await cookies.setCookie("https://example.com", Cookie{.name = "c", .value = "3"});
+        for (const Cookie& c : co_await cookies.getCookies("https://kotlinlang.org")) seen->push_back(c.toString());
+        co_await cookies.removeCookies("https://kotlinlang.org");
+        seen->push_back(std::to_string((co_await cookies.getCookies("https://kotlinlang.org")).size()));
+        co_await cookies.removeAllCookies();
+        seen->push_back(std::to_string((co_await cookies.getCookies("https://example.com")).size()));
+    });
+    rule.waitForIdle();
+    CHECK((*seen == std::vector<std::string>{"a=1; Domain=kotlinlang.org; Expires=Sat, 09 Feb 2030 10:36:18 GMT", "b=2; Secure", "0", "0"}));
+    detail::setWebCookieStore(nullptr);
 }
 
 TEST(web_view_without_an_engine_says_pages_cant_be_shown) {
