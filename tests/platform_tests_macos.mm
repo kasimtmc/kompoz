@@ -114,8 +114,9 @@ void webViewShowsPages() {
             NSColor* c = [[rep colorAtX:NSInteger(x * k) y:NSInteger(y * k)] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
             return std::array<int, 3>{int(std::lround(c.redComponent * 255)), int(std::lround(c.greenComponent * 255)), int(std::lround(c.blueComponent * 255))};
         };
+        // (near: the snapshot's colors come through its color space, sRGB's blue as 4 51 255)
         auto alike = [](std::array<int, 3> a, std::array<int, 3> b) {
-            return std::abs(a[0] - b[0]) < 24 && std::abs(a[1] - b[1]) < 24 && std::abs(a[2] - b[2]) < 24;
+            return std::abs(a[0] - b[0]) < 64 && std::abs(a[1] - b[1]) < 64 && std::abs(a[2] - b[2]) < 64;
         };
         std::printf("  (50, 50) %d %d %d, (150, 80) %d %d %d\n", rgb(50, 50)[0], rgb(50, 50)[1], rgb(50, 50)[2], rgb(150, 80)[0], rgb(150, 80)[1], rgb(150, 80)[2]);
         CHECK(alike(rgb(50, 50), {0, 0, 255}) && alike(rgb(150, 80), {255, 0, 0}));

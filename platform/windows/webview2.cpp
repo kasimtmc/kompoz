@@ -30,6 +30,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -855,7 +856,9 @@ public:
         withManager([url, cookie, done](ICoreWebView2CookieManager* m) {
             ComPtr<ICoreWebView2Cookie> c;
             std::string domain = cookie.domain.value_or(hostOf(url)), path = cookie.path.value_or("/");
-            if (m && SUCCEEDED(m->CreateCookie(wide(cookie.name).c_str(), wide(cookie.value).c_str(), wide(domain).c_str(), wide(path).c_str(), &c))) {
+            HRESULT made = m ? m->CreateCookie(wide(cookie.name).c_str(), wide(cookie.value).c_str(), wide(domain).c_str(), wide(path).c_str(), &c) : E_FAIL;
+            if (FAILED(made)) failure("a cookie wasn't made", made);
+            if (SUCCEEDED(made)) {
                 if (cookie.maxAge) c->put_Expires(unixNow() + double(*cookie.maxAge));
                 else if (cookie.expiresDate && !cookie.isSessionOnly) c->put_Expires(double(*cookie.expiresDate));
                 if (cookie.isSecure) c->put_IsSecure(*cookie.isSecure);
@@ -864,7 +867,7 @@ public:
                     c->put_SameSite(*cookie.sameSite == Cookie::HTTPCookieSameSitePolicy::NONE  ? COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE
                                     : *cookie.sameSite == Cookie::HTTPCookieSameSitePolicy::LAX ? COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX
                                                                                                  : COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT);
-                m->AddOrUpdateCookie(c.Get());
+                if (HRESULT hr = m->AddOrUpdateCookie(c.Get()); FAILED(hr)) failure("a cookie wasn't set", hr);
             }
             // (done once it is there: a read of the URL's cookies after it)
             if (!m || FAILED(m->GetCookies(wide(url).c_str(), KOMPOZ_HANDLER(ICoreWebView2GetCookiesCompletedHandler, [done](HRESULT, ICoreWebView2CookieList*) -> HRESULT {
@@ -926,28 +929,33 @@ private:
         runtime().withEnvironment([this](ICoreWebView2Environment3* environment) {
             window_ = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
             if (!environment || !window_ ||
-                FAILED(environment->CreateCoreWebView2Controller(
-                    window_, KOMPOZ_HANDLER(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, [this](HRESULT result, ICoreWebView2Controller* made) -> HRESULT {
-                                 ComPtr<ICoreWebView2> web;
-                                 ComPtr<ICoreWebView2_2> web2;
-                                 if (SUCCEEDED(result) && made) {
-                                     controller_ = made;
-                                     if (SUCCEEDED(made->get_CoreWebView2(&web)) && SUCCEEDED(KOMPOZ_AS(web, ICoreWebView2_2, web2))) web2->get_CookieManager(&manager_);
-                                 }
-                                 ready();
-                                 return S_OK;
-                             }).Get())))
+                FAILED(environment->CreateCoreWebView2CompositionController(  // (as the pages': no window of its own)
+                    window_, KOMPOZ_HANDLER(ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,
+                                            [this](HRESULT result, ICoreWebView2CompositionController* made) -> HRESULT {
+                                                ComPtr<ICoreWebView2> web;
+                                                ComPtr<ICoreWebView2_2> web2;
+                                                if (FAILED(result)) failure("no WebView for the cookies", result);
+                                                if (SUCCEEDED(result) && made && SUCCEEDED(made->QueryInterface(IID_ICoreWebView2Controller, &controller_)) &&
+                                                    SUCCEEDED(controller_->get_CoreWebView2(&web)) && SUCCEEDED(KOMPOZ_AS(web, ICoreWebView2_2, web2)))
+                                                    web2->get_CookieManager(&manager_);
+                                                ready();
+                                                return S_OK;
+                                            })
+                                 .Get())))
                 ready();
         });
     }
     void ready() {
         failed_ = !manager_;
+        if (failed_) failure("no cookie manager", E_FAIL);
         starting_ = false;
         for (auto& then : std::exchange(waiting_, {})) then(manager_.Get());
     }
+    static void failure(const char* what, HRESULT hr) { std::fprintf(stderr, "kompoz: webview: WebView2: %s (0x%08lx)\n", what, static_cast<unsigned long>(hr)); }
     void withCookies(const std::string& url, std::function<void(ICoreWebView2CookieManager*, std::vector<ComPtr<ICoreWebView2Cookie>>)> then) {
         withManager([url, then](ICoreWebView2CookieManager* m) {
-            if (!m || FAILED(m->GetCookies(wide(url).c_str(), KOMPOZ_HANDLER(ICoreWebView2GetCookiesCompletedHandler, [m, then](HRESULT, ICoreWebView2CookieList* list) -> HRESULT {
+            if (!m || FAILED(m->GetCookies(wide(url).c_str(), KOMPOZ_HANDLER(ICoreWebView2GetCookiesCompletedHandler, [m, then](HRESULT result, ICoreWebView2CookieList* list) -> HRESULT {
+                                                  if (FAILED(result)) failure("the cookies weren't read", result);
                                                   std::vector<ComPtr<ICoreWebView2Cookie>> cookies;
                                                   UINT count = 0;
                                                   if (list) list->get_Count(&count);
