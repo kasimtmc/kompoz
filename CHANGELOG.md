@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Color pickers**: `HsvColorPicker`, `ImageColorPicker` and their sliders (`HueSlider`, `SaturationSlider`,
+  `BrightnessSlider`, `AlphaSlider`) and `AlphaTile` with skydoves' colorpicker-compose API, sharing a
+  `rememberColorPickerController()`: tap and drag, the color's envelope (hex code, source), debounced changes.
 - **Breadcrumbs**: `BreadcrumbBar` with compose-fluent-ui's API, in Material's look: the path's crumbs with chevrons,
   colored by state, those that don't fit folded behind a "…" (at the start, end or center) into a menu; large
   items; a custom overflow action. kompozc: `default = …` named arguments, receivers by the member called, a

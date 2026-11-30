@@ -417,6 +417,26 @@ fun Skeleton() {
 
 Bir yer tutucunun `color`'ı verilmezse yüzeyin üzerindeki içerik renginin %10'unun yüzeyle karışımıdır, `shape`'i Material 3'ün küçük şeklidir (8 dp); yer tutucu ile içerik çapraz geçişle birbirine dönüşür (`placeholderFadeAnimationSpec`, `contentFadeAnimationSpec`). `PlaceholderHighlight.fade()` üzerinde bir rengi belirip söndürür; `PlaceholderHighlight.shimmer()` sol üst köşesinden büyüyen bir parıltı çizer (`progressForMaxAlpha`); ikisi de `highlightColor` ve `animationSpec` alır, varsayılanlar `PlaceholderDefaults`'tadır. Bir parıltının bandı her düğümün üzerinden kendi başına (`ShimmerBounds.View`, `Modifier.shimmer()`), pencerenin üzerinden (`Window`: bir `rememberShimmer`'ın bütün düğümleri aynı anda) ya da verdiğiniz bir dikdörtgenin üzerinden geçer (`Custom`, `shimmer.updateBounds(rect)`: o zamana kadar hiçbir şey çizilmez). `ShimmerTheme` (`LocalShimmerTheme`, `defaultShimmerTheme`) animasyonu (`shimmerSpec`: 800 ms boyunca geçer, 1,5 s durur), karışım kipini (DstIn), açısını (15°), renklerini ve genişliğini (400 dp) tutar.
 
+### Renk seçiciler
+
+Material'da renk seçici yok; Kompoz'da Compose uygulamalarının kullandığı skydoves'un colorpicker-compose'u var. Bir denetleyiciyi bir HSV çarkı (ya da bir palet görseli), kaydırıcılar ve rengi gösteren bir karo paylaşır:
+
+```kotlin
+@Kompozable
+fun PickColor(onPicked: (Color) -> Unit) {
+    val controller = rememberColorPickerController()
+    Column {
+        HsvColorPicker(modifier = Modifier.size(240.dp), controller = controller,
+                       onColorChanged = { envelope -> onPicked(envelope.color) })
+        BrightnessSlider(modifier = Modifier.fillMaxWidth().height(32.dp), controller = controller)
+        AlphaSlider(modifier = Modifier.fillMaxWidth().height(32.dp), controller = controller)
+        AlphaTile(modifier = Modifier.size(48.dp), controller = controller)
+    }
+}
+```
+
+Dokunmak dokunulan yeri seçer, sürüklemek parmağı izler (`onStart`, `onFinish`); `onColorPickingFinished` parmak kalkınca rengi alır, `onColorChanged` her değişikliği (`ColorEnvelope`'u: renk, `hexCode`'u ve kullanıcının dokunarak ya da sürükleyerek seçip seçmediği), denetleyicinin `debounceDuration`'ıyla seyreltilmiş olarak. `HueSlider`, `SaturationSlider`, `BrightnessSlider` ve `AlphaSlider` rengin kendi kısmını ayarlar (yatay ya da `orientation = SliderOrientation.Vertical`); `ImageColorPicker(paletteImageBitmap = …)` bir görselin piksellerinden seçer. Koddan: `selectByColor`, `selectByHsv`, `setHue`, `setBrightness`, `setAlpha`; `wheelColor`, `wheelRadius` ya da bir `wheelImageBitmap` seçiciyi değiştirir, `enabled = false` onu durdurur.
+
 ## Diğer bileşenler
 
 Rozetler (`BadgedBox`, `Badge`), ayırıcılar (`HorizontalDivider`, `VerticalDivider`), carousel'ler (bkz. [Listeler ve ızgaralar](lists.md#carouseller)), çekip yenileme, kaydırarak kapatma (`SwipeToDismissBox`), yüzen araç çubukları ve daha fazlası. Tam listesi [API sayfasında](api.md).

@@ -6779,6 +6779,78 @@ TEST(breadcrumb_bar_folds_what_does_not_fit_into_a_menu) {
           scheme->schemeFor(VisualState::Focused) == scheme->default_ && scheme->default_ == lightColorScheme().onSurface);
 }
 
+// ---- Color picker ------------------------------------------------------------------------------
+
+TEST(color_picker_picks_from_the_wheel_and_the_sliders) {
+    CHECK(detail::hexCode(colors::Red) == "ffff0000" && detail::hexCode(Color::argb(0x80123456)) == "80123456");
+    auto hsv = detail::toHSV(Color::hsv(200, 0.5f, 0.8f));
+    CHECK(near(hsv[0], 200, 0.5f) && near(hsv[1], 0.5f, 0.01f) && near(hsv[2], 0.8f, 0.01f));
+    std::optional<ColorPickerController> controller;
+    auto changes = std::make_shared<std::vector<ColorEnvelope>>();
+    auto finished = std::make_shared<std::vector<ColorEnvelope>>();
+    auto withAlpha = mutableStateOf(true);
+    KompozTestRule rule([&] {
+        controller = rememberColorPickerController();
+        Column([&] {
+            HsvColorPicker(arg::modifier = Modifier().size(200), arg::controller = *controller,
+                           arg::onColorChanged = [changes](const ColorEnvelope& e) { changes->push_back(e); },
+                           arg::onColorPickingFinished = [finished](const ColorEnvelope& e) { finished->push_back(e); });
+            BrightnessSlider(arg::modifier = Modifier().width(200).height(30).testTag("parlaklık"), arg::controller = *controller);
+            if (withAlpha.get()) AlphaSlider(arg::modifier = Modifier().width(200).height(30), arg::controller = *controller);
+            HueSlider(arg::modifier = Modifier().width(200).height(30).testTag("ton"), arg::controller = *controller);
+            AlphaTile(arg::modifier = Modifier().size(40), arg::controller = *controller);
+        });
+    }, {400, 800});
+    ColorPickerController c = *controller;
+    // At first the middle: white.
+    CHECK(near(c.selectedPoint().x, 100) && near(c.selectedPoint().y, 100) && c.selectedColor() == Color::hsv(0, 0, 1));
+    // A tap 90 dp right of the middle: hue 0 (red) at 90% saturation, reported as a tap.
+    rule.host().pointerDown({190, 100});
+    rule.advanceFrame();
+    rule.host().pointerUp({190, 100});
+    rule.waitForIdle();
+    Color picked = c.selectedColor();
+    CHECK(near(picked.red(), 1, 0.01f) && near(picked.green(), 0.1f, 0.01f) && near(picked.blue(), 0.1f, 0.01f));
+    CHECK(!finished->empty() && finished->back().source == ColorChangeSource::Tap && finished->back().fromUser);
+    CHECK(!changes->empty() && changes->back().color == picked && changes->back().hexCode == detail::hexCode(picked));
+    // Beyond the rim: kept on it (full saturation), the angle as it was (below the middle: hue 270).
+    slowDrag(rule, {100, 150}, {100, 260});
+    CHECK(near(c.selectedPoint().x, 100, 0.5f) && near(c.selectedPoint().y, 200, 0.5f) && near(detail::toHSV(c.selectedColor())[0], 270, 1));
+    CHECK(finished->back().source == ColorChangeSource::Drag);
+    // By color: blue's point (hue 240 at full saturation); the brightness slider halves it.
+    c.selectByColor(colors::Blue, false);
+    rule.waitForIdle();
+    CHECK(near(c.selectedPoint().x, 50, 0.5f) && near(c.selectedPoint().y, 186.6f, 0.5f) && c.selectedColor() == colors::Blue);
+    c.setBrightness(0.5f, false);
+    CHECK(c.selectedColor() == Color::hsv(240, 1, 0.5f));
+    // A tap at the brightness slider's start (its thumb's 12 dp inset): black.
+    Rect bright = rule.onNodeWithTag("parlaklık").node()->bounds();
+    rule.host().pointerDown({bright.x + 12, bright.y + 15});
+    rule.advanceFrame();
+    rule.host().pointerUp({bright.x + 12, bright.y + 15});
+    rule.waitForIdle();
+    CHECK(near(detail::toHSV(c.selectedColor())[2], 0, 0.01f));
+    c.setBrightness(1, false);
+    // Alpha, while an alpha slider is there; back to opaque once it goes.
+    c.setAlpha(0.5f, false);
+    CHECK(near(c.selectedColor().alpha(), 0.5f, 0.01f));
+    withAlpha.set(false);
+    rule.waitForIdle();
+    CHECK(near(c.selectedColor().alpha(), 1, 0.01f));
+    // The hue slider's middle: cyan.
+    Rect hue = rule.onNodeWithTag("ton").node()->bounds();
+    rule.host().pointerDown({hue.x + hue.width / 2, hue.y + 15});
+    rule.advanceFrame();
+    rule.host().pointerUp({hue.x + hue.width / 2, hue.y + 15});
+    rule.waitForIdle();
+    CHECK(near(detail::toHSV(c.selectedColor())[0], 180, 1) && near(c.selectedColor().green(), 1, 0.01f) && near(c.selectedColor().red(), 0, 0.01f));
+    // Not enabled: nothing changes.
+    c.setEnabled(false);
+    Color before = c.selectedColor();
+    c.selectByColor(colors::Red, false);
+    CHECK(c.selectedColor() == before);
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

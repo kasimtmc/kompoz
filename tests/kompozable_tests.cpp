@@ -3548,6 +3548,35 @@ TEST(breadcrumb_bar_as_kotlin_writes_it) {
     CHECK(rule.onNodeWithTag("açılan").text() == "açılan: Home");
 }
 
+// A color picker as colorpicker-compose's README writes one: a controller, the HSV wheel with its
+// envelope's hex code, alpha and brightness sliders, an alpha tile.
+@Kompozable
+fun PickColor() {
+    val controller = rememberColorPickerController()
+    var hex by remember { mutableStateOf("") }
+    Column {
+        HsvColorPicker(
+            modifier = Modifier.size(200.dp).padding(10.dp),
+            controller = controller,
+            onColorChanged = { colorEnvelope: ColorEnvelope -> hex = colorEnvelope.hexCode },
+        )
+        AlphaSlider(modifier = Modifier.width(200.dp).height(35.dp), controller = controller, tileOddColor = Color.White, tileEvenColor = Color.Black)
+        BrightnessSlider(modifier = Modifier.width(200.dp).height(35.dp), controller = controller, wheelColor = Color.Gray)
+        AlphaTile(modifier = Modifier.size(80.dp).clip(RoundedCornerShape(6.dp)), controller = controller)
+        Text(hex, modifier = Modifier.testTag("hex"))
+    }
+}
+
+TEST(color_picker_as_kotlin_writes_it) {
+    KompozTestRule rule([] { PickColor(); }, {400, 800});
+    rule.host().pointerDown({180, 100});  // (90 dp right of the wheel's middle, its 10 dp padding in)
+    rule.advanceFrame();
+    rule.host().pointerUp({180, 100});
+    rule.waitForIdle();
+    std::string hex = rule.onNodeWithTag("hex").text();
+    CHECK(hex.size() == 8 && hex.starts_with("ffff") && hex != "ffffffff");
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

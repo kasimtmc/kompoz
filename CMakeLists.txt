@@ -86,6 +86,7 @@ add_library(kompoz_core STATIC
     src/rating_bar.cpp
     src/kotstep.cpp
     src/breadcrumb_bar.cpp
+    src/color_picker.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp

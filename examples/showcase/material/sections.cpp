@@ -482,6 +482,30 @@ fun BreadcrumbSection() {
     }
 }
 
+// Color pickers (colorpicker-compose's): the HSV wheel, the brightness and alpha sliders and the
+// tile sharing a controller; the picked color's hex code; buttons picking by color.
+@Kompozable
+fun ColorPickerSection() {
+    val controller = rememberColorPickerController()
+    var hex by remember { mutableStateOf("") }
+    Section("ColorPicker") {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            HsvColorPicker(modifier = Modifier.size(200.dp), controller = controller, initialColor = Color(0xFF6750A4),
+                           onColorChanged = { envelope -> hex = envelope.hexCode })
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AlphaTile(modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)), controller = controller)
+                Text("#$hex", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        BrightnessSlider(modifier = Modifier.width(280.dp).height(28.dp), controller = controller)
+        AlphaSlider(modifier = Modifier.width(280.dp).height(28.dp), controller = controller)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { controller.selectByColor(Color(0xFF0B57D0), fromUser = false) }) { Text("Mavi") }
+            OutlinedButton(onClick = { controller.selectByColor(Color(0xFF146C2E), fromUser = false) }) { Text("Yeşil") }
+        }
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

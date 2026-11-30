@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **Renk seçiciler**: skydoves'un colorpicker-compose API'siyle `HsvColorPicker`, `ImageColorPicker`, kaydırıcıları
+  (`HueSlider`, `SaturationSlider`, `BrightnessSlider`, `AlphaSlider`) ve `AlphaTile`; bir
+  `rememberColorPickerController()` paylaşırlar: dokunma ve sürükleme, rengin zarfı (onaltılık kod, kaynak),
+  seyreltilmiş değişiklikler.
 - **Sayfa yolları**: compose-fluent-ui'nın API'siyle, Material görünümünde `BreadcrumbBar`: yolun okla ayrılan
   parçaları, duruma göre renkli, sığmayanlar bir "…"nın ardına (başta, sonda ya da ortada) bir menüye katlanır; büyük
   öğeler; kendi taşma eylemi. kompozc: `default = …` adlı argümanlar, çağrılan üyeye göre alıcılar, bir yerel

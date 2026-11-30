@@ -417,6 +417,26 @@ fun Skeleton() {
 
 A placeholder's `color` is the surface's content at 10% over the surface unless given, its `shape` Material 3's small (8 dp); the placeholder and the content cross-fade (`placeholderFadeAnimationSpec`, `contentFadeAnimationSpec`). `PlaceholderHighlight.fade()` fades a color in and out over it; `PlaceholderHighlight.shimmer()` grows a glow from its top start corner (`progressForMaxAlpha`); both take `highlightColor` and `animationSpec`, and `PlaceholderDefaults` has the defaults. A shimmer's band sweeps over each node on its own (`ShimmerBounds.View`, `Modifier.shimmer()`), over the window (`Window`: every node of one `rememberShimmer` in step) or over a rect you give (`Custom`, `shimmer.updateBounds(rect)`: nothing drawn until then). `ShimmerTheme` (`LocalShimmerTheme`, `defaultShimmerTheme`) has its animation (`shimmerSpec`: 800 ms across, 1.5 s still), blend mode (DstIn), rotation (15°), colors and width (400 dp).
 
+### Color pickers
+
+Material has no color picker; Kompoz has skydoves' colorpicker-compose, the one Compose apps use. A controller is shared by an HSV wheel (or a palette image), sliders and a tile that shows the color:
+
+```kotlin
+@Kompozable
+fun PickColor(onPicked: (Color) -> Unit) {
+    val controller = rememberColorPickerController()
+    Column {
+        HsvColorPicker(modifier = Modifier.size(240.dp), controller = controller,
+                       onColorChanged = { envelope -> onPicked(envelope.color) })
+        BrightnessSlider(modifier = Modifier.fillMaxWidth().height(32.dp), controller = controller)
+        AlphaSlider(modifier = Modifier.fillMaxWidth().height(32.dp), controller = controller)
+        AlphaTile(modifier = Modifier.size(48.dp), controller = controller)
+    }
+}
+```
+
+A tap picks where it lands and a drag follows the finger (`onStart`, `onFinish`); `onColorPickingFinished` has the color once it is let go, `onColorChanged` every change (its `ColorEnvelope`: the color, its `hexCode` and whether the user picked it, by a tap or a drag), debounced by the controller's `debounceDuration`. `HueSlider`, `SaturationSlider`, `BrightnessSlider` and `AlphaSlider` set their part of the color (horizontal or `orientation = SliderOrientation.Vertical`); `ImageColorPicker(paletteImageBitmap = …)` picks from an image's pixels. From code: `selectByColor`, `selectByHsv`, `setHue`, `setBrightness`, `setAlpha`; `wheelColor`, `wheelRadius` or a `wheelImageBitmap` change the selector, `enabled = false` stops it.
+
 ## Other components
 
 Badges (`BadgedBox`, `Badge`), dividers (`HorizontalDivider`, `VerticalDivider`), carousels (see [Lists and grids](lists.md#carousels)), pull to refresh, swipe to dismiss (`SwipeToDismissBox`), floating toolbars, and more. The [API page](api.md) has the complete list.

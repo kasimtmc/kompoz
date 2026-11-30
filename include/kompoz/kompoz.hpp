@@ -54,6 +54,7 @@
 #include "rating_bar.hpp"
 #include "kotstep.hpp"
 #include "breadcrumb_bar.hpp"
+#include "color_picker.hpp"
 #include "tray.hpp"
 #include "tree.hpp"
 #include "viewmodel.hpp"
