@@ -408,7 +408,7 @@ struct Parser {
                 space();
                 std::string key = string();
                 expect(':');
-                v.members.emplace_back(std::move(key), value());
+                v.members.push_back({std::move(key), value()});
             } while (take(','));
             expect('}');
         } else if (c == '[') {
@@ -458,8 +458,8 @@ std::string writeJson(const Value& v) {
         out = "{";
         for (size_t i = 0; i < v.members.size(); ++i) {
             if (i) out += ",";
-            quote(out, v.members[i].first);
-            out += ":" + writeJson(v.members[i].second);
+            quote(out, v.members[i].key);
+            out += ":" + writeJson(v.members[i].value);
         }
         out += "}";
         break;

@@ -620,7 +620,12 @@ struct Value {
     bool boolean = false;
     std::string text;  // a string's, or a number as written
     std::vector<Value> items;
-    std::vector<std::pair<std::string, Value>> members;
+    struct Member;  // (a key and its value: defined below, where Value is complete)
+    std::vector<Member> members;
+};
+struct Value::Member {
+    std::string key;
+    Value value;
 };
 Value parse(std::string_view json);           // throws std::invalid_argument
 void quote(std::string& out, std::string_view s);  // a JSON string literal
