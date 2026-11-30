@@ -512,6 +512,18 @@ ReceiverCopy<T> heldReceiver(const ReceiverCopy<T>& held) {  // (a lambda inside
     return held;
 }
 
+// A lambda's `it` where kompozc can't tell whether the lambda has one of its own (Kotlin's lambda has
+// one only when its type takes one parameter): the argument it is called with if it is called with
+// one, else the `it` around it (content = { Text("$it") } in items(3) { … }: a slot taking none).
+// NoIt where there is none around (an `it` only lambdas inside it read).
+struct NoIt {};
+inline constexpr NoIt noIt;
+template <class Around, class... Given>
+constexpr decltype(auto) implicitIt(Around& around, Given&&... given) {
+    if constexpr (sizeof...(Given) == 1) return std::get<0>(std::forward_as_tuple(std::forward<Given>(given)...));
+    else return (around);
+}
+
 // a ?: b, b evaluated only when a is null.
 template <class T, class F>
 auto elvis(const T& a, F&& orElse) {

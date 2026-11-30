@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **kompozc**: `it` as Kotlin's in lambdas that take no parameters: `content = { Text("$it") }` inside
+  `items(3) { … }` reads the item's `it` (a slot taking none has no `it` of its own), and so does an `onClick` or a
+  `LaunchedEffect` block there; the lambdas inside one taking none (`forEach`'s, `sumOf`'s) keep their own.
 - **Color pickers**: `HsvColorPicker`, `ImageColorPicker` and their sliders (`HueSlider`, `SaturationSlider`,
   `BrightnessSlider`, `AlphaSlider`) and `AlphaTile` with skydoves' colorpicker-compose API, sharing a
   `rememberColorPickerController()`: tap and drag, the color's envelope (hex code, source), debounced changes.

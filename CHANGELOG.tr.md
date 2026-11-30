@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **kompozc**: parametre almayan lambdalarda Kotlin'deki gibi `it`: `items(3) { … }` içindeki
+  `content = { Text("$it") }` öğenin `it`'ini okur (parametre almayan bir yuvanın kendi `it`'i yoktur), oradaki bir
+  `onClick` ya da `LaunchedEffect` bloğu da öyle; parametre almayan birinin içindeki lambdaların (`forEach`'inki,
+  `sumOf`'unki) kendi `it`'i kalır.
 - **Renk seçiciler**: skydoves'un colorpicker-compose API'siyle `HsvColorPicker`, `ImageColorPicker`, kaydırıcıları
   (`HueSlider`, `SaturationSlider`, `BrightnessSlider`, `AlphaSlider`) ve `AlphaTile`; bir
   `rememberColorPickerController()` paylaşırlar: dokunma ve sürükleme, rengin zarfı (onaltılık kod, kaynak),

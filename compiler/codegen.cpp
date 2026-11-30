@@ -309,6 +309,21 @@ bool usesIt(const Node* n) {
     return false;
 }
 
+// Whether `it` is said anywhere in a node, lambdas inside it too (whose `it` may be one around them).
+bool mentionsIt(const Node* n) {
+    if (!n) return false;
+    if (n->kind == Node::Name && n->text == "it") return true;
+    for (auto& k : n->kids)
+        if (mentionsIt(k.get())) return true;
+    if (mentionsIt(n->lambda.get())) return true;
+    for (auto& b : n->branches) {
+        for (auto& c : b.conds)
+            if (mentionsIt(c.second.get())) return true;
+        if (mentionsIt(b.body.get())) return true;
+    }
+    return false;
+}
+
 // The module as a body sees it: its nested declarations also by their own names (Entry inside Catalog is
 // Catalog.Entry), over any other of the name.
 Module withNested(const Module& module, const std::string& outer, const NestedDecls& n) {
@@ -4427,6 +4442,13 @@ private:
             }
         };
         bool itUsed = std::any_of(l.kids.begin(), l.kids.end(), [](const NodeP& k) { return usesIt(k.get()); });
+        // Kotlin's lambda has an `it` only when its type takes one parameter, which kompozc doesn't know. Where that
+        // matters (an `it` around it it may mean, or lambdas inside it that may mean its own) it takes what it is
+        // given and `it` is kt::implicitIt's: what it was given if that is one argument, else the `it` around it
+        // (content = { Text("$it") } in items(3) { … }, a slot taking none; onClick = { list.forEach { f(it) } }).
+        bool itAround = lookup("it") != nullptr;
+        bool implicitIt = !l.flag && !receiver && !produceState && !(suspend && label == "flow") &&
+                          (itUsed ? itAround : std::any_of(l.kids.begin(), l.kids.end(), [](const NodeP& k) { return mentionsIt(k.get()); }));
         if (suspend) {
             // A coroutine (Kotlin's suspend lambda): its CoroutineScope receiver has no name here;
             // produceState's gives it the state, `value` (a copy: a coroutine's parameters outlive
@@ -4440,6 +4462,9 @@ private:
                 declare("emit", Local);
             } else if (l.flag) {
                 named();
+            } else if (implicitIt) {
+                out_->text("auto... kompoz_it");  // (by value: a coroutine's parameters outlive the call that gives them)
+                declare("it", Local);
             } else if (!receiver && itUsed) {
                 out_->text("auto it");
                 declare("it", Local);
@@ -4453,6 +4478,9 @@ private:
             if (itUsed) declare("it", Local);
         } else if (receiver) {
             // (its `it` is a lambda's around it)
+        } else if (implicitIt) {
+            out_->text("auto&&... kompoz_it");
+            declare("it", Local);
         } else if (itUsed) {
             out_->text("auto&& it");  // (update { it.add(x) } changes what it is given)
             declare("it", Local);
@@ -4461,13 +4489,23 @@ private:
         }
         // (a coroutine giving a value: taskResult_, its last expression co_returned)
         std::string taskResult = suspend ? std::exchange(taskResult_, std::string()) : std::string();
-        std::string given = l.flag && l.names.size() == 1 && l.names[0] != "_" ? cppName(l.names[0]) : !l.flag && !receiver && itUsed ? "it" : "";
+        // (in the parameters, `it` is still the one around it)
+        std::string itAroundExpr = itAround ? "it" : "::kompoz::kt::noIt";
+        std::string implicitItExpr = "::kompoz::kt::implicitIt(" + std::string(itAround ? "kompoz_it_around" : "::kompoz::kt::noIt") +
+                                     ", std::forward<decltype(kompoz_it)>(kompoz_it)...)";
+        std::string given = l.flag && l.names.size() == 1 && l.names[0] != "_" ? cppName(l.names[0])
+                            : implicitIt ? "::kompoz::kt::implicitIt(" + itAroundExpr + ", std::forward<decltype(kompoz_it)>(kompoz_it)...)"
+                            : !l.flag && !receiver && itUsed ? "it" : "";
         if (!suspend && value && !given.empty() && kNullableOfParameterLambdas.contains(label))
             out_->text(") -> std::optional<std::remove_cvref_t<decltype(" + given + ")>> {");
         else
             out_->text(suspend ? ") -> ::kompoz::" + (taskResult.empty() ? std::string("Task {") : "TaskOf<" + taskResult + "> {") : std::string(") {"));
         bool wasTaskValue = std::exchange(taskValue_, !taskResult.empty());
         if (receiver) out_->text(" [[maybe_unused]] auto* kompoz_this_" + self + " = &kompoz_receiver_" + self + ";");
+        if (implicitIt) {
+            if (itAround) out_->text(" auto&& kompoz_it_around = it;");  // (named so: the next `it` hides it)
+            out_->text(" [[maybe_unused]] auto&& it = " + implicitItExpr + ";");
+        }
         lambdaLabels_.push_back(label);
         for (size_t i = 0; i < l.kids.size(); ++i) statement(*l.kids[i], value && i + 1 == l.kids.size());
         lambdaLabels_.pop_back();

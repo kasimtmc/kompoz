@@ -3526,8 +3526,8 @@ fun Breadcrumbs(narrow: Boolean) {
                 }
             },
         ) {
-            items(3) { index ->
-                LargeBreadcrumbBarItem(onClick = {}, content = { Text("Büyük $index") }, chevronVisible = index < 2, inactive = index != 2,
+            items(3) {
+                LargeBreadcrumbBarItem(onClick = {}, content = { Text("Büyük $it") }, chevronVisible = it < 2, inactive = it != 2,
                                        colorScheme = BreadcrumbBarDefaults.largeBreadcrumbItemColors(default = Color.Red))
             }
         }
@@ -3546,6 +3546,39 @@ TEST(breadcrumb_bar_as_kotlin_writes_it) {
     rule.waitForIdle();
     rule.onNodeWithText("Home").performClick();
     CHECK(rule.onNodeWithTag("açılan").text() == "açılan: Home");
+}
+
+// `it` as Kotlin's: a lambda has one only when its type takes one parameter, so in a lambda taking none
+// (onClick, a content slot, LaunchedEffect's block) `it` is the one around it; the lambdas inside one
+// taking none (forEach's, sumOf's) still have their own.
+@Kompozable
+fun OuterIts() {
+    val words = remember { listOf("bir", "iki") }
+    var clicked by remember { mutableStateOf("") }
+    var length by remember { mutableStateOf(0) }
+    var launched by remember { mutableStateOf("") }
+    Column {
+        words.forEach {
+            Button(onClick = { clicked = it }, modifier = Modifier.testTag("düğme $it")) { Text("kelime $it") }
+            LaunchedEffect(it) { launched += it }
+            Row { Text("satır $it " + listOf(10).map { x -> x + it.length }.joinToString()) }
+        }
+        Button(onClick = { length = words.sumOf { it.length }; words.forEach { length += it.length } }, modifier = Modifier.testTag("uzunluk")) {
+            Text("uzunluk $length")
+        }
+        Text("tıklanan: $clicked, başlatılan: $launched", modifier = Modifier.testTag("sonuç"))
+    }
+}
+
+TEST(it_in_lambdas_taking_no_parameters_is_the_one_around_them) {
+    KompozTestRule rule([] { OuterIts(); });
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithText("kelime iki").exists() && rule.onNodeWithText("satır bir 13").exists());
+    rule.onNodeWithTag("düğme iki").performClick();
+    rule.onNodeWithTag("uzunluk").performClick();
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithTag("sonuç").text() == "tıklanan: iki, başlatılan: biriki");
+    CHECK(rule.onNodeWithText("uzunluk 12").exists());
 }
 
 // A color picker as colorpicker-compose's README writes one: a controller, the HSV wheel with its
