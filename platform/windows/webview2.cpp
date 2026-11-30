@@ -129,6 +129,13 @@ ComPtr<I> handler(const IID& iid, F f) {
 }
 #define KOMPOZ_HANDLER(I, ...) handler<I>(IID_##I, __VA_ARGS__)
 
+// One of WebView2's interfaces of an object (by its IID: MinGW-w64 has no __uuidof of them for ComPtr::As).
+template <class T>
+HRESULT as(IUnknown* from, const IID& iid, ComPtr<T>& to) {
+    return from->QueryInterface(iid, reinterpret_cast<void**>(to.ReleaseAndGetAddressOf()));
+}
+#define KOMPOZ_AS(from, I, to) as((from).Get(), IID_##I, to)
+
 // ---- The process's WebView2: its loader and environment, the compositor and the capture ----
 
 using CreateEnvironmentFn = HRESULT(STDAPICALLTYPE*)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions*,
@@ -465,7 +472,7 @@ private:
         composition_->put_RootVisualTarget(content_.Get());
         controller_->put_IsVisible(TRUE);
         ComPtr<ICoreWebView2Controller3> c3;
-        if (SUCCEEDED(controller_.As(&c3))) {
+        if (SUCCEEDED(KOMPOZ_AS(controller_, ICoreWebView2Controller3, c3))) {
             c3->put_ShouldDetectMonitorScaleChanges(FALSE);  // (Kompoz's scale)
             c3->put_BoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS);
         }
@@ -480,7 +487,7 @@ private:
     // visual the size of the image, the capture's frames that size.
     void layout() {
         ComPtr<ICoreWebView2Controller3> c3;
-        if (SUCCEEDED(controller_.As(&c3))) c3->put_RasterizationScale(scale_);
+        if (SUCCEEDED(KOMPOZ_AS(controller_, ICoreWebView2Controller3, c3))) c3->put_RasterizationScale(scale_);
         RECT bounds{x_, y_, x_ + width_, y_ + height_};
         controller_->put_Bounds(bounds);
         controller_->NotifyParentWindowPositionChanged();
@@ -591,7 +598,7 @@ private:
                                  }).Get(),
                                  &token);
         ComPtr<ICoreWebView2_2> web2;
-        if (SUCCEEDED(web_.As(&web2)))
+        if (SUCCEEDED(KOMPOZ_AS(web_, ICoreWebView2_2, web2)))
             web2->add_DOMContentLoaded(KOMPOZ_HANDLER(ICoreWebView2DOMContentLoadedEventHandler, [this, alive](ICoreWebView2*, ICoreWebView2DOMContentLoadedEventArgs*) -> HRESULT {
                                            if (!alive.expired() && events_.loading) events_.loading(LoadingState::Loading{0.8f});
                                            return S_OK;
@@ -671,7 +678,7 @@ private:
                                            ComPtr<ICoreWebView2Environment> environment;
                                            ComPtr<ICoreWebView2WebResourceResponse> response;
                                            ComPtr<ICoreWebView2_2> w2;
-                                           if (SUCCEEDED(web_.As(&w2)) && SUCCEEDED(w2->get_Environment(&environment)) &&
+                                           if (SUCCEEDED(KOMPOZ_AS(web_, ICoreWebView2_2, w2)) && SUCCEEDED(w2->get_Environment(&environment)) &&
                                                SUCCEEDED(environment->CreateWebResourceResponse(body.Get(), 200, L"OK", wide("Content-Type: " + dataType_).c_str(), &response)))
                                                args->put_Response(response.Get());
                                            return S_OK;
@@ -809,7 +816,7 @@ private:
             web_->Navigate(wide(url).c_str());
             return;
         }
-        if (FAILED(web_.As(&w2)) || FAILED(w2->get_Environment(&environment)) || FAILED(environment.As(&e2))) {
+        if (FAILED(KOMPOZ_AS(web_, ICoreWebView2_2, w2)) || FAILED(w2->get_Environment(&environment)) || FAILED(KOMPOZ_AS(environment, ICoreWebView2Environment2, e2))) {
             web_->Navigate(wide(url).c_str());
             return;
         }
@@ -828,12 +835,12 @@ private:
             settings->put_IsScriptEnabled(s.isJavaScriptEnabled);
             settings->put_IsZoomControlEnabled(s.supportZoom);
             ComPtr<ICoreWebView2Settings2> s2;
-            if (s.customUserAgentString && SUCCEEDED(settings.As(&s2))) s2->put_UserAgent(wide(*s.customUserAgentString).c_str());
+            if (s.customUserAgentString && SUCCEEDED(KOMPOZ_AS(settings, ICoreWebView2Settings2, s2))) s2->put_UserAgent(wide(*s.customUserAgentString).c_str());
         }
         controller_->put_ZoomFactor(s.zoomLevel);
         // (WebView2's background is opaque or transparent, nothing between)
         ComPtr<ICoreWebView2Controller2> c2;
-        if (SUCCEEDED(controller_.As(&c2))) {
+        if (SUCCEEDED(KOMPOZ_AS(controller_, ICoreWebView2Controller2, c2))) {
             Color c = s.backgroundColor;
             auto byte = [](float v) { return BYTE(std::lround(std::clamp(v, 0.f, 1.f) * 255)); };
             c2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{BYTE(c.alpha() < 0.5f ? 0 : 255), byte(c.red()), byte(c.green()), byte(c.blue())});
@@ -922,7 +929,7 @@ private:
                                  ComPtr<ICoreWebView2_2> web2;
                                  if (SUCCEEDED(result) && made) {
                                      controller_ = made;
-                                     if (SUCCEEDED(made->get_CoreWebView2(&web)) && SUCCEEDED(web.As(&web2))) web2->get_CookieManager(&manager_);
+                                     if (SUCCEEDED(made->get_CoreWebView2(&web)) && SUCCEEDED(KOMPOZ_AS(web, ICoreWebView2_2, web2))) web2->get_CookieManager(&manager_);
                                  }
                                  ready();
                                  return S_OK;
