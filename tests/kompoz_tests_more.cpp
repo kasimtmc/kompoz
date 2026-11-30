@@ -6892,6 +6892,8 @@ struct FakeWebEngine final : detail::WebEngine {
         else hovers.push_back(std::string(names[int(kind)]) + " " + at);
     }
     std::vector<std::string> hovers;  // the mouse's moves, comings and goings
+    void clip(Rect px) override { shown = px; }
+    std::optional<Rect> shown;  // the part of it in the window
     void scroll(float, float, float, float dy, KeyModifiers) override { log->push_back("scroll " + std::to_string(int(dy))); }
     void key(const KeyEvent& e) override {
         if (e.type == KeyEventType::Unknown) log->push_back("text " + e.text);
@@ -7120,9 +7122,11 @@ TEST(web_view_brings_what_its_page_asks_into_view_and_keeps_it_above_the_keyboar
         });
     }, {400, 800});
     // The page asks to show a part of it (px; density 1 here): scrolled just into view.
+    CHECK(engine->shown && engine->shown->height <= 0);  // (below the window: none of it shown)
     engine->events.bringIntoView(Rect{10, 250, 2, 20});
     rule.waitForIdle();
     CHECK(near(scroll.value(), 900 + 270 - 800, 0.5f));
+    CHECK(engine->shown && sameRect(*engine->shown, {0, 530, 400, 270}));  // (its top 270 px, at the window's bottom)
     // A field in it tapped: focused (all of it in view), and the page asks for its caret as the
     // keyboard starts coming up, before the viewport is shorter.
     tap(rule, {100, 600});

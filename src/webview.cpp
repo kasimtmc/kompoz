@@ -879,8 +879,12 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
                          holder->engine->resize(w, h, holder->density);
                      })
                      .onGloballyPositioned([holder](const LayoutCoordinates& c) {
+                         if (!holder->engine) return;
+                         float k = holder->density;
                          Offset at = c.positionInWindow();
-                         if (holder->engine) holder->engine->place(at.x * holder->density, at.y * holder->density);
+                         Rect shown = c.boundsInWindow();
+                         holder->engine->place(at.x * k, at.y * k);
+                         holder->engine->clip(Rect{shown.x * k, shown.y * k, std::max(0.f, shown.width) * k, std::max(0.f, shown.height) * k});
                      })
                      .clipToBounds()
                      .pointerHoverIcon(holder->cursor.get())

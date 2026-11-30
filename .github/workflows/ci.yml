@@ -200,7 +200,7 @@ jobs:
         run: build/kompoz_tests.exe
       - name: Kompozable tests (kompozc)
         run: build/kompozable_tests.exe
-      - name: Platform tests (UI Automation)
+      - name: Platform tests (UI Automation, WebView on WebView2)
         run: build/kompoz_platform_tests.exe
       - uses: ./.github/actions/angle
       - name: ANGLE beside the GPU tests
@@ -259,6 +259,8 @@ jobs:
         run: build/kompoz_tests
       - name: Kompozable tests (kompozc)
         run: build/kompozable_tests
+      - name: Platform tests (WebView on WKWebView)
+        run: build/kompoz_platform_tests
       - name: GPU renderer tests (Metal, validated, against tests/golden)
         working-directory: build
         env:

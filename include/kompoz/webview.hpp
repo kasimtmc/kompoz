@@ -574,6 +574,9 @@ struct WebEngine {
     // Where the page is in the window, px (a platform's own view laid out there: its keyboard,
     // selection handles and popups where the page is shown).
     virtual void place(float xPx, float yPx) { (void)xPx, (void)yPx; }
+    // The part of it shown in the window, px (the layouts around it cut it; empty: none of it): where
+    // a platform's own view laid on the window is cut to (macOS' WKWebView).
+    virtual void clip(Rect visiblePx) { (void)visiblePx; }
     virtual void load(const WebContent& content) = 0;
     virtual void goBack() = 0;
     virtual void goForward() = 0;

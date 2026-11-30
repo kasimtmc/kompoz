@@ -4,6 +4,11 @@
 
 ## Yayımlanmadı
 
+- **macOS'ta WebView**: WebKit'in WKWebView'u; WebView'un olduğu yere pencerenin üstüne konan ve görünen kısmına
+  kırpılan bir görünüm (motorların yeni `clip`'i: bileşenin `boundsInWindow`'u); fareyi, klavyeyi, giriş yöntemini ve
+  imleci kendisi alır, aynı penceredeki Kompoz içeriği onun altında kalır. JS köprüsü, konsol, çerezler (varsayılan
+  web sitesi veri deposununki), istek yakalayıcı (her gezinme başlamadan önce), ayarlar, açılır pencereler ve
+  saklanan durum (macOS 12'nin etkileşim durumu). macOS platform testlerinde WebKit'e karşı sınanır.
 - **Windows'ta WebView**: birleştirme denetleyicisiyle Edge WebView2; sayfasının görseli Kompoz'un diğer içerik gibi
   çizdiği görüntüye yakalanır (Windows.Graphics.Capture); fare ona gönderilir, sayfa odaktayken klavye ve giriş
   yöntemi kendi penceresinindir; JS köprüsü, konsol, çerezler, istek yakalayıcı (her gezinme başlamadan önce),

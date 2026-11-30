@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **WebView on macOS**: WebKit's WKWebView, a view laid on the window where the WebView is and cut to the part of it
+  shown (a new `clip` of the engines: the composable's `boundsInWindow`), taking the mouse, the keyboard, the input
+  method and the cursor itself; Kompoz content in the same window is under it. The JS bridge, the console, cookies
+  (the default website data store's), the request interceptor (before each navigation starts), the settings,
+  popups and the saved state (macOS 12's interaction state). Tested in the macOS platform tests against WebKit.
 - **WebView on Windows**: Edge WebView2 through its composition controller, its page's visual captured
   (Windows.Graphics.Capture) into the image Kompoz draws as any other content; the mouse sent to it, the keyboard and
   the input method its own window's while the page has the focus; the JS bridge, the console, cookies, the request

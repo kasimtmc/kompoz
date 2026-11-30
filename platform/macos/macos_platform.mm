@@ -3,6 +3,9 @@
 #include "../app/app_core.hpp"
 #include "../common/clip_formats.hpp"
 #include "../common/system.hpp"
+#if KOMPOZ_WKWEBVIEW
+#include "webview_wk.hpp"
+#endif
 
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
@@ -259,6 +262,9 @@ public:
         NSApp.delegate = delegate_;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         [NSApp finishLaunching];
+#if KOMPOZ_WKWEBVIEW
+        wkwebview::init();  // (WebView's pages: WKWebView)
+#endif
         // SIGINT and SIGTERM (Ctrl+C in a terminal, scripts/dev.sh's restart) as a quit, as SDL
         // made them: the app writes its state on the way out.
         for (int s : {SIGINT, SIGTERM}) {
@@ -325,6 +331,9 @@ public:
     bool step() {
         if (stepping_ || !core_) return true;
         stepping_ = true;
+#if KOMPOZ_WKWEBVIEW
+        wkwebview::setWindow((__bridge void*)view_);  // (the WebViews composed now: their pages' window)
+#endif
         for (const Event& e : std::exchange(events_, {})) {
             core_->handle(e);
             needFrame_ = true;
@@ -718,6 +727,8 @@ using kompoz::platform::MouseButton;
 
 - (void)pointer:(NSEvent*)e type:(EventType)type button:(MouseButton)button {
     if (!platform) return;
+    // (the keyboard back from a view on it, a WebView's page, as the app's own content is pressed)
+    if (type == EventType::MouseDown && self.window.firstResponder != self) [self.window makeFirstResponder:self];
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
     Event out{.type = type, .x = float(p.x), .y = float(p.y)};
     out.button = button;
