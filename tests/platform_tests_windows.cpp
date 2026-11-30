@@ -625,7 +625,8 @@ void webView2ShowsPages() {
                                           "<body style='margin:0;background:#ff0000'><div style='width:100px;height:100px;background:#0000ff'></div>"
                                           "<button style='position:absolute;left:120px;top:10px;width:60px;height:40px' "
                                           "onclick=\"document.title='clicked'\">x</button>"
-                                          "<input id=i style='position:absolute;left:110px;top:55px;width:80px;height:25px'></body></html>"});
+                                          "<input id=i style='position:absolute;left:110px;top:55px;width:80px;height:25px'></body></html>",
+                                  .baseUrl = "https://kompoz.test/page"});
     auto pixel = [&](int x, int y) {
         std::vector<uint8_t> rgba;
         int w = 0, h = 0;
@@ -694,6 +695,8 @@ void webView2ShowsPages() {
         CHECK(pump(20000, [&] { return set; }));
         store->get("https://example.com", [&](std::vector<Cookie> c) { got = std::move(c); });
         CHECK(pump(10000, [&] { return got.has_value(); }));
+        if (got)
+            for (const Cookie& c : *got) std::printf("  cookie %s=%s %s %s\n", c.name.c_str(), c.value.c_str(), c.domain.value_or("").c_str(), c.path.value_or("").c_str());
         CHECK(got && got->size() == 1 && (*got)[0].name == "kompoz" && (*got)[0].value == "1");
         bool removed = false;
         store->remove("https://example.com", [&] { removed = true; });

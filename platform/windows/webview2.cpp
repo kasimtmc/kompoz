@@ -493,8 +493,6 @@ private:
         controller_->NotifyParentWindowPositionChanged();
         root_->put_Size(ABI::Windows::Foundation::Numerics::Vector2{float(width_), float(height_)});
         content_->put_Size(ABI::Windows::Foundation::Numerics::Vector2{float(width_), float(height_)});
-        // (WebView2 draws at the bounds' place in its visual: moved back to the image's corner)
-        content_->put_Offset(ABI::Windows::Foundation::Numerics::Vector3{float(-x_), float(-y_), 0});
         ABI::Windows::Graphics::SizeInt32 size{width_, height_};
         Runtime& r = runtime();
         if (!pool_) {
@@ -868,7 +866,12 @@ public:
                                                                                                  : COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT);
                 m->AddOrUpdateCookie(c.Get());
             }
-            done();
+            // (done once it is there: a read of the URL's cookies after it)
+            if (!m || FAILED(m->GetCookies(wide(url).c_str(), KOMPOZ_HANDLER(ICoreWebView2GetCookiesCompletedHandler, [done](HRESULT, ICoreWebView2CookieList*) -> HRESULT {
+                                                done();
+                                                return S_OK;
+                                            }).Get())))
+                done();
         });
     }
     void get(const std::string& url, std::function<void(std::vector<Cookie>)> done) override {

@@ -91,7 +91,7 @@ void webViewShowsPages() {
     // 400 x 200 px at scale 2 (200 x 100 points), at 60, 40 px; only its top half shown.
     engine->resize(400, 200, 2);
     engine->place(60, 40);
-    engine->clip(Rect{60, 40, 400, 100});
+    engine->clip(kompoz::Rect{60, 40, 400, 100});
     engine->load(WebContent::Data{.data = "<html><head><title>Kompoz</title></head>"
                                           "<body style='margin:0;background:#ff0000'><div style='width:100px;height:100px;background:#0000ff'></div></body></html>"});
     CHECK(pump(30000, [&] { return title == "Kompoz"; }));
@@ -103,9 +103,10 @@ void webViewShowsPages() {
     CHECK(sameRect(clip.frame, NSMakeRect(30, 20, 200, 50)) && sameRect(web.frame, NSMakeRect(0, 0, 200, 100)));
     // Its colors where the page has them (a snapshot of the page, in points).
     pump(500);
-    __block NSImage* shot = nil;
-    [web takeSnapshotWithConfiguration:nil completionHandler:^(NSImage* image, NSError*) { shot = image ?: [NSImage new]; }];
-    CHECK(pump(10000, [&] { return shot != nil; }));
+    NSMutableArray<NSImage*>* shots = [NSMutableArray array];  // (what the snapshot gives)
+    [web takeSnapshotWithConfiguration:nil completionHandler:^(NSImage* image, NSError*) { [shots addObject:image ?: [NSImage new]]; }];
+    CHECK(pump(10000, [&] { return shots.count > 0; }));
+    NSImage* shot = shots.firstObject;
     if (shot && shot.size.width > 0) {
         NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:[shot CGImageForProposedRect:nil context:nil hints:nil]];
         double k = rep.pixelsWide / 200.0;
