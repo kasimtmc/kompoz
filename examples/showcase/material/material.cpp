@@ -20,6 +20,7 @@ fun MaterialScreen(modifier: Modifier, colorSource: MutableState<ColorSource>, n
         StepperSection()
         BreadcrumbSection()
         ColorPickerSection()
+        WebViewSection()
         DatePickerSection()
         TimePickerSection()
         InteractionSection()

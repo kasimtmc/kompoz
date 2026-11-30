@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Web pages**: `WebView` with KevinnZou's compose-webview-multiplatform API, on Linux through WPE WebKit (when built
+  with it): `rememberWebViewState` (a URL, HTML, a file), `rememberWebViewNavigator` (back, forward, reload, stop,
+  load, JavaScript), the title, URL, progress and errors as state, settings; the page drawn as any other content and
+  taking the mouse, the wheel and the keys. Elsewhere it says pages can't be shown, for now.
 - **kompozc**: `it` as Kotlin's in lambdas that take no parameters: `content = { Text("$it") }` inside
   `items(3) { … }` reads the item's `it` (a slot taking none has no `it` of its own), and so does an `onClick` or a
   `LaunchedEffect` block there; the lambdas inside one taking none (`forEach`'s, `sumOf`'s) keep their own.

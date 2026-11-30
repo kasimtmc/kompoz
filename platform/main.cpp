@@ -23,8 +23,17 @@
 #include "web/web_platform.hpp"
 #endif
 
+#ifdef KOMPOZ_WPE
+namespace kompoz::platform {
+void useWpeWebEngine();  // (linux/webview_wpe.cpp: WebView's engine)
+}
+#endif
+
 int main(int argc, char* argv[]) {
     using namespace kompoz::platform;
+#ifdef KOMPOZ_WPE
+    useWpeWebEngine();
+#endif
 #ifdef KOMPOZ_HEADLESS
     if (headlessRequested()) return runHeadless(argc, argv);
 #endif

@@ -87,6 +87,7 @@ add_library(kompoz_core STATIC
     src/kotstep.cpp
     src/breadcrumb_bar.cpp
     src/color_picker.cpp
+    src/webview.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp
@@ -378,6 +379,30 @@ if(KOMPOZ_BUILD_APP)
             target_sources(kompoz_app PRIVATE platform/linux/desktop_services.cpp platform/linux/file_chooser.cpp platform/common/egl_window.cpp platform/linux/media_devices.cpp
                            platform/linux/key_text.cpp)
             target_include_directories(kompoz_app PRIVATE ${KOMPOZ_XKBCOMMON_INCLUDE_DIR})
+        endif()
+        # WebView's engine (webview.hpp): WPE WebKit 2.x with its WPE Platform API, where it is
+        # (pkg-config's wpe-webkit-2.0 and wpe-platform-2.0); without it a WebView says pages can't
+        # be shown. Linked: WebKit runs in this process.
+        set(KOMPOZ_WITH_WPE AUTO CACHE STRING "WebView's engine on Linux, WPE WebKit: AUTO (when found), ON (required) or OFF")
+        set_property(CACHE KOMPOZ_WITH_WPE PROPERTY STRINGS AUTO ON OFF)
+        if(kompoz_linux_platform AND NOT KOMPOZ_WITH_WPE STREQUAL "OFF")
+            find_package(PkgConfig QUIET)
+            if(PkgConfig_FOUND)
+                pkg_check_modules(KOMPOZ_WPE QUIET wpe-webkit-2.0 wpe-platform-2.0)
+            endif()
+            if(KOMPOZ_WPE_FOUND)
+                target_sources(kompoz_app PRIVATE platform/linux/webview_wpe.cpp)
+                # (by the libraries' own paths, not pkg-config's imported target: the installed package exports them so)
+                target_include_directories(kompoz_app PRIVATE ${KOMPOZ_WPE_INCLUDE_DIRS})
+                target_compile_options(kompoz_app PRIVATE ${KOMPOZ_WPE_CFLAGS_OTHER})
+                target_link_libraries(kompoz_app PRIVATE ${KOMPOZ_WPE_LINK_LIBRARIES})
+                target_compile_definitions(kompoz_app PRIVATE KOMPOZ_WPE=1)
+                message(STATUS "Kompoz: WebView on WPE WebKit ${KOMPOZ_WPE_wpe-webkit-2.0_VERSION}")
+            elseif(KOMPOZ_WITH_WPE STREQUAL "ON")
+                message(FATAL_ERROR "KOMPOZ_WITH_WPE=ON: WPE WebKit 2.x (pkg-config wpe-webkit-2.0, wpe-platform-2.0) not found")
+            else()
+                message(STATUS "Kompoz: WPE WebKit not found; a WebView says pages can't be shown")
+            endif()
         endif()
     endif()
     # Text is shaped with HarfBuzz when it is there: ligatures, kerning, Arabic joining, Indic

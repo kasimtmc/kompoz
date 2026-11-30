@@ -3610,6 +3610,76 @@ TEST(color_picker_as_kotlin_writes_it) {
     CHECK(hex.size() == 8 && hex.starts_with("ffff") && hex != "ffffffff");
 }
 
+// A browser as compose-webview-multiplatform's sample writes one: the state with its settings, a
+// navigator, the progress while it loads (`is LoadingState.Loading`), the title, back.
+@Kompozable
+fun Browser() {
+    val state = rememberWebViewState("https://github.com/KevinnZou/compose-webview-multiplatform", extraSettings = { customUserAgentString = "Kompoz" })
+    val navigator = rememberWebViewNavigator()
+    Column {
+        val loadingState = state.loadingState
+        if (loadingState is LoadingState.Loading) {
+            LinearProgressIndicator(progress = { loadingState.progress }, modifier = Modifier.fillMaxWidth().testTag("yükleniyor"))
+        }
+        Text(text = "${state.pageTitle ?: "-"}", modifier = Modifier.testTag("başlık"))
+        Row {
+            Button(onClick = { navigator.navigateBack() }, enabled = navigator.canGoBack) { Text("Geri") }
+            Button(onClick = { navigator.loadUrl("https://kotlinlang.org") }) { Text("Kotlin") }
+        }
+        WebView(state = state, modifier = Modifier.fillMaxSize(), navigator = navigator, onCreated = { state.webSettings.zoomLevel = 1.5 })
+    }
+}
+
+namespace {
+// A page engine of the test's: what it loads, and its events to send.
+struct BrowserEngine final : detail::WebEngine {
+    std::vector<std::string>* log;
+    Events events;
+    BrowserEngine(std::vector<std::string>* log, Events events) : log(log), events(std::move(events)) {}
+    void resize(int, int, float) override {}
+    void load(const WebContent& c) override {
+        if (auto* u = std::get_if<WebContent::Url>(&c.kompoz_value)) log->push_back(u->url);
+    }
+    void goBack() override { log->push_back("back"); }
+    void goForward() override {}
+    void reload() override {}
+    void stopLoading() override {}
+    void evaluateJavaScript(const std::string&, std::function<void(std::string)>) override {}
+    void applySettings(const WebSettings& s) override { log->push_back(s.customUserAgentString.value_or("") + " " + std::to_string(s.zoomLevel).substr(0, 3)); }
+    bool lastFrame(std::vector<uint8_t>&, int&, int&) override { return false; }
+    void pointer(PointerKind, float, float, int, KeyModifiers, int) override {}
+    void scroll(float, float, float, float, KeyModifiers) override {}
+    void key(const KeyEvent&) override {}
+    void focus(bool) override {}
+};
+} // namespace
+
+TEST(web_view_as_compose_webview_multiplatform_writes_it) {
+    std::vector<std::string> log;
+    BrowserEngine* engine = nullptr;
+    detail::setWebEngineFactory([&](detail::WebEngine::Events events, std::function<void(std::function<void()>)>) {
+        auto e = std::make_unique<BrowserEngine>(&log, std::move(events));
+        engine = e.get();
+        return e;
+    });
+    KompozTestRule rule([] { Browser(); }, {400, 800});
+    // Made with the settings onCreated gave (before the first load), loading what the state says.
+    CHECK(engine && (log == std::vector<std::string>{"https://github.com/KevinnZou/compose-webview-multiplatform", "Kompoz 1.5"}));
+    CHECK(rule.onNodeWithTag("başlık").text() == "-" && !rule.onNodeWithTag("yükleniyor").exists());
+    engine->events.loading(LoadingState::Loading{0.3f});
+    engine->events.titleChanged("Sayfa");
+    engine->events.historyChanged(true, false);
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithTag("yükleniyor").exists() && rule.onNodeWithTag("başlık").text() == "Sayfa");
+    rule.onNodeWithText("Geri").performClick();
+    rule.onNodeWithText("Kotlin").performClick();
+    CHECK(log.size() == 4 && log[2] == "back" && log[3] == "https://kotlinlang.org");
+    engine->events.loading(LoadingState::Finished{});
+    rule.waitForIdle();
+    CHECK(!rule.onNodeWithTag("yükleniyor").exists());
+    detail::setWebEngineFactory({});
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =

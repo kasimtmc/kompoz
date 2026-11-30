@@ -506,6 +506,30 @@ fun ColorPickerSection() {
     }
 }
 
+// Web pages (compose-webview-multiplatform's WebView): a page of its own, its title and loading
+// progress from the state, the navigator going back, reloading, loading kotlinlang.org.
+@Kompozable
+fun WebViewSection() {
+    val state = rememberWebViewStateWithHTMLData(
+        "<html><head><title>Kompoz</title></head><body style='font-family:sans-serif'><h2>Merhaba</h2>" +
+            "<p>Bu sayfayı WebView gösteriyor.</p><button onclick=\"document.title='Tıklandı'\">Tıkla</button> <input placeholder='Yaz'></body></html>"
+    )
+    val navigator = rememberWebViewNavigator()
+    Section("WebView") {
+        val loadingState = state.loadingState
+        if (loadingState is LoadingState.Loading) {
+            LinearProgressIndicator(progress = { loadingState.progress }, modifier = Modifier.width(400.dp))
+        }
+        Text(state.pageTitle ?: "", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { navigator.navigateBack() }, enabled = navigator.canGoBack) { Text("Geri") }
+            OutlinedButton(onClick = { navigator.reload() }) { Text("Yenile") }
+            OutlinedButton(onClick = { navigator.loadUrl("https://kotlinlang.org") }) { Text("kotlinlang.org") }
+        }
+        WebView(state = state, navigator = navigator, modifier = Modifier.width(400.dp).height(300.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant))
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

@@ -1,0 +1,653 @@
+// WebView's engine on Linux: WPE WebKit (webview.hpp), drawing on the CPU into shared memory that
+// the WebView shows as a bitmap. Built with KOMPOZ_WITH_WPE.
+//
+// WebKit takes the thread that first uses it for its main thread, so every WebView's page lives on
+// one thread of Kompoz's own ("the web thread"), with its own GLib main loop, and one display of
+// Kompoz's (a WPEDisplay that has no EGL: WebKit draws on the CPU into WPEBufferSHMs). Calls go to
+// it through its main context; what it reports comes back on the UI thread.
+
+#include <kompoz/webview.hpp>
+
+#include <wpe/webkit.h>
+#include <wpe/wpe-platform.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
+// ---- The WPE platform: a display, toplevels and views of Kompoz's -----------------------------
+
+// g_signal_connect as a function (its macro takes a lambda's commas for its own).
+static gulong connectSignal(gpointer instance, const char* signal, GCallback handler, gpointer data) {
+    return g_signal_connect_data(instance, signal, handler, data, nullptr, GConnectFlags(0));
+}
+
+G_DECLARE_FINAL_TYPE(KompozWpeDisplay, kompoz_wpe_display, KOMPOZ, WPE_DISPLAY, WPEDisplay)
+struct _KompozWpeDisplay {
+    WPEDisplay parent;
+    WPEKeymap* keymap;
+};
+G_DEFINE_FINAL_TYPE(KompozWpeDisplay, kompoz_wpe_display, WPE_TYPE_DISPLAY)
+
+G_DECLARE_FINAL_TYPE(KompozWpeToplevel, kompoz_wpe_toplevel, KOMPOZ, WPE_TOPLEVEL, WPEToplevel)
+struct _KompozWpeToplevel {
+    WPEToplevel parent;
+};
+G_DEFINE_FINAL_TYPE(KompozWpeToplevel, kompoz_wpe_toplevel, WPE_TYPE_TOPLEVEL)
+
+G_DECLARE_FINAL_TYPE(KompozWpeView, kompoz_wpe_view, KOMPOZ, WPE_VIEW, WPEView)
+struct _KompozWpeView {
+    WPEView parent;
+    WPEBuffer* pending;    // the latest frame, shown at the next commit
+    WPEBuffer* committed;  // the one shown (released when the next one is)
+    GSource* commit;
+    std::function<void(WPEBuffer*)>* onFrame;  // the engine's
+};
+G_DEFINE_FINAL_TYPE(KompozWpeView, kompoz_wpe_view, WPE_TYPE_VIEW)
+
+namespace {
+
+gboolean resizeView(WPEToplevel* toplevel, WPEView* view, gpointer) {
+    int w = 0, h = 0;
+    wpe_toplevel_get_size(toplevel, &w, &h);
+    wpe_view_resized(view, w, h);
+    return FALSE;
+}
+
+// A frame is shown (and the one before it released) on a later turn of the loop, as WebKit's own
+// platforms do: telling WebKit it was rendered inside render_buffer stops the frames.
+gboolean commitFrame(gpointer data) {
+    auto* self = KOMPOZ_WPE_VIEW(data);
+    self->commit = nullptr;
+    WPEView* view = WPE_VIEW(self);
+    if (self->committed) {
+        wpe_view_buffer_released(view, self->committed);
+        g_object_unref(self->committed);
+    }
+    self->committed = std::exchange(self->pending, nullptr);
+    if (self->committed) {
+        if (self->onFrame && *self->onFrame) (*self->onFrame)(self->committed);
+        wpe_view_buffer_rendered(view, self->committed);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+} // namespace
+
+static gboolean kompozWpeViewRenderBuffer(WPEView* view, WPEBuffer* buffer, const WPERectangle*, guint, GError**) {
+    auto* self = KOMPOZ_WPE_VIEW(view);
+    if (self->pending) g_object_unref(self->pending);
+    self->pending = WPE_BUFFER(g_object_ref(buffer));
+    if (!self->commit) {
+        self->commit = g_idle_source_new();
+        g_source_set_callback(self->commit, commitFrame, view, nullptr);
+        g_source_attach(self->commit, g_main_context_get_thread_default());
+        g_source_unref(self->commit);
+    }
+    return TRUE;
+}
+
+static void kompozWpeViewDispose(GObject* object) {
+    auto* self = KOMPOZ_WPE_VIEW(object);
+    if (self->commit) g_source_destroy(self->commit), self->commit = nullptr;
+    if (self->pending) g_object_unref(self->pending), self->pending = nullptr;
+    if (self->committed) g_object_unref(self->committed), self->committed = nullptr;
+    G_OBJECT_CLASS(kompoz_wpe_view_parent_class)->dispose(object);
+}
+
+static void kompoz_wpe_view_class_init(KompozWpeViewClass* klass) {
+    G_OBJECT_CLASS(klass)->dispose = kompozWpeViewDispose;
+    WPE_VIEW_CLASS(klass)->render_buffer = kompozWpeViewRenderBuffer;
+}
+
+static void kompoz_wpe_view_init(KompozWpeView* self) {
+    // Added to a toplevel: its size, and shown.
+    connectSignal(self, "notify::toplevel", reinterpret_cast<GCallback>(+[](WPEView* view, GParamSpec*, gpointer) {
+        WPEToplevel* toplevel = wpe_view_get_toplevel(view);
+        if (!toplevel) {
+            wpe_view_unmap(view);
+            return;
+        }
+        int w = 0, h = 0;
+        wpe_toplevel_get_size(toplevel, &w, &h);
+        if (w && h) wpe_view_resized(view, w, h);
+        wpe_view_map(view);
+    }), nullptr);
+}
+
+static void kompozWpeToplevelConstructed(GObject* object) {
+    G_OBJECT_CLASS(kompoz_wpe_toplevel_parent_class)->constructed(object);
+    wpe_toplevel_state_changed(WPE_TOPLEVEL(object), WPE_TOPLEVEL_STATE_ACTIVE);
+}
+
+static gboolean kompozWpeToplevelResize(WPEToplevel* toplevel, int width, int height) {
+    wpe_toplevel_resized(toplevel, width, height);
+    wpe_toplevel_foreach_view(toplevel, resizeView, nullptr);
+    return TRUE;
+}
+
+static void kompoz_wpe_toplevel_class_init(KompozWpeToplevelClass* klass) {
+    G_OBJECT_CLASS(klass)->constructed = kompozWpeToplevelConstructed;
+    WPE_TOPLEVEL_CLASS(klass)->resize = kompozWpeToplevelResize;
+}
+static void kompoz_wpe_toplevel_init(KompozWpeToplevel*) {}
+
+static gboolean kompozWpeDisplayConnect(WPEDisplay*, GError**) { return TRUE; }
+static WPEView* kompozWpeDisplayCreateView(WPEDisplay* display) {
+    return WPE_VIEW(g_object_new(kompoz_wpe_view_get_type(), "display", display, nullptr));
+}
+static WPEToplevel* kompozWpeDisplayCreateToplevel(WPEDisplay* display, guint) {
+    return WPE_TOPLEVEL(g_object_new(kompoz_wpe_toplevel_get_type(), "display", display, nullptr));
+}
+// No EGL: WebKit draws on the CPU, into shared memory.
+static gpointer kompozWpeDisplayGetEGLDisplay(WPEDisplay*, GError** error) {
+    g_set_error_literal(error, WPE_DISPLAY_ERROR, WPE_DISPLAY_ERROR_NOT_SUPPORTED, "Kompoz's WPE display draws on the CPU");
+    return nullptr;
+}
+static WPEKeymap* kompozWpeDisplayGetKeymap(WPEDisplay* display) {
+    auto* self = KOMPOZ_WPE_DISPLAY(display);
+    if (!self->keymap) self->keymap = wpe_keymap_xkb_new();
+    return self->keymap;
+}
+static void kompoz_wpe_display_class_init(KompozWpeDisplayClass* klass) {
+    WPEDisplayClass* c = WPE_DISPLAY_CLASS(klass);
+    c->connect = kompozWpeDisplayConnect;
+    c->create_view = kompozWpeDisplayCreateView;
+    c->create_toplevel = kompozWpeDisplayCreateToplevel;
+    c->get_egl_display = kompozWpeDisplayGetEGLDisplay;
+    c->get_keymap = kompozWpeDisplayGetKeymap;
+}
+static void kompoz_wpe_display_init(KompozWpeDisplay*) {}
+
+namespace kompoz::detail {
+
+namespace {
+
+// The web thread: WebKit's main thread here, its loop running for the process's life (one for all
+// WebViews; never stopped: WebKit doesn't tear down to start again).
+class WebThread {
+public:
+    static WebThread& get() {
+        static WebThread* thread = new WebThread();  // (kept: torn down at exit, WebKit hangs)
+        return *thread;
+    }
+    // Runs `f` on the web thread (now, if this is it).
+    void run(std::function<void()> f) {
+        auto* call = new std::function<void()>(std::move(f));
+        g_main_context_invoke_full(context_, G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
+            (*static_cast<std::function<void()>*>(data))();
+            return G_SOURCE_REMOVE;
+        }, call, [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
+    }
+    WPEDisplay* display() const { return display_; }
+
+private:
+    WebThread() {
+        context_ = g_main_context_new();
+        std::mutex m;
+        std::condition_variable ready;
+        bool started = false;
+        thread_ = std::thread([this, &m, &ready, &started] {
+            g_main_context_push_thread_default(context_);
+            display_ = WPE_DISPLAY(g_object_new(kompoz_wpe_display_get_type(), nullptr));
+            GError* error = nullptr;
+            if (!wpe_display_connect(display_, &error)) g_clear_error(&error);
+            // WebKit's defaults are released at exit on the process's main thread, which isn't
+            // WebKit's (this one is): it aborts. Held here, they outlive that (the process is ending).
+            g_object_ref(webkit_web_context_get_default());
+            g_object_ref(webkit_network_session_get_default());
+            GMainLoop* loop = g_main_loop_new(context_, FALSE);
+            {
+                std::lock_guard lock(m);
+                started = true;
+            }
+            ready.notify_one();
+            g_main_loop_run(loop);
+        });
+        thread_.detach();
+        std::unique_lock lock(m);
+        ready.wait(lock, [&] { return started; });
+    }
+    GMainContext* context_ = nullptr;
+    WPEDisplay* display_ = nullptr;
+    std::thread thread_;
+};
+
+WPEModifiers modifiersOf(KeyModifiers m, int buttons = 0) {
+    unsigned out = 0;
+    if (m.ctrl) out |= WPE_MODIFIER_KEYBOARD_CONTROL;
+    if (m.shift) out |= WPE_MODIFIER_KEYBOARD_SHIFT;
+    if (m.alt) out |= WPE_MODIFIER_KEYBOARD_ALT;
+    if (buttons & 1) out |= WPE_MODIFIER_POINTER_BUTTON1;
+    if (buttons & 2) out |= WPE_MODIFIER_POINTER_BUTTON2;
+    if (buttons & 4) out |= WPE_MODIFIER_POINTER_BUTTON3;
+    return WPEModifiers(out);
+}
+
+// Kompoz's buttons (1 primary, 2 secondary, 3 tertiary, 4 back, 5 forward) as WPE's (X11's).
+guint wpeButton(int button) {
+    switch (button) {
+    case 2: return 3;
+    case 3: return 2;
+    case 4: return 8;
+    case 5: return 9;
+    default: return 1;
+    }
+}
+
+guint32 now() { return guint32(g_get_monotonic_time() / 1000); }
+
+// A key that isn't text, as its keysym (text comes as text: KeyEventType::Unknown's).
+guint keyvalOf(Key key) {
+    switch (key) {
+    case Key::Enter: return WPE_KEY_Return;
+    case Key::Escape: return WPE_KEY_Escape;
+    case Key::Tab: return WPE_KEY_Tab;
+    case Key::Backspace: return WPE_KEY_BackSpace;
+    case Key::Delete: return WPE_KEY_Delete;
+    case Key::Left: return WPE_KEY_Left;
+    case Key::Right: return WPE_KEY_Right;
+    case Key::Up: return WPE_KEY_Up;
+    case Key::Down: return WPE_KEY_Down;
+    case Key::Home: return WPE_KEY_Home;
+    case Key::End: return WPE_KEY_End;
+    case Key::PageUp: return WPE_KEY_Page_Up;
+    case Key::PageDown: return WPE_KEY_Page_Down;
+    case Key::Space: return WPE_KEY_space;
+    case Key::Minus: return WPE_KEY_minus;
+    case Key::Equals: return WPE_KEY_equal;
+    case Key::Plus: return WPE_KEY_plus;
+    default: break;
+    }
+    if (key >= Key::F1 && key <= Key::F12) return WPE_KEY_F1 + guint(int(key) - int(Key::F1));
+    if (key >= Key::A && key <= Key::Z) return WPE_KEY_a + guint(int(key) - int(Key::A));
+    if (key >= Key::Zero && key <= Key::Nine) return WPE_KEY_0 + guint(int(key) - int(Key::Zero));
+    return 0;
+}
+
+// UTF-8 text as code points.
+std::vector<guint32> codePoints(const std::string& text) {
+    std::vector<guint32> out;
+    const char* p = text.c_str();
+    while (*p) {
+        gunichar c = g_utf8_get_char_validated(p, -1);
+        if (c == gunichar(-1) || c == gunichar(-2)) break;
+        out.push_back(c);
+        p = g_utf8_next_char(p);
+    }
+    return out;
+}
+
+class WpeEngine final : public WebEngine {
+public:
+    WpeEngine(Events events, std::function<void(std::function<void()>)> post)
+        : shared_(std::make_shared<Shared>()) {
+        shared_->events = std::move(events);
+        shared_->post = std::move(post);
+        auto shared = shared_;
+        WebThread::get().run([shared] { shared->create(); });
+    }
+    ~WpeEngine() override {
+        auto shared = shared_;
+        shared->alive = false;
+        WebThread::get().run([shared] { shared->destroy(); });
+    }
+
+    void resize(int widthPx, int heightPx, float scale) override {
+        onWeb([widthPx, heightPx, scale](Shared& s) {
+            s.scale = scale > 0 ? scale : 1;
+            WPEToplevel* toplevel = wpe_view_get_toplevel(s.view());
+            if (!toplevel) return;
+            wpe_toplevel_scale_changed(toplevel, s.scale);
+            wpe_toplevel_resize(toplevel, std::max(1, int(widthPx / s.scale)), std::max(1, int(heightPx / s.scale)));
+        });
+    }
+    void load(const WebContent& content) override {
+        onWeb([content](Shared& s) { s.load(content); });
+    }
+    void goBack() override {
+        onWeb([](Shared& s) { webkit_web_view_go_back(s.web); });
+    }
+    void goForward() override {
+        onWeb([](Shared& s) { webkit_web_view_go_forward(s.web); });
+    }
+    void reload() override {
+        onWeb([](Shared& s) { webkit_web_view_reload(s.web); });
+    }
+    void stopLoading() override {
+        onWeb([](Shared& s) { webkit_web_view_stop_loading(s.web); });
+    }
+    void evaluateJavaScript(const std::string& script, std::function<void(std::string)> callback) override {
+        onWeb([script, callback](Shared& s) { s.evaluate(script, callback); });
+    }
+    void applySettings(const WebSettings& settings) override {
+        onWeb([settings](Shared& s) { s.apply(settings); });
+    }
+    bool lastFrame(std::vector<uint8_t>& rgba, int& width, int& height) override {
+        std::lock_guard lock(shared_->frameMutex);
+        if (shared_->frame.empty()) return false;
+        rgba = shared_->frame;
+        width = shared_->frameWidth, height = shared_->frameHeight;
+        return true;
+    }
+    void pointer(PointerKind kind, float x, float y, int button, KeyModifiers modifiers, int clickCount) override {
+        onWeb([kind, x, y, button, modifiers, clickCount](Shared& s) { s.pointer(kind, x / s.scale, y / s.scale, button, modifiers, clickCount); });
+    }
+    void scroll(float x, float y, float dx, float dy, KeyModifiers modifiers) override {
+        onWeb([x, y, dx, dy, modifiers](Shared& s) {
+            // (wheel notches, down positive here; WPE's deltas: one notch a step, down positive too)
+            WPEEvent* e = wpe_event_scroll_new(s.view(), WPE_INPUT_SOURCE_MOUSE, now(), modifiersOf(modifiers, s.buttons), dx, dy, FALSE, FALSE,
+                                               x / s.scale, y / s.scale);
+            wpe_view_event(s.view(), e);
+            wpe_event_unref(e);
+        });
+    }
+    void key(const KeyEvent& event) override {
+        onWeb([event](Shared& s) { s.key(event); });
+    }
+    void focus(bool focused) override {
+        onWeb([focused](Shared& s) {
+            if (focused) wpe_view_focus_in(s.view());
+            else wpe_view_focus_out(s.view());
+        });
+    }
+
+private:
+    // What the web thread and the UI thread share; the WebKit objects only on the web thread.
+    struct Shared : std::enable_shared_from_this<Shared> {
+        Events events;
+        std::function<void(std::function<void()>)> post;
+        std::atomic<bool> alive{true};
+        WebKitWebView* web = nullptr;
+        float scale = 1;
+        int buttons = 0;  // the pointer's buttons held (bits: 1, 2, 4 for WPE's 1, 2, 3)
+        std::function<void(WPEBuffer*)> onFrame;
+        std::mutex frameMutex;
+        std::vector<uint8_t> frame;  // premultiplied RGBA
+        int frameWidth = 0, frameHeight = 0;
+
+        WPEView* view() const { return webkit_web_view_get_wpe_view(web); }
+
+        // Runs `f` on the UI thread while the engine is there.
+        void toUi(std::function<void(Events&)> f) {
+            auto self = shared_from_this();
+            post([self, f] {
+                if (self->alive) f(self->events);
+            });
+        }
+
+        void create() {
+            web = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", WebThread::get().display(), nullptr));
+            auto* kview = KOMPOZ_WPE_VIEW(view());
+            onFrame = [this](WPEBuffer* buffer) { copyFrame(buffer); };
+            kview->onFrame = &onFrame;
+            connectSignal(web, "load-changed", reinterpret_cast<GCallback>(+[](WebKitWebView* web, WebKitLoadEvent event, gpointer data) {
+                auto* s = static_cast<Shared*>(data);
+                if (event == WEBKIT_LOAD_FINISHED) s->toUi([](Events& e) { if (e.loading) e.loading(LoadingState::Finished{}); });
+                else {
+                    float progress = float(webkit_web_view_get_estimated_load_progress(web));
+                    s->toUi([progress](Events& e) { if (e.loading) e.loading(LoadingState::Loading{progress}); });
+                }
+            }), this);
+            connectSignal(web, "notify::estimated-load-progress", reinterpret_cast<GCallback>(+[](WebKitWebView* web, GParamSpec*, gpointer data) {
+                auto* s = static_cast<Shared*>(data);
+                if (!webkit_web_view_is_loading(web)) return;
+                float progress = float(webkit_web_view_get_estimated_load_progress(web));
+                s->toUi([progress](Events& e) { if (e.loading) e.loading(LoadingState::Loading{progress}); });
+            }), this);
+            connectSignal(web, "notify::title", reinterpret_cast<GCallback>(+[](WebKitWebView* web, GParamSpec*, gpointer data) {
+                const char* title = webkit_web_view_get_title(web);
+                std::string t = title ? title : "";
+                static_cast<Shared*>(data)->toUi([t](Events& e) { if (e.titleChanged) e.titleChanged(t); });
+            }), this);
+            connectSignal(web, "notify::uri", reinterpret_cast<GCallback>(+[](WebKitWebView* web, GParamSpec*, gpointer data) {
+                const char* uri = webkit_web_view_get_uri(web);
+                std::string u = uri ? uri : "";
+                static_cast<Shared*>(data)->toUi([u](Events& e) { if (e.urlChanged) e.urlChanged(u); });
+            }), this);
+            connectSignal(web, "load-failed", reinterpret_cast<GCallback>(+[](WebKitWebView*, WebKitLoadEvent, char*, GError* error, gpointer data) -> gboolean {
+                WebViewError e{error ? error->code : 0, error && error->message ? error->message : "", true};
+                static_cast<Shared*>(data)->toUi([e](Events& ev) { if (ev.error) ev.error(e); });
+                return FALSE;  // (WebKit shows its error page)
+            }), this);
+            connectSignal(webkit_web_view_get_back_forward_list(web), "changed",
+                             reinterpret_cast<GCallback>(+[](WebKitBackForwardList*, WebKitBackForwardListItem*, GList*, gpointer data) {
+                                 auto* s = static_cast<Shared*>(data);
+                                 bool back = webkit_web_view_can_go_back(s->web), forward = webkit_web_view_can_go_forward(s->web);
+                                 s->toUi([back, forward](Events& e) { if (e.historyChanged) e.historyChanged(back, forward); });
+                             }),
+                             this);
+        }
+        void destroy() {
+            if (!web) return;
+            g_signal_handlers_disconnect_by_data(webkit_web_view_get_back_forward_list(web), this);
+            g_signal_handlers_disconnect_by_data(web, this);
+            KOMPOZ_WPE_VIEW(view())->onFrame = nullptr;
+            g_object_unref(web);
+            web = nullptr;
+        }
+
+        // The SHM buffer's pixels (premultiplied BGRA) as premultiplied RGBA, for the UI.
+        void copyFrame(WPEBuffer* buffer) {
+            if (!WPE_IS_BUFFER_SHM(buffer)) return;
+            auto* shm = WPE_BUFFER_SHM(buffer);
+            gsize size = 0;
+            const auto* p = static_cast<const uint8_t*>(g_bytes_get_data(wpe_buffer_shm_get_data(shm), &size));
+            int w = wpe_buffer_get_width(buffer), h = wpe_buffer_get_height(buffer);
+            guint stride = wpe_buffer_shm_get_stride(shm);
+            if (!p || size < gsize(stride) * gsize(h)) return;
+            {
+                std::lock_guard lock(frameMutex);
+                frame.resize(size_t(w) * size_t(h) * 4);
+                for (int y = 0; y < h; ++y) {
+                    const uint8_t* row = p + size_t(y) * stride;
+                    uint8_t* out = frame.data() + size_t(y) * size_t(w) * 4;
+                    for (int x = 0; x < w; ++x) {
+                        out[x * 4 + 0] = row[x * 4 + 2];
+                        out[x * 4 + 1] = row[x * 4 + 1];
+                        out[x * 4 + 2] = row[x * 4 + 0];
+                        out[x * 4 + 3] = row[x * 4 + 3];
+                    }
+                }
+                frameWidth = w, frameHeight = h;
+            }
+            toUi([](Events& e) { if (e.frame) e.frame(); });
+        }
+
+        void load(const WebContent& content) {
+            std::visit(
+                [this](const auto& c) {
+                    using C = std::decay_t<decltype(c)>;
+                    if constexpr (std::is_same_v<C, WebContent::Url>) {
+                        WebKitURIRequest* request = webkit_uri_request_new(c.url.c_str());
+                        if (SoupMessageHeaders* headers = webkit_uri_request_get_http_headers(request))
+                            for (const auto& [k, v] : c.additionalHttpHeaders) soup_message_headers_append(headers, k.c_str(), v.c_str());
+                        webkit_web_view_load_request(web, request);
+                        g_object_unref(request);
+                    } else if constexpr (std::is_same_v<C, WebContent::Data>) {
+                        GBytes* bytes = g_bytes_new(c.data.data(), c.data.size());
+                        webkit_web_view_load_bytes(web, bytes, c.mimeType.value_or("text/html").c_str(), c.encoding.c_str(),
+                                                   c.baseUrl ? c.baseUrl->c_str() : nullptr);
+                        g_bytes_unref(bytes);
+                    } else if constexpr (std::is_same_v<C, WebContent::File>) {
+                        // (a path as it is, or the app's resource of the name)
+                        std::string path = c.fileName;
+                        if (!g_path_is_absolute(path.c_str())) {
+                            char* cwd = g_get_current_dir();
+                            char* full = g_build_filename(cwd, path.c_str(), nullptr);
+                            path = full;
+                            g_free(full), g_free(cwd);
+                        }
+                        char* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+                        if (uri) webkit_web_view_load_uri(web, uri);
+                        g_free(uri);
+                    } else if constexpr (std::is_same_v<C, WebContent::Post>) {
+                        // (WebKit's API has no request body: a form that posts it, as a browser would)
+                        std::string body(c.postData.begin(), c.postData.end());
+                        std::string html = "<html><body><form id=f method=post action=\"" + escape(c.url) + "\">";
+                        for (const auto& field : split(body, '&')) {
+                            auto eq = field.find('=');
+                            std::string name = unescape(field.substr(0, eq)), value = eq == std::string::npos ? "" : unescape(field.substr(eq + 1));
+                            html += "<input type=hidden name=\"" + escape(name) + "\" value=\"" + escape(value) + "\">";
+                        }
+                        html += "</form><script>document.getElementById('f').submit()</script></body></html>";
+                        webkit_web_view_load_html(web, html.c_str(), nullptr);
+                    }
+                },
+                content.kompoz_value);
+        }
+
+        static std::vector<std::string> split(const std::string& s, char sep) {
+            std::vector<std::string> out;
+            size_t start = 0;
+            while (start <= s.size()) {
+                size_t end = s.find(sep, start);
+                if (end == std::string::npos) end = s.size();
+                if (end > start) out.push_back(s.substr(start, end - start));
+                start = end + 1;
+            }
+            return out;
+        }
+        static std::string escape(const std::string& s) {
+            std::string out;
+            for (char ch : s) {
+                if (ch == '"') out += "&quot;";
+                else if (ch == '&') out += "&amp;";
+                else if (ch == '<') out += "&lt;";
+                else out += ch;
+            }
+            return out;
+        }
+        static std::string unescape(const std::string& s) {
+            std::string plus = s;
+            for (char& ch : plus)
+                if (ch == '+') ch = ' ';
+            char* decoded = g_uri_unescape_string(plus.c_str(), nullptr);
+            std::string out = decoded ? decoded : plus;
+            g_free(decoded);
+            return out;
+        }
+
+        void evaluate(const std::string& script, std::function<void(std::string)> callback) {
+            struct Call {
+                std::shared_ptr<Shared> self;
+                std::function<void(std::string)> callback;
+            };
+            auto* call = new Call{shared_from_this(), std::move(callback)};
+            webkit_web_view_evaluate_javascript(web, script.c_str(), -1, nullptr, nullptr, nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
+                std::unique_ptr<Call> call(static_cast<Call*>(data));
+                GError* error = nullptr;
+                JSCValue* value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(source), result, &error);
+                std::string json;
+                if (value) {
+                    char* s = jsc_value_to_json(value, 0);
+                    json = s ? s : "";
+                    g_free(s);
+                    g_object_unref(value);
+                } else if (error) {
+                    g_error_free(error);
+                }
+                if (call->callback) {
+                    auto cb = call->callback;
+                    call->self->toUi([cb, json](Events&) { cb(json); });
+                }
+            }, call);
+        }
+
+        void apply(const WebSettings& settings) {
+            WebKitSettings* s = webkit_web_view_get_settings(web);
+            webkit_settings_set_enable_javascript(s, settings.isJavaScriptEnabled);
+            if (settings.customUserAgentString) webkit_settings_set_user_agent(s, settings.customUserAgentString->c_str());
+            webkit_settings_set_allow_file_access_from_file_urls(s, settings.allowFileAccessFromFileURLs);
+            webkit_settings_set_allow_universal_access_from_file_urls(s, settings.allowUniversalAccessFromFileURLs);
+            webkit_web_view_set_zoom_level(web, settings.zoomLevel);
+            WebKitColor color{settings.backgroundColor.red(), settings.backgroundColor.green(), settings.backgroundColor.blue(),
+                              settings.backgroundColor.alpha()};
+            webkit_web_view_set_background_color(web, &color);
+        }
+
+        void pointer(PointerKind kind, float x, float y, int button, KeyModifiers modifiers, int clickCount) {
+            WPEView* v = view();
+            WPEEvent* e = nullptr;
+            guint wpe = wpeButton(button);
+            int bit = wpe == 1 ? 1 : wpe == 2 ? 2 : wpe == 3 ? 4 : 0;
+            switch (kind) {
+            case PointerKind::Press:
+                // (WebKit doesn't take the first press of a view without the focus: it has it first)
+                if (!wpe_view_get_has_focus(v)) wpe_view_focus_in(v);
+                buttons |= bit;
+                e = wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, v, WPE_INPUT_SOURCE_MOUSE, now(), modifiersOf(modifiers, buttons), wpe, x, y,
+                                                 guint(std::max(1, clickCount)));
+                break;
+            case PointerKind::Release:
+                buttons &= ~bit;
+                // (a release has no press count)
+                e = wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, v, WPE_INPUT_SOURCE_MOUSE, now(), modifiersOf(modifiers, buttons), wpe, x, y, 0);
+                break;
+            case PointerKind::Move:
+                e = wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, v, WPE_INPUT_SOURCE_MOUSE, now(), modifiersOf(modifiers, buttons), x, y, 0, 0);
+                break;
+            case PointerKind::Enter:
+                e = wpe_event_pointer_move_new(WPE_EVENT_POINTER_ENTER, v, WPE_INPUT_SOURCE_MOUSE, now(), modifiersOf(modifiers, buttons), x, y, 0, 0);
+                break;
+            case PointerKind::Leave:
+                e = wpe_event_pointer_move_new(WPE_EVENT_POINTER_LEAVE, v, WPE_INPUT_SOURCE_MOUSE, now(), modifiersOf(modifiers, buttons), x, y, 0, 0);
+                break;
+            }
+            if (!e) return;
+            wpe_view_event(v, e);
+            wpe_event_unref(e);
+        }
+
+        void sendKey(guint keyval, WPEModifiers modifiers) {
+            WPEView* v = view();
+            for (WPEEventType type : {WPE_EVENT_KEYBOARD_KEY_DOWN, WPE_EVENT_KEYBOARD_KEY_UP}) {
+                WPEEvent* e = wpe_event_keyboard_new(type, v, WPE_INPUT_SOURCE_KEYBOARD, now(), modifiers, 0, keyval);
+                wpe_view_event(v, e);
+                wpe_event_unref(e);
+            }
+        }
+        void key(const KeyEvent& event) {
+            WPEModifiers mods = modifiersOf(event.modifiers);
+            if (event.type == KeyEventType::Unknown) {  // typed text: each character a key
+                for (guint32 c : codePoints(event.text)) sendKey(wpe_unicode_to_keyval(c), mods);
+                return;
+            }
+            // Letters, digits and space type text (that comes as text) unless Ctrl or Alt is held.
+            bool typing = (event.key >= Key::A && event.key <= Key::Z) || (event.key >= Key::Zero && event.key <= Key::Nine) ||
+                          event.key == Key::Space || event.key == Key::Minus || event.key == Key::Equals || event.key == Key::Plus;
+            if (typing && !event.modifiers.ctrl && !event.modifiers.alt) return;
+            guint keyval = keyvalOf(event.key);
+            if (!keyval) return;
+            WPEView* v = view();
+            WPEEvent* e = wpe_event_keyboard_new(event.type == KeyEventType::KeyUp ? WPE_EVENT_KEYBOARD_KEY_UP : WPE_EVENT_KEYBOARD_KEY_DOWN, v,
+                                                 WPE_INPUT_SOURCE_KEYBOARD, now(), mods, 0, keyval);
+            wpe_view_event(v, e);
+            wpe_event_unref(e);
+        }
+    };
+
+    // Runs `f` on the web thread with the shared part (once WebKit's view is made).
+    void onWeb(std::function<void(Shared&)> f) {
+        auto shared = shared_;
+        WebThread::get().run([shared, f] {
+            if (shared->web) f(*shared);
+        });
+    }
+
+    std::shared_ptr<Shared> shared_;
+};
+
+} // namespace
+
+} // namespace kompoz::detail
+
+namespace kompoz::platform {
+// Linux's WebView engine, set as the platform starts.
+void useWpeWebEngine() {
+    detail::setWebEngineFactory([](detail::WebEngine::Events events, std::function<void(std::function<void()>)> post) -> std::unique_ptr<detail::WebEngine> {
+        return std::make_unique<detail::WpeEngine>(std::move(events), std::move(post));
+    });
+}
+} // namespace kompoz::platform

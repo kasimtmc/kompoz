@@ -255,7 +255,8 @@ const std::map<std::string, std::string, std::less<>> kReceiverArguments = {
     {"NavHost.enterTransition", "auto AnimatedContentTransitionScope"}, {"NavHost.exitTransition", "auto AnimatedContentTransitionScope"},
     {"NavHost.popEnterTransition", "auto AnimatedContentTransitionScope"}, {"NavHost.popExitTransition", "auto AnimatedContentTransitionScope"},
     {"BreadcrumbBar.overflowAction", "const OverflowActionScope"},
-    {"HsvColorPicker.drawOnPosSelected", "DrawScope"}, {"ImageColorPicker.drawOnPosSelected", "DrawScope"}};
+    {"HsvColorPicker.drawOnPosSelected", "DrawScope"}, {"ImageColorPicker.drawOnPosSelected", "DrawScope"},
+    {"rememberWebViewState.extraSettings", "WebSettings"}};
 
 // Calls whose lambda is a coroutine (Kotlin's suspend lambdas): [=]() -> Task { ...; co_return; }.
 const std::set<std::string, std::less<>> kSuspendLambdas = {"LaunchedEffect", "launch", "produceState", "pointerInput", "awaitEachGesture", "flow",

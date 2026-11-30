@@ -6851,6 +6851,189 @@ TEST(color_picker_picks_from_the_wheel_and_the_sliders) {
     CHECK(c.selectedColor() == before);
 }
 
+// ---- WebView (webview.hpp) ----
+
+namespace {
+// A page engine of the test's: what it was told, and its events to send.
+struct FakeWebEngine final : detail::WebEngine {
+    std::vector<std::string>* log;
+    Events events;
+    std::function<void(std::function<void()>)> post;
+    std::vector<uint8_t> pixels;
+    int width = 0, height = 0;
+    FakeWebEngine(std::vector<std::string>* log, Events events, std::function<void(std::function<void()>)> post)
+        : log(log), events(std::move(events)), post(std::move(post)) {}
+    ~FakeWebEngine() override { log->push_back("gone"); }
+    void resize(int w, int h, float scale) override { log->push_back("size " + std::to_string(w) + "x" + std::to_string(h) + " @" + std::to_string(int(scale))); }
+    void load(const WebContent& c) override {
+        if (auto* u = std::get_if<WebContent::Url>(&c.kompoz_value)) log->push_back("url " + u->url + (u->additionalHttpHeaders.empty() ? "" : " +headers"));
+        else if (auto* d = std::get_if<WebContent::Data>(&c.kompoz_value)) log->push_back("data " + d->data + (d->baseUrl ? " @" + *d->baseUrl : ""));
+        else if (auto* f = std::get_if<WebContent::File>(&c.kompoz_value)) log->push_back("file " + f->fileName);
+        else if (auto* p = std::get_if<WebContent::Post>(&c.kompoz_value)) log->push_back("post " + p->url + " " + std::to_string(p->postData.size()));
+    }
+    void goBack() override { log->push_back("back"); }
+    void goForward() override { log->push_back("forward"); }
+    void reload() override { log->push_back("reload"); }
+    void stopLoading() override { log->push_back("stop"); }
+    void evaluateJavaScript(const std::string& script, std::function<void(std::string)> callback) override {
+        log->push_back("js " + script);
+        if (callback) post([callback] { callback("42"); });
+    }
+    void applySettings(const WebSettings& s) override { log->push_back(std::string("settings js=") + (s.isJavaScriptEnabled ? "on" : "off")); }
+    bool lastFrame(std::vector<uint8_t>& rgba, int& w, int& h) override {
+        if (pixels.empty()) return false;
+        rgba = pixels, w = width, h = height;
+        return true;
+    }
+    void pointer(PointerKind kind, float x, float y, int, KeyModifiers, int clicks) override {
+        const char* names[] = {"press", "release", "move", "enter", "leave"};
+        if (kind == PointerKind::Press || kind == PointerKind::Release)
+            log->push_back(std::string(names[int(kind)]) + " " + std::to_string(int(std::lround(x))) + "," + std::to_string(int(std::lround(y))) + " x" +
+                           std::to_string(clicks));
+    }
+    void scroll(float, float, float, float dy, KeyModifiers) override { log->push_back("scroll " + std::to_string(int(dy))); }
+    void key(const KeyEvent& e) override {
+        if (e.type == KeyEventType::Unknown) log->push_back("text " + e.text);
+        else if (e.type == KeyEventType::KeyDown) log->push_back("key");
+    }
+    void focus(bool focused) override { log->push_back(focused ? "focus" : "blur"); }
+};
+} // namespace
+
+TEST(web_view_loads_what_its_state_says_and_its_navigator_moves_it) {
+    std::vector<std::string> log;
+    FakeWebEngine* engine = nullptr;
+    detail::setWebEngineFactory([&](detail::WebEngine::Events events, std::function<void(std::function<void()>)> post) {
+        auto e = std::make_unique<FakeWebEngine>(&log, std::move(events), std::move(post));
+        engine = e.get();
+        return e;
+    });
+    auto url = mutableStateOf(std::string("https://kotlinlang.org"));
+    auto shown = mutableStateOf(true);
+    std::optional<WebViewState> state;
+    std::optional<WebViewNavigator> navigator;
+    int created = 0, disposed = 0;
+    KompozTestRule rule([&] {
+        state = rememberWebViewState(url.get(), {}, [](WebSettings& s) { s.isJavaScriptEnabled = false; });
+        navigator = rememberWebViewNavigator();
+        if (shown.get())
+            WebView(*state, Modifier().size(200, 100).testTag("sayfa"), kompoz::arg::navigator = *navigator,
+                    kompoz::arg::onCreated = [&] { ++created; }, kompoz::arg::onDispose = [&] { ++disposed; });
+    });
+    // Made once, sized, told the settings and what to load.
+    CHECK(engine && created == 1);
+    CHECK((log == std::vector<std::string>{"url https://kotlinlang.org", "settings js=off", "size 200x100 @1"}));
+    // How loading goes, the title, the URL, the history: in the state and the navigator.
+    log.clear();
+    CHECK(state->loadingState() == LoadingState{} && state->isLoading() && !state->pageTitle());
+    engine->events.loading(LoadingState::Loading{0.5f});
+    engine->events.titleChanged("Kotlin");
+    engine->events.urlChanged("https://kotlinlang.org/");
+    engine->events.historyChanged(true, false);
+    rule.waitForIdle();
+    CHECK(state->loadingState().isLoading() && near(state->loadingState().progress(), 0.5f, 0.01f));
+    CHECK(state->pageTitle() == std::optional<std::string>("Kotlin") && state->lastLoadedUrl() == std::optional<std::string>("https://kotlinlang.org/"));
+    CHECK(navigator->canGoBack() && !navigator->canGoForward());
+    engine->events.error({404, "Not Found", true});
+    engine->events.loading(LoadingState::Finished{});
+    rule.waitForIdle();
+    CHECK(!state->isLoading() && state->errorsForCurrentRequest().size() == 1 && state->errorsForCurrentRequest()[0].code == 404);
+    engine->events.loading(LoadingState::Loading{0.1f});  // a new load: its errors anew
+    rule.waitForIdle();
+    CHECK(state->errorsForCurrentRequest().empty());
+    // A new URL loads it; the same doesn't again. The settings changed in place: taken as it is composed.
+    state->webSettings().supportZoom = false;
+    url.set("https://example.com");
+    rule.waitForIdle();
+    url.set("https://example.com");
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"url https://example.com", "settings js=off"}));
+    // The navigator's commands, JavaScript's result on the UI thread.
+    log.clear();
+    std::string result;
+    navigator->navigateBack();
+    navigator->navigateForward();
+    navigator->reload();
+    navigator->stopLoading();
+    navigator->loadHtml("<p>hi</p>", "https://base/");
+    navigator->postUrl("https://form", {1, 2, 3});
+    navigator->loadHtmlFile("index.html");
+    navigator->evaluateJavaScript("6*7", [&](std::string r) { result = r; });
+    CHECK(result.empty());
+    rule.waitForIdle();
+    CHECK(result == "42");
+    CHECK((log == std::vector<std::string>{"back", "forward", "reload", "stop", "data <p>hi</p> @https://base/", "post https://form 3", "file index.html", "js 6*7"}));
+    // The system's back goes back in the page while it can; then not.
+    log.clear();
+    CHECK(rule.host().keyDown(Key::Escape));
+    CHECK((log == std::vector<std::string>{"back"}));
+    engine->events.historyChanged(false, false);
+    rule.waitForIdle();
+    log.clear();
+    CHECK(!rule.host().keyDown(Key::Escape) && log.empty());
+    // Gone: the engine with it; commands wait for the next WebView.
+    shown.set(false);
+    rule.waitForIdle();
+    CHECK(disposed == 1 && log.back() == "gone");
+    log.clear();
+    navigator->reload();
+    CHECK(log.empty());
+    shown.set(true);
+    rule.waitForIdle();
+    CHECK(created == 2 && std::find(log.begin(), log.end(), "reload") != log.end());
+    detail::setWebEngineFactory({});
+}
+
+TEST(web_view_draws_its_frames_and_takes_input) {
+    std::vector<std::string> log;
+    FakeWebEngine* engine = nullptr;
+    detail::setWebEngineFactory([&](detail::WebEngine::Events events, std::function<void(std::function<void()>)> post) {
+        auto e = std::make_unique<FakeWebEngine>(&log, std::move(events), std::move(post));
+        engine = e.get();
+        return e;
+    });
+    KompozTestRule rule([&] {
+        KompozitionLocalProvider({LocalDensity.provides(Density{2})}, [&] {
+            Column([&] {
+                Box(Modifier().height(10));
+                WebView(rememberWebViewStateWithHTMLData("<p>hi</p>"), Modifier().size(50, 40).testTag("sayfa"));
+            });
+        });
+    });
+    // Sized in px; a frame comes: drawn where the WebView is, at its size in dp.
+    CHECK(std::find(log.begin(), log.end(), "size 100x80 @2") != log.end());
+    engine->width = 100, engine->height = 80;
+    engine->pixels.assign(100 * 80 * 4, 200);
+    engine->post([e = engine] { e->events.frame(); });
+    rule.waitForIdle();
+    testing::RecordingCanvas canvas;
+    rule.host().draw(canvas);
+    CHECK(canvas.drawnImages.size() == 1 && canvas.drawnImages[0].width() == 100 && canvas.drawnImages[0].height() == 80);
+    CHECK(sameRect(canvas.imageSources[0], {0, 0, 100, 80}) && sameRect(canvas.imageDestinations[0], {0, 10, 50, 40}));
+    // A press focuses it (the page is told) and goes to it in px; again, a double click.
+    log.clear();
+    rule.host().pointerDown({10, 20});
+    rule.host().pointerUp({10, 20});
+    rule.waitForIdle();
+    rule.host().pointerDown({10, 20});
+    rule.host().pointerUp({10, 20});
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"press 20,20 x1", "release 20,20 x1", "focus", "press 20,20 x2", "release 20,20 x2"}));
+    // Focused, the keys and the text typed are the page's.
+    log.clear();
+    rule.host().textInput("ğ");
+    CHECK(rule.host().keyDown(Key::Tab));
+    rule.host().scroll({10, 20}, -1);
+    CHECK((log == std::vector<std::string>{"text ğ", "key", "scroll 1"}));
+    detail::setWebEngineFactory({});
+}
+
+TEST(web_view_without_an_engine_says_pages_cant_be_shown) {
+    detail::setWebEngineFactory({});
+    KompozTestRule rule([&] { WebView(rememberWebViewState("https://kotlinlang.org"), Modifier().size(200, 100)); });
+    rule.onNodeWithText("Web pages can't be shown here").assertIsDisplayed();
+}
+
 // ---- Date picker ----------------------------------------------------------------------------
 
 TEST(date_picker_picks_days_months_and_years) {

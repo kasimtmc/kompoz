@@ -437,6 +437,31 @@ fun PickColor(onPicked: (Color) -> Unit) {
 
 A tap picks where it lands and a drag follows the finger (`onStart`, `onFinish`); `onColorPickingFinished` has the color once it is let go, `onColorChanged` every change (its `ColorEnvelope`: the color, its `hexCode` and whether the user picked it, by a tap or a drag), debounced by the controller's `debounceDuration`. `HueSlider`, `SaturationSlider`, `BrightnessSlider` and `AlphaSlider` set their part of the color (horizontal or `orientation = SliderOrientation.Vertical`); `ImageColorPicker(paletteImageBitmap = …)` picks from an image's pixels. From code: `selectByColor`, `selectByHsv`, `setHue`, `setBrightness`, `setAlpha`; `wheelColor`, `wheelRadius` or a `wheelImageBitmap` change the selector, `enabled = false` stops it.
 
+### Web pages
+
+Compose has no web view; Kompoz has KevinnZou's compose-webview-multiplatform, the one Compose apps use. A state says what to show and how loading goes, a navigator moves it:
+
+```kotlin
+@Kompozable
+fun Browser() {
+    val state = rememberWebViewState("https://kotlinlang.org")
+    val navigator = rememberWebViewNavigator()
+    Column {
+        val loadingState = state.loadingState
+        if (loadingState is LoadingState.Loading) {
+            LinearProgressIndicator(progress = { loadingState.progress }, modifier = Modifier.fillMaxWidth())
+        }
+        Text(state.pageTitle ?: "")
+        Button(onClick = { navigator.navigateBack() }, enabled = navigator.canGoBack) { Text("Back") }
+        WebView(state = state, navigator = navigator, modifier = Modifier.fillMaxSize())
+    }
+}
+```
+
+`rememberWebViewStateWithHTMLData` shows HTML of your own (`baseUrl` for its links), `rememberWebViewStateWithHTMLFile` a file of your assets; setting `state.content` loads something else, and a new URL given to `rememberWebViewState` does too. The state has the `lastLoadedUrl`, the `pageTitle`, `loadingState` (`Initializing`, `Loading` with its `progress`, `Finished`), `isLoading` and the `errorsForCurrentRequest`. The navigator goes back and forward (`canGoBack`, `canGoForward`), reloads, stops, loads a URL (with headers), HTML, a file or a POST, and runs JavaScript (`evaluateJavaScript(script) { result -> }`, the result as JSON); what it is asked before a WebView uses it waits for one. `state.webSettings` (or `extraSettings = { … }`): JavaScript, the user agent, the zoom level, file URLs' access, the background color. The system's back goes back in the page while it can (`captureBackPresses`); `onCreated` and `onDispose` come with the page's engine.
+
+The page is drawn as anything else here (clipped, turned, drawn over), and takes the mouse, the wheel and the keys while it has the focus (a press gives it the focus). The engine is the platform's: on Linux WPE WebKit, when Kompoz is built with it (`KOMPOZ_WITH_WPE`, on by default when `wpe-webkit-2.0` is installed). Where there is none yet, the WebView says so where the page would be.
+
 ## Other components
 
 Badges (`BadgedBox`, `Badge`), dividers (`HorizontalDivider`, `VerticalDivider`), carousels (see [Lists and grids](lists.md#carousels)), pull to refresh, swipe to dismiss (`SwipeToDismissBox`), floating toolbars, and more. The [API page](api.md) has the complete list.

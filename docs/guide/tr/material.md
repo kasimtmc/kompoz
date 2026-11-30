@@ -437,6 +437,31 @@ fun PickColor(onPicked: (Color) -> Unit) {
 
 Dokunmak dokunulan yeri seçer, sürüklemek parmağı izler (`onStart`, `onFinish`); `onColorPickingFinished` parmak kalkınca rengi alır, `onColorChanged` her değişikliği (`ColorEnvelope`'u: renk, `hexCode`'u ve kullanıcının dokunarak ya da sürükleyerek seçip seçmediği), denetleyicinin `debounceDuration`'ıyla seyreltilmiş olarak. `HueSlider`, `SaturationSlider`, `BrightnessSlider` ve `AlphaSlider` rengin kendi kısmını ayarlar (yatay ya da `orientation = SliderOrientation.Vertical`); `ImageColorPicker(paletteImageBitmap = …)` bir görselin piksellerinden seçer. Koddan: `selectByColor`, `selectByHsv`, `setHue`, `setBrightness`, `setAlpha`; `wheelColor`, `wheelRadius` ya da bir `wheelImageBitmap` seçiciyi değiştirir, `enabled = false` onu durdurur.
 
+### Web sayfaları
+
+Compose'da web görünümü yok; Kompoz'da Compose uygulamalarının kullandığı KevinnZou'nun compose-webview-multiplatform'u var. Bir durum neyin gösterileceğini ve yüklemenin nasıl gittiğini söyler, bir gezgin onu yönetir:
+
+```kotlin
+@Kompozable
+fun Browser() {
+    val state = rememberWebViewState("https://kotlinlang.org")
+    val navigator = rememberWebViewNavigator()
+    Column {
+        val loadingState = state.loadingState
+        if (loadingState is LoadingState.Loading) {
+            LinearProgressIndicator(progress = { loadingState.progress }, modifier = Modifier.fillMaxWidth())
+        }
+        Text(state.pageTitle ?: "")
+        Button(onClick = { navigator.navigateBack() }, enabled = navigator.canGoBack) { Text("Geri") }
+        WebView(state = state, navigator = navigator, modifier = Modifier.fillMaxSize())
+    }
+}
+```
+
+`rememberWebViewStateWithHTMLData` kendi HTML'inizi gösterir (bağlantıları için `baseUrl`), `rememberWebViewStateWithHTMLFile` varlıklarınızdan bir dosyayı; `state.content`'i değiştirmek başka bir şey yükler, `rememberWebViewState`'e verilen yeni bir URL de. Durumda `lastLoadedUrl`, `pageTitle`, `loadingState` (`Initializing`, `progress`'iyle `Loading`, `Finished`), `isLoading` ve `errorsForCurrentRequest` var. Gezgin geri ve ileri gider (`canGoBack`, `canGoForward`), yeniden yükler, durdurur, bir URL (başlıklarıyla), HTML, bir dosya ya da bir POST yükler ve JavaScript çalıştırır (`evaluateJavaScript(script) { result -> }`, sonuç JSON olarak); bir WebView onu kullanmadan önce istenenler birini bekler. `state.webSettings` (ya da `extraSettings = { … }`): JavaScript, kullanıcı aracısı, yakınlaştırma düzeyi, dosya URL'lerinin erişimi, arka plan rengi. Sistemin geri hareketi, gidebildiği sürece sayfada geri gider (`captureBackPresses`); `onCreated` ve `onDispose` sayfanın motoruyla gelir.
+
+Sayfa buradaki her şey gibi çizilir (kırpılır, döndürülür, üstüne çizilir); odak ondayken fareyi, tekerleği ve tuşları alır (bir basış ona odağı verir). Motor platformunkidir: Linux'ta, Kompoz onunla derlenmişse WPE WebKit (`KOMPOZ_WITH_WPE`, `wpe-webkit-2.0` kuruluysa varsayılan olarak açık). Henüz olmayan yerlerde WebView, sayfanın duracağı yerde bunu söyler.
+
 ## Diğer bileşenler
 
 Rozetler (`BadgedBox`, `Badge`), ayırıcılar (`HorizontalDivider`, `VerticalDivider`), carousel'ler (bkz. [Listeler ve ızgaralar](lists.md#carouseller)), çekip yenileme, kaydırarak kapatma (`SwipeToDismissBox`), yüzen araç çubukları ve daha fazlası. Tam listesi [API sayfasında](api.md).

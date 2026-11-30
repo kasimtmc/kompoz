@@ -4,6 +4,10 @@
 
 ## Yayımlanmadı
 
+- **Web sayfaları**: KevinnZou'nun compose-webview-multiplatform API'siyle `WebView`, Linux'ta WPE WebKit üzerinden
+  (onunla derlenmişse): `rememberWebViewState` (bir URL, HTML, bir dosya), `rememberWebViewNavigator` (geri, ileri,
+  yeniden yükleme, durdurma, yükleme, JavaScript), durum olarak başlık, URL, ilerleme ve hatalar, ayarlar; sayfa
+  diğer içerik gibi çizilir, fareyi, tekerleği ve tuşları alır. Başka yerlerde şimdilik sayfaların gösterilemediğini söyler.
 - **kompozc**: parametre almayan lambdalarda Kotlin'deki gibi `it`: `items(3) { … }` içindeki
   `content = { Text("$it") }` öğenin `it`'ini okur (parametre almayan bir yuvanın kendi `it`'i yoktur), oradaki bir
   `onClick` ya da `LaunchedEffect` bloğu da öyle; parametre almayan birinin içindeki lambdaların (`forEach`'inki,

@@ -45,6 +45,7 @@ Strings Strings::turkish() {
             .information = "Bilgi",
             .warning = "Uyarı",
             .error = "Hata",
+            .webViewUnavailable = "Web sayfaları burada gösterilemiyor",
             .step = "Adım",
             .stepNotCompleted = "Tamamlanmadı",
             .stepCurrent = "Şimdiki adım",
