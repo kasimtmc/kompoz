@@ -31,9 +31,11 @@ fetch() {  # name version url sha256
     echo "$sha  $file" | sha256sum -c --quiet - || { echo "$name: checksum mismatch" >&2; rm -f "$file"; exit 1; }
     rm -rf "${dest:?}/$name"
     mkdir -p "$dest/$name"
-    # -m (-DD): fresh file times, so incremental builds (and precompiled headers) see the new sources.
+    # -m (touch): fresh file times, so incremental builds (and precompiled headers) see the new sources.
     case "$file" in
-        *.nupkg) unzip -q -DD "$file" -d "$dest/$name" ;;  # (a NuGet package: a zip, its files at the top)
+        *.nupkg)  # (a NuGet package: a zip, its files at the top)
+            unzip -q "$file" -d "$dest/$name"
+            find "$dest/$name" -type f -exec touch {} + ;;
         *) tar -xmf "$file" -C "$dest/$name" --strip-components=1 ;;
     esac
     for p in "${patches[@]}"; do
