@@ -100,8 +100,9 @@ jobs:
             -DKOMPOZ_WITH_JPEG=ON -DKOMPOZ_WITH_WEBP=ON -DKOMPOZ_WITH_CURL=ON -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" \
             -DKOMPOZ_BUILD_EXAMPLES=${{ matrix.examples || 'ON' }}
       - name: Build
-        # (tests/kompoz_tests.cpp alone, after the library: GCC's sanitized compile of it peaks near 14 GB, and the
-        # runner has 16; beside another heavy object it ran the runner out of memory, "lost communication")
+        # (kompoz_tests' files one at a time, after the library: GCC's sanitized compile of a heavy one beside
+        # another ran the 16 GB runner out of memory, "lost communication"; when they were one file it outgrew the
+        # runner alone, so they are two: tests/kompoz_tests.cpp and tests/kompoz_tests_more.cpp)
         run: |
           cmake --build build -j ${{ matrix.jobs }} --target kompoz_core
           cmake --build build -j 1 --target kompoz_tests

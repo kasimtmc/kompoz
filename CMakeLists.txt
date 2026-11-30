@@ -171,7 +171,7 @@ include(cmake/Kompozable.cmake)
 
 if(KOMPOZ_BUILD_TESTS)
     enable_testing()
-    add_executable(kompoz_tests tests/kompoz_tests.cpp)
+    add_executable(kompoz_tests tests/kompoz_tests.cpp tests/kompoz_tests_more.cpp)
     target_link_libraries(kompoz_tests PRIVATE kompoz_core)
     add_test(NAME kompoz_tests COMMAND kompoz_tests)
     if(TARGET kompozc)
