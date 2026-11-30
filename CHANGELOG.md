@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **WebView's saved state**: `rememberSaveableWebViewState` (the library's saver: title, URL, the engine's session,
+  scroll), `state.viewState` and `scrollOffset`; a WebView that goes and comes back shows its page again. On Linux
+  WebKit's session state, the scroll as the page reports it.
 - **WebView's bridges**: the JS bridge (`rememberWebViewJsBridge`, `IJsMessageHandler` objects, `processParams` and
   `dataToJsonString` for `@Serializable` classes), `ConsoleBridge`, the cookies (`state.cookieManager`, suspending),
   `RequestInterceptor` (Allow, Reject, Modify), each platform's settings and `logSeverity`; on Linux through WebKit's

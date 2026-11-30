@@ -6900,6 +6900,13 @@ struct FakeWebEngine final : detail::WebEngine {
     void setJsBridge(const std::string& name) override { log->push_back("bridge " + name); }
     void setConsoleCapture(bool capture) override { log->push_back(capture ? "console on" : "console off"); }
     void setIntercepting(bool intercepting) override { log->push_back(intercepting ? "intercept on" : "intercept off"); }
+    std::optional<std::vector<uint8_t>> session;
+    std::pair<int, int> scrolled{0, 0};
+    std::optional<std::vector<uint8_t>> saveState() override { return session; }
+    std::pair<int, int> scrollOffset() override { return scrolled; }
+    void restoreState(const std::vector<uint8_t>& saved, std::pair<int, int> scroll) override {
+        log->push_back("restore " + std::to_string(saved.size()) + " bytes at " + std::to_string(scroll.first) + "," + std::to_string(scroll.second));
+    }
 };
 
 // A message's params (a @Serializable class's: its fields by name).
@@ -7167,6 +7174,77 @@ TEST(web_view_cookies_in_a_coroutine) {
     rule.waitForIdle();
     CHECK((*seen == std::vector<std::string>{"a=1; Domain=kotlinlang.org; Expires=Sat, 09 Feb 2030 10:36:18 GMT", "b=2; Secure", "0", "0"}));
     detail::setWebCookieStore(nullptr);
+}
+
+TEST(web_view_saveable_state_shows_its_page_again) {
+    std::vector<std::string> log;
+    FakeWebEngine* engine = nullptr;
+    detail::setWebEngineFactory([&](detail::WebEngine::Events events, std::function<void(std::function<void()>)> post) {
+        auto e = std::make_unique<FakeWebEngine>(&log, std::move(events), std::move(post));
+        engine = e.get();
+        return e;
+    });
+    struct Run {
+        MutableState<bool> made = mutableStateOf(false), shown = mutableStateOf(true);
+        std::optional<WebViewState> state;
+        std::optional<WebViewNavigator> navigator;
+    };
+    auto app = [&](Run& r) {
+        return [&] {
+            if (!r.made.get()) return;  // (made after the state came back, as on Android)
+            r.state = rememberSaveableWebViewState("https://kotlinlang.org");
+            r.navigator = rememberWebViewNavigator();
+            if (r.shown.get()) WebView(*r.state, Modifier().size(200, 100), kompoz::arg::navigator = *r.navigator);
+        };
+    };
+    std::vector<uint8_t> bytes;
+    {
+        Run r;
+        KompozTestRule rule(app(r), {400, 800});
+        r.made.set(true);
+        rule.waitForIdle();
+        // NavigatorOnly: nothing loads but what the navigator is told.
+        CHECK(!r.state->viewState() && std::find_if(log.begin(), log.end(), [](auto& l) { return l.starts_with("url "); }) == log.end());
+        r.navigator->loadUrl("https://kotlinlang.org");
+        engine->events.titleChanged("Kotlin");
+        engine->events.urlChanged("https://kotlinlang.org/");
+        engine->session = std::vector<uint8_t>{1, 2, 3, 4};
+        engine->scrolled = {0, 40};
+        rule.waitForIdle();
+        // Saved as the library's saver saves it: its WebView's session now, the scroll, the title and URL.
+        bytes = rule.host().saveState();
+        auto saved = SavedValue::decode(bytes);
+        bool found = false;
+        if (const SavedValue::Map* composition = saved ? (*saved)["composition"].map() : nullptr)
+            for (const auto& [key, value] : *composition)
+                if (value["bundle"].string()) {
+                    found = *value["bundle"].string() == "AQIDBA==" && value["pagetitle"].string() && *value["pagetitle"].string() == "Kotlin" &&
+                            *value["lastloaded"].string() == "https://kotlinlang.org/" && value["scrollOffset"].list() &&
+                            (*value["scrollOffset"].list())[1].integer() == 40;
+                }
+        CHECK(found);
+    }
+    // The app made again: the WebView shows the session again (its scroll with it), the title and URL back.
+    log.clear();
+    Run r;
+    KompozTestRule rule(app(r), {400, 800});
+    rule.host().restoreState(bytes);
+    r.made.set(true);
+    rule.waitForIdle();
+    CHECK(std::find(log.begin(), log.end(), "restore 4 bytes at 0,40") != log.end());
+    CHECK(r.state->pageTitle() == std::optional<std::string>("Kotlin") && r.state->lastLoadedUrl() == std::optional<std::string>("https://kotlinlang.org/"));
+    CHECK(r.state->viewState() && r.state->viewState()->data == std::vector<uint8_t>({1, 2, 3, 4}));
+    // Hidden and shown again: what its WebView was when it went.
+    engine->session = std::vector<uint8_t>{9, 9};
+    engine->scrolled = {5, 6};
+    r.shown.set(false);
+    rule.waitForIdle();
+    CHECK((r.state->viewState()->data == std::vector<uint8_t>({9, 9}) && r.state->scrollOffset() == std::pair<int, int>(5, 6)));
+    log.clear();
+    r.shown.set(true);
+    rule.waitForIdle();
+    CHECK(std::find(log.begin(), log.end(), "restore 2 bytes at 5,6") != log.end());
+    detail::setWebEngineFactory({});
 }
 
 TEST(web_view_without_an_engine_says_pages_cant_be_shown) {

@@ -26,6 +26,9 @@ struct WebViewData {
     MutableState<std::optional<std::string>> pageTitle{std::nullopt};
     MutableState<std::vector<WebViewError>> errors{std::vector<WebViewError>{}};
     WebSettings settings;
+    std::optional<WebViewBundle> viewState;
+    std::pair<int, int> scroll{0, 0};
+    WebEngine* engine = nullptr;  // its WebView's now (what is saved is that one's)
 };
 
 } // namespace detail
@@ -38,6 +41,63 @@ LoadingState WebViewState::loadingState() const { return data_->loadingState.get
 std::optional<std::string> WebViewState::pageTitle() const { return data_->pageTitle.get(); }
 std::vector<WebViewError> WebViewState::errorsForCurrentRequest() const { return data_->errors.get(); }
 WebSettings& WebViewState::webSettings() const { return data_->settings; }
+std::optional<WebViewBundle> WebViewState::viewState() const { return data_->viewState; }
+std::pair<int, int> WebViewState::scrollOffset() const { return data_->scroll; }
+
+namespace {
+// A saved session as text (a saved value has no bytes).
+std::string base64(const std::vector<uint8_t>& bytes) {
+    static const char* digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        uint32_t n = uint32_t(bytes[i]) << 16 | (i + 1 < bytes.size() ? uint32_t(bytes[i + 1]) << 8 : 0) | (i + 2 < bytes.size() ? bytes[i + 2] : 0);
+        out += digits[n >> 18 & 63];
+        out += digits[n >> 12 & 63];
+        out += i + 1 < bytes.size() ? digits[n >> 6 & 63] : '=';
+        out += i + 2 < bytes.size() ? digits[n & 63] : '=';
+    }
+    return out;
+}
+std::vector<uint8_t> unbase64(const std::string& text) {
+    std::vector<uint8_t> out;
+    uint32_t n = 0;
+    int bits = 0;
+    for (char c : text) {
+        int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (v < 0) continue;
+        n = n << 6 | uint32_t(v);
+        if ((bits += 6) >= 8) out.push_back(uint8_t(n >> (bits -= 8)));
+    }
+    return out;
+}
+} // namespace
+
+SavedValue Saver<WebViewState>::save(const WebViewState& state) {
+    const auto& d = *state.data_;
+    std::optional<WebViewBundle> bundle = d.viewState;
+    std::pair<int, int> scroll = d.scroll;
+    if (d.engine) {  // (its WebView's, as it is now)
+        if (auto session = d.engine->saveState()) bundle = WebViewBundle{std::move(*session)};
+        scroll = d.engine->scrollOffset();
+    }
+    SavedValue::Map m;
+    if (auto title = d.pageTitle.peek()) m["pagetitle"] = *title;
+    if (auto url = d.lastLoadedUrl.peek()) m["lastloaded"] = *url;
+    if (bundle) m["bundle"] = base64(bundle->data);
+    m["scrollOffset"] = SavedValue::List{scroll.first, scroll.second};
+    return m;
+}
+std::optional<WebViewState> Saver<WebViewState>::restore(const SavedValue& saved) {
+    if (!saved.map()) return std::nullopt;
+    WebViewState state{WebContent::NavigatorOnly{}};
+    auto& d = *state.data_;
+    if (auto* title = saved["pagetitle"].string()) d.pageTitle.set(*title);
+    if (auto* url = saved["lastloaded"].string()) d.lastLoadedUrl.set(*url);
+    if (auto* bundle = saved["bundle"].string()) d.viewState = WebViewBundle{unbase64(*bundle)};
+    if (auto* scroll = saved["scrollOffset"].list(); scroll && scroll->size() == 2)
+        d.scroll = {int((*scroll)[0].integer().value_or(0)), int((*scroll)[1].integer().value_or(0))};
+    return state;
+}
 
 namespace {
 // The state remembered, its content set to what it is given each time (compose-webview-multiplatform's
@@ -62,6 +122,9 @@ WebViewState rememberWebViewStateWithHTMLData(std::string data, std::optional<st
 }
 WebViewState rememberWebViewStateWithHTMLFile(std::string fileName, WebViewFileReadType readType, CallSite site) {
     return rememberWithContent(WebContent::File{std::move(fileName), readType}, {}, site);
+}
+WebViewState rememberSaveableWebViewState(std::string, std::map<std::string, std::string>, CallSite site) {
+    return rememberSaveable([] { return WebViewState(WebContent::NavigatorOnly{}); }, site);
 }
 
 // ---- The navigator ------------------------------------------------------------------------
@@ -456,6 +519,7 @@ struct EngineHolder {
     std::optional<WebViewNavigator> navigator;
     std::optional<WebViewJsBridge> bridge;
     std::optional<ConsoleBridge> console;
+    std::shared_ptr<WebViewData> state;  // the state it shows (its engine's)
     std::string bridgeName;  // what the engine was told
     bool capturing = false, intercepting = false;
     float density = 1;
@@ -464,6 +528,11 @@ struct EngineHolder {
     bool focused = false;
     ~EngineHolder() { detach(); }
     void detach() {
+        if (state && state->engine == engine.get() && engine) {  // (what it was, kept in the state for the next WebView)
+            if (auto session = engine->saveState()) state->viewState = WebViewBundle{std::move(*session)};
+            state->scroll = engine->scrollOffset();
+            state->engine = nullptr;
+        }
         if (navigator && navigator->data_->engine == engine.get()) navigator->data_->engine = nullptr;
         if (bridge && bridge->data_->engine == engine.get()) bridge->data_->engine = nullptr;
     }
@@ -618,6 +687,11 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
     }
     // The JS bridge, the console, the interceptor: told to the engine before it loads anything.
     if (engine) {
+        if (holder->state != state.data_) {
+            if (holder->state && holder->state->engine == engine) holder->state->engine = nullptr;
+            holder->state = state.data_;
+            holder->state->engine = engine;
+        }
         if (holder->bridge != options.webViewJsBridge) {
             if (holder->bridge && holder->bridge->data_->engine == engine) holder->bridge->data_->engine = nullptr;
             holder->bridge = options.webViewJsBridge;
@@ -654,8 +728,10 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
     }
     WebContent content = state.content();
     if (!holder->loaded || *holder->loaded != content) {
+        bool first = !holder->loaded;
         holder->loaded = content;
         if (!std::holds_alternative<WebContent::NavigatorOnly>(content.kompoz_value)) engine->load(content);
+        else if (first && state.data_->viewState) engine->restoreState(state.data_->viewState->data, state.data_->scroll);  // (shown again)
     }
     // What the navigator was asked before it had this engine, now (after what the state shows).
     auto waiting = std::exchange(navigator.data_->waiting, {});

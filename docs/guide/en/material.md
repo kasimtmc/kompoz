@@ -493,6 +493,22 @@ fun BridgedPage() {
 
 The navigator's `requestInterceptor` is asked of the main frame's pages before they show (on Linux as each one's response comes): `Allow`, `Reject`, or `Modify(request)` to load another request instead. A `ConsoleBridge` hears the page's `console.log`, `info`, `warn`, `error` and `debug` (and its uncaught errors) as JSON: the level, the content, the file and line. `state.cookieManager` sets, reads and removes the WebViews' cookies (`Cookie(name, value, domain, path, expiresDate, …)`), its calls suspending in a coroutine: `state.cookieManager.getCookies("https://kotlinlang.org")`. `webSettings.logSeverity` sets what the WebView logs; each platform's settings are in `androidWebSettings`, `desktopWebSettings` (on Linux `disablePopupWindows`: a popup's page opens in the WebView itself; otherwise popups don't open), `iOSWebSettings` and `wasmJSWebSettings`.
 
+`rememberSaveableWebViewState` keeps the page with the app's saved state (Android ends apps in the background): the WebView's history, page and scroll, its title and URL, shown again by the next WebView. It shows nothing of its own, so the page is loaded through the navigator when there is nothing saved:
+
+```kotlin
+@Kompozable
+fun SavedBrowser() {
+    val state = rememberSaveableWebViewState("https://kotlinlang.org")
+    val navigator = rememberWebViewNavigator()
+    LaunchedEffect(navigator) {
+        if (state.viewState == null) navigator.loadUrl("https://kotlinlang.org")
+    }
+    WebView(state = state, navigator = navigator, modifier = Modifier.fillMaxSize())
+}
+```
+
+A WebView that goes and comes back (a tab, a screen of the back stack) shows its page again the same way: `state.viewState` and `state.scrollOffset` are what it was when it went.
+
 ## Other components
 
 Badges (`BadgedBox`, `Badge`), dividers (`HorizontalDivider`, `VerticalDivider`), carousels (see [Lists and grids](lists.md#carousels)), pull to refresh, swipe to dismiss (`SwipeToDismissBox`), floating toolbars, and more. The [API page](api.md) has the complete list.

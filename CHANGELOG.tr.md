@@ -4,6 +4,9 @@
 
 ## Yayımlanmadı
 
+- **WebView'un saklanan durumu**: `rememberSaveableWebViewState` (kütüphanenin saklayıcısı: başlık, URL, motorun
+  oturumu, kaydırma), `state.viewState` ve `scrollOffset`; gidip geri gelen bir WebView sayfasını yeniden gösterir.
+  Linux'ta WebKit'in oturum durumu, kaydırma sayfanın bildirdiği gibi.
 - **WebView köprüleri**: JS köprüsü (`rememberWebViewJsBridge`, `IJsMessageHandler` nesneleri, `@Serializable` sınıflar
   için `processParams` ve `dataToJsonString`), `ConsoleBridge`, çerezler (`state.cookieManager`, askıya alınan),
   `RequestInterceptor` (Allow, Reject, Modify), her platformun ayarları ve `logSeverity`; Linux'ta WebKit'in ileti

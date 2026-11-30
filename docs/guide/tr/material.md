@@ -493,6 +493,22 @@ fun BridgedPage() {
 
 Gezginin `requestInterceptor`'ı ana çerçevenin sayfaları gösterilmeden önce sorulur (Linux'ta her birinin yanıtı gelirken): `Allow`, `Reject` ya da yerine başka bir istek yüklemek için `Modify(request)`. Bir `ConsoleBridge`, sayfanın `console.log`, `info`, `warn`, `error` ve `debug` iletilerini (ve yakalanmamış hatalarını) JSON olarak duyar: düzey, içerik, dosya ve satır. `state.cookieManager` WebView'ların çerezlerini ayarlar, okur ve siler (`Cookie(name, value, domain, path, expiresDate, …)`); çağrıları bir eşyordamda askıya alınır: `state.cookieManager.getCookies("https://kotlinlang.org")`. `webSettings.logSeverity` WebView'un ne kadar günlük yazacağını belirler; her platformun ayarları `androidWebSettings`, `desktopWebSettings` (Linux'ta `disablePopupWindows`: açılır pencerenin sayfası WebView'un kendisinde açılır; yoksa açılır pencereler açılmaz), `iOSWebSettings` ve `wasmJSWebSettings` içindedir.
 
+`rememberSaveableWebViewState` sayfayı uygulamanın kaydedilen durumuyla saklar (Android arka plandaki uygulamaları kapatır): WebView'un geçmişi, sayfası ve kaydırması, başlığı ve URL'si, bir sonraki WebView'da yeniden gösterilir. Kendi başına bir şey göstermez; kaydedilmiş bir şey yoksa sayfa gezginle yüklenir:
+
+```kotlin
+@Kompozable
+fun SavedBrowser() {
+    val state = rememberSaveableWebViewState("https://kotlinlang.org")
+    val navigator = rememberWebViewNavigator()
+    LaunchedEffect(navigator) {
+        if (state.viewState == null) navigator.loadUrl("https://kotlinlang.org")
+    }
+    WebView(state = state, navigator = navigator, modifier = Modifier.fillMaxSize())
+}
+```
+
+Gidip geri gelen bir WebView (bir sekme, geri yığınındaki bir ekran) sayfasını aynı biçimde yeniden gösterir: `state.viewState` ve `state.scrollOffset` gittiği andaki hâlidir.
+
 ## Diğer bileşenler
 
 Rozetler (`BadgedBox`, `Badge`), ayırıcılar (`HorizontalDivider`, `VerticalDivider`), carousel'ler (bkz. [Listeler ve ızgaralar](lists.md#carouseller)), çekip yenileme, kaydırarak kapatma (`SwipeToDismissBox`), yüzen araç çubukları ve daha fazlası. Tam listesi [API sayfasında](api.md).

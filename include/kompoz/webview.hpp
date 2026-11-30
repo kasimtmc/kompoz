@@ -230,6 +230,13 @@ namespace detail {
 struct WebViewData;
 }
 
+// A WebView's saved state (compose-webview-multiplatform's WebViewBundle): its engine's session
+// (the history, the page), as the engine writes it.
+struct WebViewBundle {
+    std::vector<uint8_t> data;
+    friend bool operator==(const WebViewBundle&, const WebViewBundle&) = default;
+};
+
 // A WebView's state (compose-webview-multiplatform's WebViewState): what it should show (setting
 // content loads it), and what it shows: the last URL, the title, how loading goes, the errors of
 // the current load (observed); its settings. Copies share it.
@@ -245,8 +252,18 @@ public:
     std::vector<WebViewError> errorsForCurrentRequest() const;
     WebSettings& webSettings() const;
     CookieManager cookieManager() const { return {}; }
+    // What its WebView was when it went (or when the state was saved: rememberSaveableWebViewState),
+    // shown again by the next WebView of a NavigatorOnly state; the page's scroll then, in px.
+    std::optional<WebViewBundle> viewState() const;
+    std::pair<int, int> scrollOffset() const;
     friend bool operator==(const WebViewState& a, const WebViewState& b) { return a.data_ == b.data_; }
     std::shared_ptr<detail::WebViewData> data_;
+};
+// (written out as the library's saver writes it: pagetitle, lastloaded, bundle, scrollOffset)
+template <>
+struct Saver<WebViewState> {
+    static SavedValue save(const WebViewState& state);
+    static std::optional<WebViewState> restore(const SavedValue& saved);
 };
 
 WebViewState rememberWebViewState(std::string url, std::map<std::string, std::string> additionalHttpHeaders = {},
@@ -256,6 +273,12 @@ WebViewState rememberWebViewStateWithHTMLData(std::string data, std::optional<st
                                               CallSite site = CallSite::current());
 WebViewState rememberWebViewStateWithHTMLFile(std::string fileName, WebViewFileReadType readType = WebViewFileReadType::ASSET_RESOURCES,
                                               CallSite site = CallSite::current());
+// A state saved with the app's (compose-webview-multiplatform's rememberSaveableWebViewState): its
+// WebView's history, page and scroll, the title and URL. It shows nothing of its own (NavigatorOnly:
+// `if (state.viewState == null) navigator.loadUrl(url)`); `url` and the headers are the library's
+// signature's.
+WebViewState rememberSaveableWebViewState(std::string url, std::map<std::string, std::string> additionalHttpHeaders = {},
+                                          CallSite site = CallSite::current());
 // By name: rememberWebViewState(url, extraSettings = { … }), rememberWebViewStateWithHTMLData(data = …, baseUrl = …).
 template <class... A>
     requires(detail::anyNamedArgument<A...>)
@@ -268,6 +291,16 @@ WebViewState rememberWebViewState(A&&... args) {
     P::template set<n::AdditionalHttpHeaders>(headers, args...);
     P::template set<n::ExtraSettings>(extraSettings, args...);
     return rememberWebViewState(std::string(P::template arg<n::Url>(args...)), std::move(headers), std::move(extraSettings));
+}
+template <class... A>
+    requires(detail::anyNamedArgument<A...>)
+WebViewState rememberSaveableWebViewState(A&&... args) {
+    namespace n = detail::names;
+    using P = detail::Params<n::Url, n::AdditionalHttpHeaders>;
+    static_assert(P::check<A...>());
+    std::map<std::string, std::string> headers;
+    P::template set<n::AdditionalHttpHeaders>(headers, args...);
+    return rememberSaveableWebViewState(std::string(P::template arg<n::Url>(args...)), std::move(headers));
 }
 template <class... A>
     requires(detail::anyNamedArgument<A...>)
@@ -551,6 +584,12 @@ struct WebEngine {
     virtual void setJsBridge(const std::string& name) { (void)name; }
     virtual void setConsoleCapture(bool capture) { (void)capture; }
     virtual void setIntercepting(bool intercepting) { (void)intercepting; }
+    // Its session now (none yet: nothing shown), the page's scroll in px; a saved one shown again.
+    virtual std::optional<std::vector<uint8_t>> saveState() { return std::nullopt; }
+    virtual std::pair<int, int> scrollOffset() { return {0, 0}; }
+    virtual void restoreState(const std::vector<uint8_t>& session, std::pair<int, int> scroll) {
+        (void)session, (void)scroll;
+    }
 };
 // The platform's engine maker (set by the platform layer as it starts: Linux's WPE WebKit when built
 // with it; a test's own): none set, the WebView says pages can't be shown. `post` runs a call on the

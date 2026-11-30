@@ -347,6 +347,17 @@ public:
     void key(const KeyEvent& event) override {
         onWeb([event](Shared& s) { s.key(event); });
     }
+    std::optional<std::vector<uint8_t>> saveState() override {
+        std::lock_guard lock(shared_->stateMutex);
+        return shared_->session;
+    }
+    std::pair<int, int> scrollOffset() override {
+        std::lock_guard lock(shared_->stateMutex);
+        return shared_->scroll;
+    }
+    void restoreState(const std::vector<uint8_t>& session, std::pair<int, int> scroll) override {
+        onWeb([session, scroll](Shared& s) { s.restore(session, scroll); });
+    }
     void setJsBridge(const std::string& name) override {
         onWeb([name](Shared& s) { s.setBridge(name); });
     }
@@ -380,7 +391,13 @@ private:
         WebKitUserScript* consoleScript = nullptr;
         bool bridgeHandler = false, consoleHandler = false;
         bool intercepting = false;
-        std::set<std::string> redirects;  // the main frame's navigations that were redirects, until its response
+        std::set<std::string> redirects;
+        // Its session (serialized as the page loads and the history changes) and the page's scroll,
+        // for the UI thread to save at once.
+        std::mutex stateMutex;
+        std::optional<std::vector<uint8_t>> session;
+        std::pair<int, int> scroll{0, 0};
+        std::optional<std::pair<int, int>> scrollBack;  // a restored page's, once it has loaded  // the main frame's navigations that were redirects, until its response
         bool popupsHere = false;  // DesktopWebSettings.disablePopupWindows: a popup's page loads in the WebView itself
 
         WPEView* view() const { return webkit_web_view_get_wpe_view(web); }
@@ -400,6 +417,17 @@ private:
             kview->onFrame = &onFrame;
             connectSignal(web, "load-changed", reinterpret_cast<GCallback>(+[](WebKitWebView* web, WebKitLoadEvent event, gpointer data) {
                 auto* s = static_cast<Shared*>(data);
+                if (event == WEBKIT_LOAD_COMMITTED) {
+                    std::lock_guard lock(s->stateMutex);
+                    s->scroll = {0, 0};  // (a new page, at its top)
+                }
+                if (event == WEBKIT_LOAD_FINISHED) {
+                    s->keepSession();
+                    if (auto back = std::exchange(s->scrollBack, std::nullopt)) {
+                        std::string js = "window.scrollTo(" + std::to_string(back->first) + ", " + std::to_string(back->second) + ")";
+                        webkit_web_view_evaluate_javascript(web, js.c_str(), -1, nullptr, nullptr, nullptr, nullptr, nullptr);
+                    }
+                }
                 if (event == WEBKIT_LOAD_FINISHED) s->toUi([](Events& e) { if (e.loading) e.loading(LoadingState::Finished{}); });
                 else {
                     float progress = float(webkit_web_view_get_estimated_load_progress(web));
@@ -434,9 +462,35 @@ private:
                               return static_cast<Shared*>(data)->decide(web, decision, type);
                           }),
                           this);
+            // The page's scroll, told as it changes (once a frame at most).
+            WebKitUserContentManager* manager = webkit_web_view_get_user_content_manager(web);
+            webkit_user_content_manager_register_script_message_handler(manager, "kompozScroll", nullptr);
+            connectSignal(manager, "script-message-received::kompozScroll", reinterpret_cast<GCallback>(+[](WebKitUserContentManager*, JSCValue* value, gpointer data) {
+                auto* s = static_cast<Shared*>(data);
+                JSCValue* x = jsc_value_object_get_property(value, "x");
+                JSCValue* y = jsc_value_object_get_property(value, "y");
+                std::lock_guard lock(s->stateMutex);
+                s->scroll = {jsc_value_to_int32(x), jsc_value_to_int32(y)};
+                g_object_unref(x);
+                g_object_unref(y);
+            }), this);
+            WebKitUserScript* scrollScript = webkit_user_script_new(R"((function () {
+    var pending = false;
+    window.addEventListener('scroll', function () {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(function () {
+            pending = false;
+            window.webkit.messageHandlers.kompozScroll.postMessage({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) });
+        });
+    }, { passive: true });
+})();)", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
+            webkit_user_content_manager_add_script(manager, scrollScript);
+            webkit_user_script_unref(scrollScript);
             connectSignal(webkit_web_view_get_back_forward_list(web), "changed",
                              reinterpret_cast<GCallback>(+[](WebKitBackForwardList*, WebKitBackForwardListItem*, GList*, gpointer data) {
                                  auto* s = static_cast<Shared*>(data);
+                                 s->keepSession();
                                  bool back = webkit_web_view_can_go_back(s->web), forward = webkit_web_view_can_go_forward(s->web);
                                  s->toUi([back, forward](Events& e) { if (e.historyChanged) e.historyChanged(back, forward); });
                              }),
@@ -643,6 +697,32 @@ private:
                 else decided(true);
             });
             return TRUE;
+        }
+
+        // Its session as WebKit serializes it, kept for saving.
+        void keepSession() {
+            if (!webkit_web_view_get_uri(web)) return;
+            WebKitWebViewSessionState* state = webkit_web_view_get_session_state(web);
+            GBytes* bytes = webkit_web_view_session_state_serialize(state);
+            gsize size = 0;
+            const auto* p = static_cast<const uint8_t*>(g_bytes_get_data(bytes, &size));
+            std::vector<uint8_t> copy(p, p + size);
+            g_bytes_unref(bytes);
+            webkit_web_view_session_state_unref(state);
+            std::lock_guard lock(stateMutex);
+            session = std::move(copy);
+        }
+        // A saved session shown again: its history, its page (loaded again), its scroll once loaded.
+        void restore(const std::vector<uint8_t>& saved, std::pair<int, int> at) {
+            GBytes* bytes = g_bytes_new(saved.data(), saved.size());
+            WebKitWebViewSessionState* state = webkit_web_view_session_state_new(bytes);
+            g_bytes_unref(bytes);
+            if (!state) return;
+            webkit_web_view_restore_session_state(web, state);
+            webkit_web_view_session_state_unref(state);
+            if (at != std::pair<int, int>{0, 0}) scrollBack = at;
+            if (WebKitBackForwardListItem* item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(web)))
+                webkit_web_view_go_to_back_forward_list_item(web, item);
         }
 
         // The JS bridge: window[name] in every page (as compose-webview-multiplatform injects it),

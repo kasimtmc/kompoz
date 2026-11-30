@@ -3758,6 +3758,32 @@ TEST(web_view_js_bridge_and_cookies_as_kotlin_writes_them) {
     detail::setWebCookieStore(nullptr);
 }
 
+// A saveable state as the library's KDoc says to use one: loaded through the navigator, only when
+// there is no saved bundle to show again.
+@Kompozable
+fun SavedPage() {
+    val state = rememberSaveableWebViewState("https://kotlinlang.org")
+    val navigator = rememberWebViewNavigator()
+    LaunchedEffect(navigator) {
+        val bundle = state.viewState
+        if (bundle == null) {
+            navigator.loadUrl("https://kotlinlang.org")
+        }
+    }
+    Text("kaydırma ${state.scrollOffset.second}", modifier = Modifier.testTag("kaydırma"))
+    WebView(state = state, navigator = navigator, modifier = Modifier.fillMaxSize())
+}
+
+TEST(web_view_saveable_state_as_kotlin_writes_it) {
+    std::vector<std::string> log;
+    detail::setWebEngineFactory([&](detail::WebEngine::Events events, std::function<void(std::function<void()>)>) {
+        return std::make_unique<BrowserEngine>(&log, std::move(events));
+    });
+    KompozTestRule rule([] { SavedPage(); }, {400, 800});
+    CHECK(std::find(log.begin(), log.end(), "https://kotlinlang.org") != log.end() && rule.onNodeWithTag("kaydırma").text() == "kaydırma 0");
+    detail::setWebEngineFactory({});
+}
+
 // Input forms as Compose writes them: ContextMenuArea(items = { listOf(ContextMenuItem("…") { }) }) { }, TooltipArea(tooltip = { },
 // delayMillis =, tooltipPlacement =) { }, Modifier.onClick(matcher =, keyboardModifiers = { }) { }, an event's changes.first(),
 // transformable(state, canPan = { }), clickable(interactionSource = null, indication = null) { }, Popup(popupPositionProvider =
