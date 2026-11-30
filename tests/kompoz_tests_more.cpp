@@ -6887,10 +6887,11 @@ struct FakeWebEngine final : detail::WebEngine {
     }
     void pointer(PointerKind kind, float x, float y, int, KeyModifiers, int clicks) override {
         const char* names[] = {"press", "release", "move", "enter", "leave"};
-        if (kind == PointerKind::Press || kind == PointerKind::Release)
-            log->push_back(std::string(names[int(kind)]) + " " + std::to_string(int(std::lround(x))) + "," + std::to_string(int(std::lround(y))) + " x" +
-                           std::to_string(clicks));
+        std::string at = std::to_string(int(std::lround(x))) + "," + std::to_string(int(std::lround(y)));
+        if (kind == PointerKind::Press || kind == PointerKind::Release) log->push_back(std::string(names[int(kind)]) + " " + at + " x" + std::to_string(clicks));
+        else hovers.push_back(std::string(names[int(kind)]) + " " + at);
     }
+    std::vector<std::string> hovers;  // the mouse's moves, comings and goings
     void scroll(float, float, float, float dy, KeyModifiers) override { log->push_back("scroll " + std::to_string(int(dy))); }
     void key(const KeyEvent& e) override {
         if (e.type == KeyEventType::Unknown) log->push_back("text " + e.text);
@@ -7079,6 +7080,25 @@ TEST(web_view_draws_its_frames_and_takes_input) {
     CHECK(rule.host().keyDown(Key::Tab));
     rule.host().scroll({10, 20}, -1);
     CHECK((log == std::vector<std::string>{"text ğ", "key", "scroll 1"}));
+    // The mouse over it without a button: its moves go to the page (its links' hover, the cursor),
+    // its leaving too.
+    engine->hovers.clear();
+    rule.host().pointerMove({20, 25});
+    rule.host().pointerMove({21, 25});
+    rule.host().pointerMove({100, 100});
+    rule.waitForIdle();
+    CHECK(std::find(engine->hovers.begin(), engine->hovers.end(), "move 40,30") != engine->hovers.end());
+    CHECK(std::find(engine->hovers.begin(), engine->hovers.end(), "move 42,30") != engine->hovers.end());
+    CHECK(!engine->hovers.empty() && engine->hovers.back().starts_with("leave"));
+    // The pointer as the page asks (a link under it), back to the arrow.
+    engine->events.cursor(Cursor::Pointer);
+    rule.host().pointerMove({20, 25});
+    rule.waitForIdle();
+    CHECK(rule.host().cursor() == Cursor::Pointer);
+    engine->events.cursor(Cursor::Default);
+    rule.host().pointerMove({21, 25});
+    rule.waitForIdle();
+    CHECK(rule.host().cursor() == Cursor::Default);
     detail::setWebEngineFactory({});
 }
 

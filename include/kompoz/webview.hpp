@@ -173,6 +173,8 @@ struct WebSettings {
 
 // A cookie (compose-webview-multiplatform's Cookie): expiresDate and maxAge in seconds; one without
 // an expiry, or isSessionOnly, lasts as long as the app. toString() is its Set-Cookie line.
+#pragma push_macro("STRICT")  // (windows.h's macro: here the policy's name)
+#undef STRICT
 struct Cookie {
     enum class HTTPCookieSameSitePolicy { NONE, LAX, STRICT };
     std::string name, value;
@@ -185,6 +187,7 @@ struct Cookie {
     std::string toString() const;
     friend bool operator==(const Cookie&, const Cookie&) = default;
 };
+#pragma pop_macro("STRICT")
 
 namespace detail {
 // Runs `begin` and suspends the coroutine until the call it is given (`resume`, on the UI thread)
@@ -561,6 +564,7 @@ struct WebEngine {
         std::function<void(std::string level, std::string content, std::optional<std::string> sourceId, int lineNumber)> console;
         // A navigation to decide on (when intercepting): `decide(true)` lets it go, `decide(false)` stops it.
         std::function<void(WebRequest request, std::function<void(bool allow)> decide)> navigation;
+        std::function<void(Cursor cursor)> cursor;  // the mouse pointer's look the page asks for
         // A part of the page to show, px from its top left: the caret of the field typed in, as
         // the keyboard comes up (the scrollables around the WebView bring it into view).
         std::function<void(Rect px)> bringIntoView;
@@ -616,6 +620,23 @@ struct WebCookieStore {
 };
 void setWebCookieStore(std::shared_ptr<WebCookieStore> store);
 std::shared_ptr<WebCookieStore> webCookieStore();
+
+// The scripts an engine puts in its pages (at each document's start, and the page shown now), each
+// giving what it tells to `post`, a JavaScript function taking one argument:
+// the JS bridge as window[name] (as compose-webview-multiplatform injects it), its postMessage
+// posting the message (a JSON string);
+std::string jsBridgeScript(const std::string& name, const std::string& post);
+// the console's log, info, warn, error and debug (and uncaught errors), each posted as a JSON
+// string {level, content, sourceId, lineNumber} (read with consoleMessage);
+std::string consoleScript(const std::string& post);
+struct ConsoleMessage {
+    std::string level, content;
+    std::optional<std::string> sourceId;
+    int lineNumber = 0;
+};
+std::optional<ConsoleMessage> consoleMessage(const std::string& json);
+// the page's scroll, posted as {x, y} (px, whole) as it changes, once a frame at most.
+std::string scrollScript(const std::string& post);
 } // namespace detail
 
 inline constexpr Composable<detail::WebViewImpl> WebView;

@@ -185,7 +185,7 @@ jobs:
           update: true
           install: >-
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-vulkan-headers patch tar xz curl
+            mingw-w64-ucrt-x86_64-vulkan-headers patch tar xz curl unzip
       - uses: actions/cache@v4
         with:
           path: third_party/.downloads
@@ -227,10 +227,11 @@ jobs:
         run: |
           out=kompoz-showcase-windows-x86_64
           mkdir -p $out
-          cp build/showcase.exe $out/
+          cp build/showcase.exe build/WebView2Loader.dll $out/
           for dir in fonts licenses images vectors; do [ -d build/$dir ] && cp -r build/$dir $out/; done
           cp angle/x64-windows-release/bin/*.dll $out/
           cp angle/x64-windows-release/share/angle/copyright $out/licenses/ANGLE.txt
+          cp third_party/webview2/LICENSE.txt $out/licenses/WebView2.txt
           # ANGLE is built with MSVC: the Visual C++ runtime it needs (which a Windows without
           # Visual Studio's redistributable lacks) beside it, as Microsoft lets apps ship it.
           objdump -p angle/x64-windows-release/bin/*.dll | grep 'DLL Name' | sort -u

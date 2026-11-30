@@ -3,6 +3,10 @@
 // Narrator asks.
 
 #include "../platform/windows/uia_bridge.hpp"
+#if KOMPOZ_WEBVIEW2
+#include "../platform/windows/webview2.hpp"
+#include "kompoz/webview.hpp"
+#endif
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -10,11 +14,14 @@
 #include <uiautomation.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -574,6 +581,132 @@ void uiaBridgeServesTheTree() {
     handler->Release();
 }
 
+#if KOMPOZ_WEBVIEW2
+// WebView's engine on Edge WebView2, in a window of the test's: a page drawn into the frames at the
+// image's own corner wherever the WebView is in the window (its colors where the page has them),
+// its title, a click on it, a script run, the JS bridge's message, a navigation the interceptor
+// stops, cookies set, read and removed.
+void webView2ShowsPages() {
+    std::printf("WebView2\n");
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"KompozWebViewTest";
+    RegisterClassW(&wc);
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"WebView", WS_OVERLAPPEDWINDOW, 100, 50, 500, 400, nullptr, nullptr, wc.hInstance, nullptr);
+    ShowWindow(hwnd, SW_SHOW);
+    webview2::init();
+    webview2::setWindow(hwnd);
+    std::string title, jsMessage, console;
+    std::vector<std::string> asked;
+    int frames = 0;
+    bool finished = false;
+    detail::WebEngine* engine = nullptr;
+    detail::WebEngine::Events events{
+        .frame = [&] { frames++; },
+        .loading = [&](LoadingState s) { finished = s.isFinished(); },
+        .titleChanged = [&](std::string t) { title = std::move(t); },
+        .jsMessage = [&](std::string m) { jsMessage = std::move(m); },
+        .console = [&](std::string level, std::string content, std::optional<std::string>, int) { console = level + " " + content; },
+        .navigation =
+            [&](WebRequest request, std::function<void(bool)> decide) {
+                asked.push_back(request.url);
+                decide(request.url.find("blocked") == std::string::npos);
+            },
+    };
+    auto made = detail::makeWebEngine(events, [](std::function<void()> f) { f(); });
+    CHECK(made != nullptr);
+    if (!made) return;
+    engine = made.get();
+    // (100 px across the image's left, red past it, a button on the red: at 30, 20 in the window)
+    engine->resize(200, 100, 1);
+    engine->place(30, 20);
+    engine->load(WebContent::Data{.data = "<html><head><title>Kompoz</title></head>"
+                                          "<body style='margin:0;background:#ff0000'><div style='width:100px;height:100px;background:#0000ff'></div>"
+                                          "<button style='position:absolute;left:120px;top:10px;width:60px;height:40px' "
+                                          "onclick=\"document.title='clicked'\">x</button>"
+                                          "<input id=i style='position:absolute;left:110px;top:55px;width:80px;height:25px'></body></html>"});
+    auto pixel = [&](int x, int y) {
+        std::vector<uint8_t> rgba;
+        int w = 0, h = 0;
+        if (!engine->lastFrame(rgba, w, h) || x >= w || y >= h) return std::array<int, 3>{-1, -1, -1};
+        const uint8_t* p = rgba.data() + (size_t(y) * size_t(w) + size_t(x)) * 4;
+        return std::array<int, 3>{p[0], p[1], p[2]};
+    };
+    auto alike = [](std::array<int, 3> a, std::array<int, 3> b) {
+        return std::abs(a[0] - b[0]) < 24 && std::abs(a[1] - b[1]) < 24 && std::abs(a[2] - b[2]) < 24;
+    };
+    bool drawn = pump(30000, [&] { return title == "Kompoz" && alike(pixel(50, 50), {0, 0, 255}) && alike(pixel(190, 95), {255, 0, 0}); });
+    std::printf("  frames %d, title '%s', (50, 50) %d %d %d, (190, 95) %d %d %d\n", frames, title.c_str(), pixel(50, 50)[0], pixel(50, 50)[1],
+                pixel(50, 50)[2], pixel(190, 95)[0], pixel(190, 95)[1], pixel(190, 95)[2]);
+    CHECK(drawn);
+    CHECK(alike(pixel(2, 2), {0, 0, 255}));  // (the page's corner at the image's)
+    // A click on the button.
+    engine->pointer(detail::WebEngine::PointerKind::Move, 150, 30, 1, {}, 0);
+    engine->pointer(detail::WebEngine::PointerKind::Press, 150, 30, 1, {}, 1);
+    engine->pointer(detail::WebEngine::PointerKind::Release, 150, 30, 1, {}, 1);
+    CHECK(pump(10000, [&] { return title == "clicked"; }));
+    // A script's value, as JSON.
+    std::string value;
+    engine->evaluateJavaScript("1 + 2", [&](std::string v) { value = std::move(v); });
+    CHECK(pump(10000, [&] { return value == "3"; }));
+    // Typing: the field clicked, keys typed into the window that has the focus (WebView2's own).
+    SetForegroundWindow(hwnd);
+    engine->pointer(detail::WebEngine::PointerKind::Press, 150, 67, 1, {}, 1);
+    engine->pointer(detail::WebEngine::PointerKind::Release, 150, 67, 1, {}, 1);
+    pump(1000);
+    for (WORD key : {WORD('K'), WORD('Z')}) {
+        INPUT in[2]{};
+        in[0].type = in[1].type = INPUT_KEYBOARD;
+        in[0].ki.wVk = in[1].ki.wVk = key;
+        in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(2, in, sizeof(INPUT));
+    }
+    std::string typed;
+    CHECK(pump(10000, [&] {
+        engine->evaluateJavaScript("document.getElementById('i').value", [&](std::string v) { typed = std::move(v); });
+        return typed == "\"kz\"";
+    }));
+    std::printf("  typed %s (focus %p, window %p)\n", typed.c_str(), static_cast<void*>(GetFocus()), static_cast<void*>(hwnd));
+    // The console's messages.
+    engine->setConsoleCapture(true);
+    engine->evaluateJavaScript("console.log('merhaba', 2)", {});
+    CHECK(pump(10000, [&] { return console == "log merhaba 2"; }));
+    // Its page kept for the saved state.
+    CHECK(engine->saveState().has_value());
+    // The JS bridge's message.
+    engine->setJsBridge("kmpJsBridge");
+    engine->evaluateJavaScript("window.kmpJsBridge.callNative('Greet', 'hi', function () {})", {});
+    CHECK(pump(10000, [&] { return jsMessage.find("\"methodName\":\"Greet\"") != std::string::npos; }));
+    // A navigation the interceptor stops: asked, and the page stays.
+    engine->setIntercepting(true);
+    engine->evaluateJavaScript("location.href = 'https://example.com/blocked'", {});
+    CHECK(pump(10000, [&] { return std::find(asked.begin(), asked.end(), "https://example.com/blocked") != asked.end(); }));
+    pump(1000);
+    CHECK(title == "clicked");
+    // Cookies: set, read, removed.
+    auto store = detail::webCookieStore();
+    CHECK(store != nullptr);
+    if (store) {
+        bool set = false;
+        std::optional<std::vector<Cookie>> got, left;
+        store->set("https://example.com", Cookie{.name = "kompoz", .value = "1"}, [&] { set = true; });
+        CHECK(pump(20000, [&] { return set; }));
+        store->get("https://example.com", [&](std::vector<Cookie> c) { got = std::move(c); });
+        CHECK(pump(10000, [&] { return got.has_value(); }));
+        CHECK(got && got->size() == 1 && (*got)[0].name == "kompoz" && (*got)[0].value == "1");
+        bool removed = false;
+        store->remove("https://example.com", [&] { removed = true; });
+        CHECK(pump(10000, [&] { return removed; }));
+        store->get("https://example.com", [&](std::vector<Cookie> c) { left = std::move(c); });
+        CHECK(pump(10000, [&] { return left.has_value(); }));
+        CHECK(left && left->empty());
+    }
+    made.reset();
+    DestroyWindow(hwnd);
+}
+#endif
+
 } // namespace
 
 int main() {
@@ -581,6 +714,14 @@ int main() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     uiaBridgeServesTheTree();
     CoUninitialize();
+#if KOMPOZ_WEBVIEW2
+    // (WebView2 on a thread of its own, single-threaded COM's, as a UI thread)
+    std::thread([] {
+        OleInitialize(nullptr);
+        webView2ShowsPages();
+        OleUninitialize();
+    }).join();
+#endif
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

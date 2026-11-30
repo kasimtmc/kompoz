@@ -297,6 +297,91 @@ std::shared_ptr<WebCookieStore>& cookieStore() {
 } // namespace
 void setWebCookieStore(std::shared_ptr<WebCookieStore> store) { cookieStore() = std::move(store); }
 std::shared_ptr<WebCookieStore> webCookieStore() { return cookieStore(); }
+
+std::string jsBridgeScript(const std::string& name, const std::string& post) {
+    std::string quoted;
+    json::quote(quoted, name);
+    return "(function () { var name = " + quoted + R"(;
+if (typeof window[name] === 'undefined') {
+    var bridge = window[name] = {
+        callbacks: {},
+        callbackId: 0,
+        callNative: function (methodName, params, callback) {
+            var message = { methodName: methodName, params: params, callbackId: callback ? bridge.callbackId++ : -1 };
+            if (callback) bridge.callbacks[message.callbackId] = callback;
+            bridge.postMessage(JSON.stringify(message));
+        },
+        onCallback: function (callbackId, data) {
+            var callback = bridge.callbacks[callbackId];
+            if (callback) {
+                callback(data);
+                delete bridge.callbacks[callbackId];
+            }
+        }
+    };
+}
+window[name].postMessage = )" + post + R"(;
+})();)";
+}
+
+std::string consoleScript(const std::string& post) {
+    return R"((function () {
+    if (window.__kompozConsole) return;
+    window.__kompozConsole = true;
+    var send = )" + post + R"(;
+    function post(level, content, source, line) {
+        try {
+            send(JSON.stringify({ level: level, content: content, sourceId: source, lineNumber: line }));
+        } catch (e) {}
+    }
+    function text(a) {
+        if (typeof a === 'string') return a;
+        try { var s = JSON.stringify(a); return s === undefined ? String(a) : s; } catch (e) { return String(a); }
+    }
+    ['log', 'info', 'warn', 'error', 'debug'].forEach(function (level) {
+        var original = console[level];
+        console[level] = function () {
+            var lines = ((new Error()).stack || '').split('\n');
+            if (/^Error/.test(lines[0])) lines.shift();  // (Chromium's stack starts with the error, WebKit's with the frames)
+            var where = lines[1] || '';  // (the caller's: the first is this function)
+            var m = /([^@( ]*):(\d+):\d+\)?$/.exec(where);
+            post(level, Array.prototype.map.call(arguments, text).join(' '), m ? m[1] : null, m ? parseInt(m[2], 10) : 0);
+            return original.apply(console, arguments);
+        };
+    });
+    window.addEventListener('error', function (e) { post('error', 'Uncaught ' + e.message, e.filename || null, e.lineno || 0); });
+})();)";
+}
+
+std::optional<ConsoleMessage> consoleMessage(const std::string& text) {
+    ConsoleMessage m;
+    try {
+        json::Value v = json::parse(text);
+        for (const auto& [key, item] : v.members) {
+            if (key == "level") m.level = item.text;
+            else if (key == "content") m.content = item.text;
+            else if (key == "sourceId" && item.kind == json::Value::String) m.sourceId = item.text;
+            else if (key == "lineNumber" && item.kind == json::Value::Number) m.lineNumber = std::atoi(item.text.c_str());
+        }
+    } catch (const std::invalid_argument&) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::string scrollScript(const std::string& post) {
+    return R"((function () {
+    var pending = false, send = )" + post + R"(;
+    window.addEventListener('scroll', function () {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(function () {
+            pending = false;
+            send({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) });
+        });
+    }, { passive: true });
+})();)";
+}
 } // namespace detail
 
 // (without a platform's store: done at once, no cookies)
@@ -512,6 +597,7 @@ struct EngineHolder {
     bool tried = false;
     ImageBitmap frame;
     MutableState<uint64_t> frameTick{0};
+    MutableState<Cursor> cursor{Cursor::Default};  // the page's over it
     std::vector<uint8_t> scratch;
     std::optional<WebContent> loaded;  // what it was last told to load
     std::optional<WebSettings> applied;
@@ -602,6 +688,13 @@ WebEngine::PointerKind kindOf(PointerEventType type) {
     }
 }
 
+// The mouse over the page without a button (its moves with one are the pointerInput's).
+void hover(EngineHolder& holder, PointerEvent& e) {
+    if (!holder.engine || (e.type == PointerEventType::Move && e.change.pressed)) return;
+    float k = holder.density;
+    holder.engine->pointer(kindOf(e.type), e.change.position.x * k, e.change.position.y * k, 0, e.keyboardModifiers, 0);
+}
+
 } // namespace
 
 void WebView(const WebViewState& state, const Modifier& modifier, const WebViewOptions& options, CallSite site) {
@@ -678,6 +771,10 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
                     bool allow = std::holds_alternative<WebRequestInterceptResult::AllowResult>(result.kompoz_value);
                     if (!allow) log(KLogSeverity::Debug, "request " + request.url + " rejected");
                     decide(allow);
+                },
+            .cursor =
+                [weak](Cursor c) {
+                    if (auto h = weak.lock()) h->cursor.set(c);
                 },
             .bringIntoView =
                 [weak](Rect px) {
@@ -786,6 +883,7 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
                          if (holder->engine) holder->engine->place(at.x * holder->density, at.y * holder->density);
                      })
                      .clipToBounds()
+                     .pointerHoverIcon(holder->cursor.get())
                      .drawBehind([holder](DrawScope& d) {
                          holder->frameTick.get();  // (drawn again with each frame)
                          if (!holder->frame.empty())
@@ -818,6 +916,10 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
                              holder->engine->pointer(kindOf(e.type), p.x * k, p.y * k, button, e.keyboardModifiers, clicks);
                          }
                      })
+                     // (the mouse over it without a button: pointerInput hears only presses' moves)
+                     .onPointerEvent(PointerEventType::Enter, [holder](PointerEvent& e) { hover(*holder, e); })
+                     .onPointerEvent(PointerEventType::Move, [holder](PointerEvent& e) { hover(*holder, e); })
+                     .onPointerEvent(PointerEventType::Exit, [holder](PointerEvent& e) { hover(*holder, e); })
                      .onPointerEvent(PointerEventType::Scroll,
                                      [holder](PointerEvent& e) {
                                          if (!holder->engine) return;

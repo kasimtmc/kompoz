@@ -1,7 +1,8 @@
 # An overlay port that builds Kompoz from the repository it is in:
 #   vcpkg install kompoz --overlay-ports=<kompoz>/packaging/vcpkg/ports
 # Its features (on by default) are AsyncImage's libraries on Linux and macOS: curl (HTTP),
-# jpeg (libjpeg-turbo), webp (libwebp); Windows decodes and downloads with its own.
+# jpeg (libjpeg-turbo), webp (libwebp); Windows decodes and downloads with its own; and webview,
+# WebView's engine on Windows (Edge WebView2: its loader, WebView2Loader.dll, beside the program).
 set(SOURCE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../..")
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
@@ -9,6 +10,7 @@ vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
         curl KOMPOZ_WITH_CURL
         jpeg KOMPOZ_WITH_JPEG
         webp KOMPOZ_WITH_WEBP
+        webview KOMPOZ_WITH_WEBVIEW2
 )
 
 vcpkg_cmake_configure(

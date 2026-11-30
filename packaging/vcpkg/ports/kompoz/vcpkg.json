@@ -29,7 +29,8 @@
   "default-features": [
     "curl",
     "jpeg",
-    "webp"
+    "webp",
+    "webview"
   ],
   "features": {
     "curl": {
@@ -59,6 +60,15 @@
         {
           "name": "libwebp",
           "platform": "!windows"
+        }
+      ]
+    },
+    "webview": {
+      "description": "WebView shows pages with Edge WebView2 on Windows",
+      "dependencies": [
+        {
+          "name": "webview2",
+          "platform": "windows"
         }
       ]
     }

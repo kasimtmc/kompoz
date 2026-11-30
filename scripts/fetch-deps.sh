@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Downloads the sources Kompoz builds itself on platforms without system packages
 # (Android, iOS, Windows without vcpkg): FreeType, HarfBuzz, zlib, libpng and the Vulkan
-# headers, at pinned versions, and applies the fixes in scripts/patches/<name>-*.patch.
+# headers (and on Windows Edge WebView2's), at pinned versions, and applies the fixes in
+# scripts/patches/<name>-*.patch.
 # Usage: scripts/fetch-deps.sh
 set -euo pipefail
 
@@ -30,8 +31,11 @@ fetch() {  # name version url sha256
     echo "$sha  $file" | sha256sum -c --quiet - || { echo "$name: checksum mismatch" >&2; rm -f "$file"; exit 1; }
     rm -rf "${dest:?}/$name"
     mkdir -p "$dest/$name"
-    # -m: fresh file times, so incremental builds (and precompiled headers) see the new sources.
-    tar -xmf "$file" -C "$dest/$name" --strip-components=1
+    # -m (-DD): fresh file times, so incremental builds (and precompiled headers) see the new sources.
+    case "$file" in
+        *.nupkg) unzip -q -DD "$file" -d "$dest/$name" ;;  # (a NuGet package: a zip, its files at the top)
+        *) tar -xmf "$file" -C "$dest/$name" --strip-components=1 ;;
+    esac
     for p in "${patches[@]}"; do
         patch -p1 -s -d "$dest/$name" < "$p" || { echo "$name: $(basename "$p") doesn't apply" >&2; exit 1; }
         echo "$name: applied $(basename "$p")"
@@ -61,3 +65,12 @@ fetch libpng 1.6.59 \
 fetch Vulkan-Headers 1.4.363.0 \
     https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz \
     4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e
+
+# WebView on Windows: Edge WebView2's headers and its loader (the Microsoft.Web.WebView2 package).
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*)
+        fetch webview2 1.0.4314.35 \
+            https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4314.35/microsoft.web.webview2.1.0.4314.35.nupkg \
+            90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4
+        ;;
+esac

@@ -4,6 +4,13 @@
 
 ## Yayımlanmadı
 
+- **Windows'ta WebView**: birleştirme denetleyicisiyle Edge WebView2; sayfasının görseli Kompoz'un diğer içerik gibi
+  çizdiği görüntüye yakalanır (Windows.Graphics.Capture); fare ona gönderilir, sayfa odaktayken klavye ve giriş
+  yöntemi kendi penceresinindir; JS köprüsü, konsol, çerezler, istek yakalayıcı (her gezinme başlamadan önce),
+  ayarlar, açılır pencereler ve saklanan durum (sayfa ve kaydırması: WebView2 geçmiş saklamaz). Başlıklarıyla
+  derlenir (`KOMPOZ_WITH_WEBVIEW2`, `scripts/fetch-deps.sh`'ten ya da vcpkg'nin `webview2`'sinden, paketin `webview`
+  özelliği); yükleyicisi `WebView2Loader.dll` programın yanında. Fare imleci sayfanın istediği görünümü alır ve
+  sayfa, tuşa basılmadan üzerinde gezinen fareyi duyar (bağlantılarının üzerine gelme; Linux'ta da, eskiden duymuyordu). `windows.h`'ın `STRICT` makrosu artık `Cookie.HTTPCookieSameSitePolicy`'yi bozmuyor.
 - **Android'de WebView**: sistemin WebView'u, bileşenin olduğu yere yerleştirilir (klavyesi, seçim tutamaçları ve
   açılır pencereleri orada) ama Kompoz'un diğer içerik gibi çizdiği bir görüntüye çizer; dokunuşlar, kaydırma ve
   yazma Kompoz üzerinden, yazılan alan klavyenin üstüne kaydırılır; JS köprüsü, konsol, çerezler, Android ayarları

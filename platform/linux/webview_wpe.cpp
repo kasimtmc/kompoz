@@ -44,6 +44,7 @@ struct _KompozWpeView {
     WPEBuffer* committed;  // the one shown (released when the next one is)
     GSource* commit;
     std::function<void(WPEBuffer*)>* onFrame;  // the engine's
+    std::function<void(const char*)>* onCursor;  // and the cursor's name WebKit asks for (CSS's)
 };
 G_DEFINE_FINAL_TYPE(KompozWpeView, kompoz_wpe_view, WPE_TYPE_VIEW)
 
@@ -100,6 +101,10 @@ static void kompozWpeViewDispose(GObject* object) {
 static void kompoz_wpe_view_class_init(KompozWpeViewClass* klass) {
     G_OBJECT_CLASS(klass)->dispose = kompozWpeViewDispose;
     WPE_VIEW_CLASS(klass)->render_buffer = kompozWpeViewRenderBuffer;
+    WPE_VIEW_CLASS(klass)->set_cursor_from_name = [](WPEView* view, const char* name) {
+        auto* self = KOMPOZ_WPE_VIEW(view);
+        if (self->onCursor && *self->onCursor) (*self->onCursor)(name);
+    };
 }
 
 static void kompoz_wpe_view_init(KompozWpeView* self) {
@@ -387,6 +392,7 @@ private:
         float scale = 1;
         int buttons = 0;  // the pointer's buttons held (bits: 1, 2, 4 for WPE's 1, 2, 3)
         std::function<void(WPEBuffer*)> onFrame;
+        std::function<void(const char*)> onCursor;
         std::mutex frameMutex;
         std::vector<uint8_t> frame;  // premultiplied RGBA
         int frameWidth = 0, frameHeight = 0;
@@ -406,6 +412,19 @@ private:
 
         WPEView* view() const { return webkit_web_view_get_wpe_view(web); }
 
+        // A CSS cursor's name as Kompoz's pointer icon (the nearest of them).
+        static Cursor cursorNamed(std::string_view name) {
+            if (name == "pointer") return Cursor::Pointer;
+            if (name == "text" || name == "vertical-text") return Cursor::Text;
+            if (name == "crosshair" || name == "cell") return Cursor::Crosshair;
+            if (name == "move" || name == "all-scroll" || name == "grab" || name == "grabbing") return Cursor::Move;
+            if (name == "ew-resize" || name == "col-resize" || name == "e-resize" || name == "w-resize") return Cursor::ResizeHorizontal;
+            if (name == "ns-resize" || name == "row-resize" || name == "n-resize" || name == "s-resize") return Cursor::ResizeVertical;
+            if (name == "not-allowed" || name == "no-drop") return Cursor::NotAllowed;
+            if (name == "wait" || name == "progress") return Cursor::Wait;
+            return Cursor::Default;
+        }
+
         // Runs `f` on the UI thread while the engine is there.
         void toUi(std::function<void(Events&)> f) {
             auto self = shared_from_this();
@@ -419,6 +438,11 @@ private:
             auto* kview = KOMPOZ_WPE_VIEW(view());
             onFrame = [this](WPEBuffer* buffer) { copyFrame(buffer); };
             kview->onFrame = &onFrame;
+            onCursor = [this](const char* name) {
+                Cursor c = cursorNamed(name ? name : "");
+                toUi([c](Events& e) { if (e.cursor) e.cursor(c); });
+            };
+            kview->onCursor = &onCursor;
             connectSignal(web, "load-changed", reinterpret_cast<GCallback>(+[](WebKitWebView* web, WebKitLoadEvent event, gpointer data) {
                 auto* s = static_cast<Shared*>(data);
                 if (event == WEBKIT_LOAD_COMMITTED) {
@@ -478,17 +502,8 @@ private:
                 g_object_unref(x);
                 g_object_unref(y);
             }), this);
-            WebKitUserScript* scrollScript = webkit_user_script_new(R"((function () {
-    var pending = false;
-    window.addEventListener('scroll', function () {
-        if (pending) return;
-        pending = true;
-        requestAnimationFrame(function () {
-            pending = false;
-            window.webkit.messageHandlers.kompozScroll.postMessage({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) });
-        });
-    }, { passive: true });
-})();)", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
+            std::string scroll = detail::scrollScript("function (at) { window.webkit.messageHandlers.kompozScroll.postMessage(at); }");
+            WebKitUserScript* scrollScript = webkit_user_script_new(scroll.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
             webkit_user_content_manager_add_script(manager, scrollScript);
             webkit_user_script_unref(scrollScript);
             connectSignal(webkit_web_view_get_back_forward_list(web), "changed",
@@ -509,6 +524,7 @@ private:
             if (consoleScript) webkit_user_script_unref(consoleScript);
             bridgeScript = consoleScript = nullptr;
             KOMPOZ_WPE_VIEW(view())->onFrame = nullptr;
+            KOMPOZ_WPE_VIEW(view())->onCursor = nullptr;
             g_object_unref(web);
             web = nullptr;
         }
@@ -751,29 +767,7 @@ private:
                               }),
                               this);
             }
-            std::string quoted;
-            json::quote(quoted, name);
-            std::string js = "(function () { var name = " + quoted + R"(;
-if (typeof window[name] === 'undefined') {
-    var bridge = window[name] = {
-        callbacks: {},
-        callbackId: 0,
-        callNative: function (methodName, params, callback) {
-            var message = { methodName: methodName, params: params, callbackId: callback ? bridge.callbackId++ : -1 };
-            if (callback) bridge.callbacks[message.callbackId] = callback;
-            bridge.postMessage(JSON.stringify(message));
-        },
-        onCallback: function (callbackId, data) {
-            var callback = bridge.callbacks[callbackId];
-            if (callback) {
-                callback(data);
-                delete bridge.callbacks[callbackId];
-            }
-        }
-    };
-}
-window[name].postMessage = function (message) { window.webkit.messageHandlers.kompozJsBridge.postMessage(message); };
-})();)";
+            std::string js = jsBridgeScript(name, "function (message) { window.webkit.messageHandlers.kompozJsBridge.postMessage(message); }");
             bridgeScript = webkit_user_script_new(js.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
             webkit_user_content_manager_add_script(manager, bridgeScript);
             webkit_web_view_evaluate_javascript(web, js.c_str(), -1, nullptr, nullptr, nullptr, nullptr, nullptr);  // (the page shown now too)
@@ -796,49 +790,16 @@ window[name].postMessage = function (message) { window.webkit.messageHandlers.ko
                                   char* text = jsc_value_to_string(value);
                                   std::string t = text ? text : "";
                                   g_free(text);
-                                  std::string level, content;
-                                  std::optional<std::string> source;
-                                  int line = 0;
-                                  try {
-                                      json::Value v = json::parse(t);
-                                      for (const auto& [key, item] : v.members) {
-                                          if (key == "level") level = item.text;
-                                          else if (key == "content") content = item.text;
-                                          else if (key == "sourceId" && item.kind == json::Value::String) source = item.text;
-                                          else if (key == "lineNumber" && item.kind == json::Value::Number) line = std::atoi(item.text.c_str());
-                                      }
-                                  } catch (const std::invalid_argument&) {
-                                      return;
-                                  }
-                                  static_cast<Shared*>(data)->toUi([level, content, source, line](Events& e) {
-                                      if (e.console) e.console(level, content, source, line);
+                                  std::optional<ConsoleMessage> m = consoleMessage(t);
+                                  if (!m) return;
+                                  static_cast<Shared*>(data)->toUi([m = std::move(*m)](Events& e) {
+                                      if (e.console) e.console(m.level, m.content, m.sourceId, m.lineNumber);
                                   });
                               }),
                               this);
             }
-            const char* js = R"((function () {
-    if (window.__kompozConsole) return;
-    window.__kompozConsole = true;
-    function post(level, content, source, line) {
-        try {
-            window.webkit.messageHandlers.kompozConsole.postMessage(JSON.stringify({ level: level, content: content, sourceId: source, lineNumber: line }));
-        } catch (e) {}
-    }
-    function text(a) {
-        if (typeof a === 'string') return a;
-        try { var s = JSON.stringify(a); return s === undefined ? String(a) : s; } catch (e) { return String(a); }
-    }
-    ['log', 'info', 'warn', 'error', 'debug'].forEach(function (level) {
-        var original = console[level];
-        console[level] = function () {
-            var where = ((new Error()).stack || '').split('\n')[1] || '';
-            var m = /([^@]*):(\d+):\d+$/.exec(where);
-            post(level, Array.prototype.map.call(arguments, text).join(' '), m ? m[1] : null, m ? parseInt(m[2], 10) : 0);
-            return original.apply(console, arguments);
-        };
-    });
-    window.addEventListener('error', function (e) { post('error', 'Uncaught ' + e.message, e.filename || null, e.lineno || 0); });
-})();)";
+            std::string script = detail::consoleScript("function (message) { window.webkit.messageHandlers.kompozConsole.postMessage(message); }");
+            const char* js = script.c_str();
             consoleScript = webkit_user_script_new(js, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
             webkit_user_content_manager_add_script(manager, consoleScript);
             webkit_web_view_evaluate_javascript(web, js, -1, nullptr, nullptr, nullptr, nullptr, nullptr);

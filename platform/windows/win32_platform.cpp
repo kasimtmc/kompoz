@@ -18,6 +18,9 @@
 #define UNICODE 1  // (IDC_ARROW and the others as wide strings)
 #endif
 #include <windows.h>
+#if KOMPOZ_WEBVIEW2
+#include "webview2.hpp"  // (after UNICODE)
+#endif
 
 #include <cfgmgr32.h>
 #include <dbt.h>
@@ -454,6 +457,9 @@ public:
         c.hCursor = LoadCursorW(nullptr, IDC_ARROW), c.lpszClassName = kClassName;
         c.hIcon = LoadIconW(c.hInstance, MAKEINTRESOURCEW(1));  // (the program's own, where it has one)
         if (!c.hIcon) c.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+#if KOMPOZ_WEBVIEW2
+        webview2::init();  // (WebView's pages: Edge WebView2, where it is)
+#endif
         return wakeEvent_ && timer_ && (RegisterClassExW(&c) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
     }
 
@@ -872,6 +878,9 @@ private:
     bool step() {
         if (stepping_ || !core_) return true;
         stepping_ = true;
+#if KOMPOZ_WEBVIEW2
+        webview2::setWindow(hwnd_);  // (the WebViews composed now: their pages' window)
+#endif
         if (accentChanged_.exchange(false)) events_.push_back({.type = EventType::AccentChanged});
         if (wallpaperChanged_.exchange(false)) events_.push_back({.type = EventType::WallpaperChanged});
         if (a11yRequested_.exchange(false)) events_.push_back({.type = EventType::AccessibilityRequest});
@@ -1075,6 +1084,7 @@ private:
         default: e.button = GET_XBUTTON_WPARAM(w) == XBUTTON1 ? MouseButton::Back : MouseButton::Forward; break;
         }
         buttonsDown_ = std::max(0, buttonsDown_ + (down ? 1 : -1));
+        if (down && GetFocus() != hwnd_) SetFocus(hwnd_);  // (the keyboard back from a window in it: a WebView's page)
         if (down && buttonsDown_ == 1) SetCapture(hwnd_);
         if (!down && buttonsDown_ == 0) ReleaseCapture();
         events_.push_back(e);
@@ -1090,6 +1100,7 @@ private:
         POINT p{short(LOWORD(l)), short(HIWORD(l))};
         ScreenToClient(hwnd_, &p);
         EventType kind = message == WM_POINTERDOWN ? EventType::TouchDown : message == WM_POINTERUPDATE ? EventType::TouchMove : EventType::TouchUp;
+        if (kind == EventType::TouchDown && GetFocus() != hwnd_) SetFocus(hwnd_);  // (as a mouse press)
         Event e = at(kind, p.x, p.y);
         e.pointer = int64_t(id);
         events_.push_back(e);

@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- **WebView on Windows**: Edge WebView2 through its composition controller, its page's visual captured
+  (Windows.Graphics.Capture) into the image Kompoz draws as any other content; the mouse sent to it, the keyboard and
+  the input method its own window's while the page has the focus; the JS bridge, the console, cookies, the request
+  interceptor (before each navigation starts), the settings, popups and the saved state (the page and its scroll:
+  WebView2 keeps no history). Built with its headers (`KOMPOZ_WITH_WEBVIEW2`, from `scripts/fetch-deps.sh` or
+  vcpkg's `webview2`, the port's `webview` feature); its loader, `WebView2Loader.dll`, beside the program. The mouse
+  pointer takes the look the page asks for, and the page hears the mouse moving over it without a button (its links'
+  hover; on Linux too, where it didn't). `windows.h`'s `STRICT` macro no longer breaks
+  `Cookie.HTTPCookieSameSitePolicy`.
 - **WebView on Android**: the system's WebView, laid out where the composable is (its keyboard, selection handles and
   popups there) but drawing into an image Kompoz draws as any other content; touches, scrolling and typing through
   Kompoz, the field typed in scrolled above the keyboard; the JS bridge, the console, cookies, the Android settings
