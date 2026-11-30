@@ -4629,8 +4629,10 @@ private:
         auto lambdaLabels = std::exchange(lambdaLabels_, {});
         bool wasSuspend = std::exchange(suspend_, false), wasGlobal = std::exchange(global_, false);
         bool wasInClass = std::exchange(inClass_, true);  // (its lambdas capture `this` by name: C++20 deprecates [=]'s)
+        const Type* wasResult = currentResult_;
         for (auto& m : o.kids) {
             out_->at(m->pos);
+            currentResult_ = m->type ? &*m->type : nullptr;  // (what its returns give: return if (…) a else b)
             out_->text(" " + (iface ? std::string("auto") : m->type ? type(*m->type) : std::string("void")) + " " + cppName(m->text) + "(");
             scopes_.assign(1, {});
             for (auto& [n, im] : members)  // (the interface's properties, read through its getters)
@@ -4651,6 +4653,7 @@ private:
         receiverLabels_ = std::move(receiverLabels);
         lambdaLabels_ = std::move(lambdaLabels);
         suspend_ = wasSuspend, global_ = wasGlobal, inClass_ = wasInClass;
+        currentResult_ = wasResult;
         out_->text(" }; return " + (iface ? plainType(*o.type) + "(" : std::string()) + "std::make_shared<kompoz_object>(");
         for (size_t i = 0; i < captured.size(); ++i) out_->text((i ? ", " : "") + cppName(captured[i].first));
         out_->text(std::string(iface ? ")" : "") + "); }()");

@@ -415,7 +415,8 @@ if(KOMPOZ_BUILD_APP)
     endif()
     if(ANDROID)
         target_sources(kompoz_app PRIVATE platform/android/android_ime.cpp  # + platform/android/java
-                                           platform/android/android_files.cpp platform/android/android_performance.cpp)
+                                           platform/android/android_files.cpp platform/android/android_performance.cpp
+                                           platform/android/android_webview.cpp)
         target_link_libraries(kompoz_app PUBLIC android log EGL ${CMAKE_DL_LIBS})
     elseif(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
         # The desktop's accent color from the XDG portal (libdbus loaded at run time): dynamic color.

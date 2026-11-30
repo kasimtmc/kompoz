@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **WebView on Android**: the system's WebView, laid out where the composable is (its keyboard, selection handles and
+  popups there) but drawing into an image Kompoz draws as any other content; touches, scrolling and typing through
+  Kompoz, the field typed in scrolled above the keyboard; the JS bridge, the console, cookies, the Android settings
+  and the saved state as on Linux, the request interceptor asked of the main frame's navigations before each starts.
+  kompozc: an object's function returning an `if` whose branches are of different types (`if (…) Reject else if (…)
+  Modify(…) else Allow`).
 - **WebView's saved state**: `rememberSaveableWebViewState` (the library's saver: title, URL, the engine's session,
   scroll), `state.viewState` and `scrollOffset`; a WebView that goes and comes back shows its page again. On Linux
   WebKit's session state, the scroll as the page reports it.

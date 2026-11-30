@@ -6900,6 +6900,7 @@ struct FakeWebEngine final : detail::WebEngine {
     void setJsBridge(const std::string& name) override { log->push_back("bridge " + name); }
     void setConsoleCapture(bool capture) override { log->push_back(capture ? "console on" : "console off"); }
     void setIntercepting(bool intercepting) override { log->push_back(intercepting ? "intercept on" : "intercept off"); }
+    void skipNextDecision() override { log->push_back("skip next"); }
     std::optional<std::vector<uint8_t>> session;
     std::pair<int, int> scrolled{0, 0};
     std::optional<std::vector<uint8_t>> saveState() override { return session; }
@@ -7081,6 +7082,54 @@ TEST(web_view_draws_its_frames_and_takes_input) {
     detail::setWebEngineFactory({});
 }
 
+TEST(web_view_brings_what_its_page_asks_into_view_and_keeps_it_above_the_keyboard) {
+    std::vector<std::string> log;
+    FakeWebEngine* engine = nullptr;
+    detail::setWebEngineFactory([&](detail::WebEngine::Events events, std::function<void(std::function<void()>)> post) {
+        auto e = std::make_unique<FakeWebEngine>(&log, std::move(events), std::move(post));
+        engine = e.get();
+        return e;
+    });
+    ScrollState scroll;
+    KompozTestRule rule([&] {
+        WebViewState state = rememberWebViewStateWithHTMLData("<input>");
+        Column(Modifier().fillMaxSize().imePadding().verticalScroll(scroll), [state] {
+            Spacer(Modifier().height(900));
+            WebView(state, Modifier().size(400, 300).testTag("sayfa"));
+            Spacer(Modifier().height(900));
+        });
+    }, {400, 800});
+    // The page asks to show a part of it (px; density 1 here): scrolled just into view.
+    engine->events.bringIntoView(Rect{10, 250, 2, 20});
+    rule.waitForIdle();
+    CHECK(near(scroll.value(), 900 + 270 - 800, 0.5f));
+    // A field in it tapped: focused (all of it in view), and the page asks for its caret as the
+    // keyboard starts coming up, before the viewport is shorter.
+    tap(rule, {100, 600});
+    rule.waitForIdle();
+    CHECK(rule.host().focusedNode() == rule.onNodeWithTag("sayfa").node() && near(scroll.value(), 400, 0.5f));
+    engine->events.bringIntoView(Rect{10, 250, 2, 20});
+    rule.waitForIdle();
+    CHECK(near(scroll.value(), 400, 0.5f));  // (in view already)
+    rule.host().setSystemInsets({.ime = {0, 0, 0, 150}, .imeAnimating = true, .imeVisible = true, .imeAnimationTarget = {0, 0, 0, 300}});
+    rule.waitForIdle();
+    CHECK(near(scroll.value(), 400, 0.5f));  // (while it slides: nothing yet)
+    // Up: the caret above it.
+    rule.host().setSystemInsets({.ime = {0, 0, 0, 300}, .imeVisible = true});
+    rule.waitForIdle();
+    CHECK(near(scroll.value(), 900 + 270 - 500, 0.5f));
+    // Down, and up again with the WebView no longer focused: nothing scrolls.
+    rule.host().setSystemInsets({});
+    rule.waitForIdle();
+    rule.host().clearFocus();
+    scroll.scrollTo(0);
+    rule.waitForIdle();
+    rule.host().setSystemInsets({.ime = {0, 0, 0, 300}, .imeVisible = true});
+    rule.waitForIdle();
+    CHECK(near(scroll.value(), 0));
+    detail::setWebEngineFactory({});
+}
+
 TEST(web_view_js_bridge_console_and_request_interceptor) {
     std::vector<std::string> log;
     FakeWebEngine* engine = nullptr;
@@ -7137,16 +7186,15 @@ TEST(web_view_js_bridge_console_and_request_interceptor) {
     engine->events.console("warn", "dikkat", "https://kotlinlang.org/js/app.js", 12);
     CHECK(logs.size() == 1 && logs[0].starts_with(R"({"emoji":"⚠","type":"normal","level":"warn","content":"dikkat","cause":"warning","lineNumber":12,"fileName":"app.js","filePath":"https://kotlinlang.org/js/app.js","timestamp":")"));
     CHECK(logs[0].ends_with("Z\"}") && logs[0].size() == logs[0].find("\"timestamp\":\"") + 13 + 24 + 2);
-    // Navigations: allowed, rejected, or another loaded instead (that one not asked again).
+    // Navigations: allowed, rejected, or another loaded instead (the engine told not to ask of that one).
     std::vector<bool> decided;
     auto decide = [&](bool allow) { decided.push_back(allow); };
     log.clear();
     engine->events.navigation(WebRequest{.url = "https://kotlinlang.org/docs", .isForMainFrame = true}, decide);
     engine->events.navigation(WebRequest{.url = "https://bad.example/x", .isForMainFrame = true}, decide);
     engine->events.navigation(WebRequest{.url = "https://old.example/", .isForMainFrame = true}, decide);
-    engine->events.navigation(WebRequest{.url = "https://new.example", .isForMainFrame = true}, decide);
-    CHECK((decided == std::vector<bool>{true, false, false, true}) && interceptor->asked == 3);
-    CHECK((log == std::vector<std::string>{"stop", "url https://new.example +headers"}));
+    CHECK((decided == std::vector<bool>{true, false, false}) && interceptor->asked == 3);
+    CHECK((log == std::vector<std::string>{"skip next", "stop", "url https://new.example +headers"}));
     detail::setWebEngineFactory({});
 }
 

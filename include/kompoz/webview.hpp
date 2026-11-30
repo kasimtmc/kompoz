@@ -561,9 +561,15 @@ struct WebEngine {
         std::function<void(std::string level, std::string content, std::optional<std::string> sourceId, int lineNumber)> console;
         // A navigation to decide on (when intercepting): `decide(true)` lets it go, `decide(false)` stops it.
         std::function<void(WebRequest request, std::function<void(bool allow)> decide)> navigation;
+        // A part of the page to show, px from its top left: the caret of the field typed in, as
+        // the keyboard comes up (the scrollables around the WebView bring it into view).
+        std::function<void(Rect px)> bringIntoView;
     };
     virtual ~WebEngine() = default;
     virtual void resize(int widthPx, int heightPx, float scale) = 0;
+    // Where the page is in the window, px (a platform's own view laid out there: its keyboard,
+    // selection handles and popups where the page is shown).
+    virtual void place(float xPx, float yPx) { (void)xPx, (void)yPx; }
     virtual void load(const WebContent& content) = 0;
     virtual void goBack() = 0;
     virtual void goForward() = 0;
@@ -584,6 +590,8 @@ struct WebEngine {
     virtual void setJsBridge(const std::string& name) { (void)name; }
     virtual void setConsoleCapture(bool capture) { (void)capture; }
     virtual void setIntercepting(bool intercepting) { (void)intercepting; }
+    // A Modify's load comes next: let it go without asking (an engine that asks of its own loads).
+    virtual void skipNextDecision() {}
     // Its session now (none yet: nothing shown), the page's scroll in px; a saved one shown again.
     virtual std::optional<std::vector<uint8_t>> saveState() { return std::nullopt; }
     virtual std::pair<int, int> scrollOffset() { return {0, 0}; }

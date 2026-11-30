@@ -3682,7 +3682,7 @@ TEST(web_view_as_compose_webview_multiplatform_writes_it) {
 
 // The page and the app as compose-webview-multiplatform's README writes them: a JS bridge with a
 // handler object (its params a @Serializable class, its answer as JSON), a request interceptor
-// object, the console's messages, cookies in a coroutine.
+// object (its results' types told apart by an if), the console's messages, cookies in a coroutine.
 @Serializable
 data class JsGreeting(val message: String, val count: Int = 0)
 
@@ -3691,7 +3691,9 @@ fun BridgedPage() {
     val state = rememberWebViewStateWithHTMLData(data = "<p>hi</p>")
     val navigator = rememberWebViewNavigator(requestInterceptor = object : RequestInterceptor {
         override fun onInterceptUrlRequest(request: WebRequest, navigator: WebViewNavigator): WebRequestInterceptResult {
-            return if (request.url.contains("ads")) WebRequestInterceptResult.Reject else WebRequestInterceptResult.Allow
+            return if (request.url.contains("ads")) WebRequestInterceptResult.Reject
+                   else if (request.url.contains("old.example")) WebRequestInterceptResult.Modify(WebRequest(url = "https://kotlinlang.org/docs"))
+                   else WebRequestInterceptResult.Allow
         }
     })
     val jsBridge = rememberWebViewJsBridge(navigator)
@@ -3753,7 +3755,10 @@ TEST(web_view_js_bridge_and_cookies_as_kotlin_writes_them) {
     std::vector<bool> decided;
     engine->events.navigation(WebRequest{.url = "https://ads.example"}, [&](bool allow) { decided.push_back(allow); });
     engine->events.navigation(WebRequest{.url = "https://kotlinlang.org"}, [&](bool allow) { decided.push_back(allow); });
-    CHECK((decided == std::vector<bool>{false, true}));
+    log.clear();
+    engine->events.navigation(WebRequest{.url = "https://old.example/"}, [&](bool allow) { decided.push_back(allow); });
+    CHECK((decided == std::vector<bool>{false, true, false}));
+    CHECK((log == std::vector<std::string>{"https://kotlinlang.org/docs"}));
     detail::setWebEngineFactory({});
     detail::setWebCookieStore(nullptr);
 }

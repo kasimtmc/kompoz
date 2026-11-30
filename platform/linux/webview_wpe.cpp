@@ -367,6 +367,9 @@ public:
     void setIntercepting(bool intercepting) override {
         onWeb([intercepting](Shared& s) { s.intercepting = intercepting; });
     }
+    void skipNextDecision() override {
+        onWeb([](Shared& s) { s.skipNext = true; });
+    }
     void focus(bool focused) override {
         onWeb([focused](Shared& s) {
             if (focused) wpe_view_focus_in(s.view());
@@ -391,6 +394,7 @@ private:
         WebKitUserScript* consoleScript = nullptr;
         bool bridgeHandler = false, consoleHandler = false;
         bool intercepting = false;
+        bool skipNext = false;  // a Modify's load: its response not asked
         std::set<std::string> redirects;
         // Its session (serialized as the page loads and the history changes) and the page's scroll,
         // for the UI thread to save at once.
@@ -670,6 +674,7 @@ private:
             }
             auto* response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
             if (!webkit_response_policy_decision_is_main_frame_main_resource(response)) return FALSE;
+            if (std::exchange(skipNext, false)) return FALSE;
             WebKitURIRequest* r = webkit_response_policy_decision_get_request(response);
             const char* uri = webkit_uri_request_get_uri(r);
             const char* method = webkit_uri_request_get_http_method(r);

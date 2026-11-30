@@ -4,6 +4,12 @@
 
 ## Yayımlanmadı
 
+- **Android'de WebView**: sistemin WebView'u, bileşenin olduğu yere yerleştirilir (klavyesi, seçim tutamaçları ve
+  açılır pencereleri orada) ama Kompoz'un diğer içerik gibi çizdiği bir görüntüye çizer; dokunuşlar, kaydırma ve
+  yazma Kompoz üzerinden, yazılan alan klavyenin üstüne kaydırılır; JS köprüsü, konsol, çerezler, Android ayarları
+  ve saklanan durum Linux'taki gibi, istek yakalayıcı ana çerçevenin gezinmelerine her biri başlamadan önce sorulur.
+  kompozc: dalları farklı türde olan bir `if` döndüren bir nesne işlevi (`if (…) Reject else if (…) Modify(…) else
+  Allow`).
 - **WebView'un saklanan durumu**: `rememberSaveableWebViewState` (kütüphanenin saklayıcısı: başlık, URL, motorun
   oturumu, kaydırma), `state.viewState` ve `scrollOffset`; gidip geri gelen bir WebView sayfasını yeniden gösterir.
   Linux'ta WebKit'in oturum durumu, kaydırma sayfanın bildirdiği gibi.

@@ -132,7 +132,6 @@ WebViewState rememberSaveableWebViewState(std::string, std::map<std::string, std
 struct WebViewNavigator::Data {
     MutableState<bool> canGoBack{false}, canGoForward{false};
     std::shared_ptr<RequestInterceptor> interceptor;
-    bool modified = false;  // a Modify's load comes next: not asked of the interceptor
     detail::WebEngine* engine = nullptr;  // the WebView's using it now (on the UI thread)
     std::vector<std::function<void(detail::WebEngine&)>> waiting;  // asked before one was there
     void run(std::function<void(detail::WebEngine&)> command) {
@@ -526,6 +525,13 @@ struct EngineHolder {
     int widthPx = -1, heightPx = -1;  // the size the engine was given, at that density
     float sizedAt = 0;
     bool focused = false;
+    // What the page asked to show (dp from its top left: the caret typed at), shown again when the
+    // room left for it shrinks (asked as the keyboard starts coming up, before the viewport is
+    // shorter): the window's height above the keyboard, as the keyboard settles; how.
+    std::optional<Rect> shown;
+    float ime = 0, room = -1;
+    std::function<void(Rect)> bringIntoView;
+    std::optional<Job> bringing;
     ~EngineHolder() { detach(); }
     void detach() {
         if (state && state->engine == engine.get() && engine) {  // (what it was, kept in the state for the next WebView)
@@ -660,12 +666,11 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
                     auto interceptor = h && h->navigator ? h->navigator->requestInterceptor() : nullptr;
                     if (!interceptor) return decide(true);
                     WebViewNavigator navigator = *h->navigator;
-                    if (std::exchange(navigator.data_->modified, false)) return decide(true);  // (the load a Modify made)
                     WebRequestInterceptResult result = interceptor->onInterceptUrlRequest(request, navigator);
                     if (auto* m = std::get_if<WebRequestInterceptResult::Modify>(&result.kompoz_value)) {
                         log(KLogSeverity::Debug, "request " + request.url + " made " + m->request.url);
                         decide(false);
-                        navigator.data_->modified = true;
+                        if (h->engine) h->engine->skipNextDecision();  // (the load it makes isn't asked again)
                         navigator.stopLoading();
                         navigator.loadUrl(m->request.url, m->request.headers);
                         return;
@@ -673,6 +678,14 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
                     bool allow = std::holds_alternative<WebRequestInterceptResult::AllowResult>(result.kompoz_value);
                     if (!allow) log(KLogSeverity::Debug, "request " + request.url + " rejected");
                     decide(allow);
+                },
+            .bringIntoView =
+                [weak](Rect px) {
+                    auto h = weak.lock();
+                    if (!h) return;
+                    float k = h->density;
+                    h->shown = Rect{px.x / k, px.y / k, px.width / k, px.height / k};
+                    if (h->bringIntoView) h->bringIntoView(*h->shown);
                 },
         };
         holder->engine = makeWebEngine(std::move(events), [](std::function<void()> f) { runOnUiThread(std::move(f)); });
@@ -739,6 +752,24 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
     // The system's back: back in the page's history while it can.
     BackHandler(options.captureBackPresses && navigator.canGoBack(), [navigator] { navigator.navigateBack(); });
 
+    // What the page asks to show, brought into view; again as the keyboard settles while it has the
+    // focus (the caret of the field typed in stays above it).
+    auto& bringRequester = remember([] { return BringIntoViewRequester(); });
+    CoroutineScope coroutines = rememberCoroutineScope();
+    holder->bringIntoView = [holder = holder.get(), coroutines, bring = bringRequester](Rect r) {
+        if (holder->bringing) holder->bringing->cancel();
+        holder->bringing = coroutines.launch([bring, r]() -> Task { co_await bring.bringIntoView(r); });
+    };
+    const SystemInsets& insets = LocalSystemInsets.current();
+    float windowHeight = LocalWindowInfo.current().containerSize.height;
+    SideEffect([holder, insets, windowHeight] {
+        if (!insets.imeAnimating) holder->ime = insets.ime.bottom;
+        float room = windowHeight - holder->ime;
+        bool less = holder->room >= 0 && room < holder->room;
+        holder->room = room;
+        if (less && holder->focused && holder->shown) holder->bringIntoView(*holder->shown);
+    });
+
     // A press focuses it (its keys, then, are the page's).
     auto& focusRequester = remember([] { return FocusRequester(); });
     FocusRequester requester = focusRequester;
@@ -749,6 +780,10 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
                          if (!holder->engine || (w == holder->widthPx && h == holder->heightPx && holder->density == holder->sizedAt)) return;
                          holder->widthPx = w, holder->heightPx = h, holder->sizedAt = holder->density;
                          holder->engine->resize(w, h, holder->density);
+                     })
+                     .onGloballyPositioned([holder](const LayoutCoordinates& c) {
+                         Offset at = c.positionInWindow();
+                         if (holder->engine) holder->engine->place(at.x * holder->density, at.y * holder->density);
                      })
                      .clipToBounds()
                      .drawBehind([holder](DrawScope& d) {
@@ -794,6 +829,7 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
                      .onFocusChanged([holder](FocusState f) {
                          if (holder->engine && holder->focused != f.isFocused) {
                              holder->focused = f.isFocused;
+                             if (!f.isFocused) holder->shown.reset();
                              holder->engine->focus(f.isFocused);
                          }
                      })
@@ -803,6 +839,7 @@ void WebView(const WebViewState& state, const Modifier& modifier, const WebViewO
                          return true;  // (the page's, as a text field's)
                      })
                      .focusRequester(requester)
+                     .bringIntoViewRequester(bringRequester)
                      .focusable();
     Box(m);
 }
