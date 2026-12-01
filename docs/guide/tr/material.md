@@ -544,7 +544,7 @@ fun Player() {
 
 Altyazılar SubRip (`.srt`) ya da WebVTT dosyalarıdır; bir yol, bir varlık ya da bir adres; oynatıcının zamanında resmin üstüne çizilir: `playerState.selectSubtitleTrack(SubtitleTrack(label = "Türkçe", language = "tr", src = "subtitles/film.tr.srt"))`, `disableSubtitles()`, görünüşleri `subtitleTextStyle` ve `subtitleBackgroundColor`'da. `SrtParser.parse` ve `WebVttParser.parse` onları ipuçlarına okur, `SubtitleDisplay` ve `ComposeSubtitleLayer` onları her yerde gösterir.
 
-Oynatıcı platformunkidir: Linux'ta GStreamer, Kompoz onunla derlendiğinde (`KOMPOZ_WITH_GSTREAMER`, `gstreamer-1.0`, `gstreamer-app-1.0` ve `gstreamer-video-1.0` kuruluysa varsayılan olarak açık); kurulu eklentilerinin çözdüğünü oynatır (alışılmış MP4 ve WebM için `gst-plugins-good` ve `gst-libav`), sesi masaüstünün ses sunucusuna gider. Henüz oynatıcının olmadığı yerde yüzey, resmin olacağı yerde bunu söyler.
+Oynatıcı platformunkidir: Linux'ta GStreamer, Kompoz onunla derlendiğinde (`KOMPOZ_WITH_GSTREAMER`, `gstreamer-1.0`, `gstreamer-app-1.0` ve `gstreamer-video-1.0` kuruluysa varsayılan olarak açık); kurulu eklentilerinin çözdüğünü oynatır (alışılmış MP4 ve WebM için `gst-plugins-good` ve `gst-libav`), sesi masaüstünün ses sunucusuna gider (`gst-plugins-good`'un `autoaudiosink`'i üzerinden: o yoksa video sessiz oynar). Henüz oynatıcının olmadığı yerde yüzey, resmin olacağı yerde bunu söyler.
 
 ## Diğer bileşenler
 

@@ -544,7 +544,7 @@ fun Player() {
 
 Subtitles are SubRip (`.srt`) or WebVTT files, a path, an asset or a URL, drawn over the picture at the player's time: `playerState.selectSubtitleTrack(SubtitleTrack(label = "Türkçe", language = "tr", src = "subtitles/movie.tr.srt"))`, `disableSubtitles()`, their look in `subtitleTextStyle` and `subtitleBackgroundColor`. `SrtParser.parse` and `WebVttParser.parse` read them into cues, `SubtitleDisplay` and `ComposeSubtitleLayer` show them anywhere.
 
-The player is the platform's: on Linux GStreamer, when Kompoz is built with it (`KOMPOZ_WITH_GSTREAMER`, on by default when `gstreamer-1.0`, `gstreamer-app-1.0` and `gstreamer-video-1.0` are installed), which plays what its installed plugins decode (`gst-plugins-good` and `gst-libav` for the usual MP4 and WebM) and its sound goes to the desktop's sound server. Where there is none yet, the surface says so where the picture would be.
+The player is the platform's: on Linux GStreamer, when Kompoz is built with it (`KOMPOZ_WITH_GSTREAMER`, on by default when `gstreamer-1.0`, `gstreamer-app-1.0` and `gstreamer-video-1.0` are installed), which plays what its installed plugins decode (`gst-plugins-good` and `gst-libav` for the usual MP4 and WebM) and its sound goes to the desktop's sound server (through `gst-plugins-good`'s `autoaudiosink`: without it the video plays silent). Where there is none yet, the surface says so where the picture would be.
 
 ## Other components
 

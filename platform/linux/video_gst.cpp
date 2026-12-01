@@ -1,9 +1,10 @@
 // The video player's engine on Linux (videoplayer.hpp): GStreamer's playbin, as ComposeMediaPlayer
 // plays on Linux. Its pictures come out of an appsink as RGBA frames (scaled down to the surface's
 // size: VideoEngine::setOutputSize), its sound goes through scaletempo (the pitch kept at other
-// speeds) to the system's sound server. No GLib main loop: a thread of the engine's waits on the
-// pipeline's bus and tells the UI thread what happened (VideoEngine::Events, through `post`);
-// controls are GStreamer's calls made on the UI thread.
+// speeds) to the system's sound server. No GLib main loop: the bus's messages are queued as they
+// are posted (on whichever thread posts them), a thread of the engine's takes them and tells the
+// UI thread what happened (VideoEngine::Events, through `post`); controls are GStreamer's calls
+// made on the UI thread.
 
 #include "../common/system.hpp"
 
@@ -14,7 +15,10 @@
 #include <gst/video/video.h>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <thread>
 
@@ -37,9 +41,29 @@ struct Shared {
     // What the pipeline is doing, for the bus thread's messages: opening (its first preroll),
     // seeking (a seek's preroll), playing (as the app asked), a network's buffering.
     std::atomic<bool> opening{false}, seeking{false}, wantPlaying{false}, buffering{false};
-    std::atomic<bool> busRunning{true};
     std::atomic<bool> failed{false};  // an error told since it was opened (what follows from it isn't)
-    std::string uri;  // what was opened (its scheme says whether a failure is the network's)
+    // The last seek's number, and that of the last flush the sinks were sent (a seek's flush has its
+    // seek's): a preroll done after the seek's flush is the seek's, one before it a pause's.
+    std::atomic<guint32> seekSeqnum{GST_SEQNUM_INVALID}, flushSeqnum{GST_SEQNUM_INVALID};
+    // The bus's messages as they are posted, for the bus thread (through a lock of ours: what
+    // GStreamer's own queue syncs with, ThreadSanitizer doesn't see); whether the last seek's
+    // flush had come when each was posted.
+    struct Posted {
+        GstMessage* message;
+        bool sought;
+    };
+    std::mutex busLock;
+    std::condition_variable busWake;
+    std::deque<Posted> messages;
+    bool busRunning = true;
+    // Held by the bus thread while it handles messages, and by open() while it opens: what was
+    // posted before it isn't taken for the new media's.
+    std::mutex handling;
+    std::string uri;  // what was opened (its scheme says whether a failure is the network's; `handling`'s)
+
+    ~Shared() {
+        for (Posted& p : messages) gst_message_unref(p.message);
+    }
 
     // A call on the UI thread, while the engine is there.
     void tell(std::function<void(Shared&)> f, std::shared_ptr<Shared> self) {
@@ -58,6 +82,24 @@ void take(std::shared_ptr<Shared> s, GstSample* sample);
 GstFlowReturn onSample(GstAppSink* sink, gpointer data) {
     if (GstSample* sample = gst_app_sink_pull_sample(sink)) take(*static_cast<std::shared_ptr<Shared>*>(data), sample);
     return GST_FLOW_OK;
+}
+// The bus's sync handler, on the thread that posts: the message queued for the bus thread.
+GstBusSyncReply onMessage(GstBus*, GstMessage* m, gpointer data) {
+    Shared& s = **static_cast<std::shared_ptr<Shared>*>(data);
+    guint32 seek = s.seekSeqnum;
+    bool sought = seek != GST_SEQNUM_INVALID && s.flushSeqnum == seek;
+    {
+        std::lock_guard lock(s.busLock);
+        s.messages.push_back({m, sought});  // (dropped from the bus: the message ours to unref)
+    }
+    s.busWake.notify_one();
+    return GST_BUS_DROP;
+}
+// A flush a sink was sent (on the thread that seeks): its number.
+GstPadProbeReturn onFlush(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+    if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP) static_cast<Shared*>(data)->flushSeqnum = gst_event_get_seqnum(event);
+    return GST_PAD_PROBE_OK;
 }
 GstFlowReturn onPreroll(GstAppSink* sink, gpointer data) {
     if (GstSample* sample = gst_app_sink_pull_preroll(sink)) take(*static_cast<std::shared_ptr<Shared>*>(data), sample);
@@ -150,30 +192,70 @@ public:
         } else {
             g_object_set(playbin_, "video-sink", sink_, nullptr);
         }
-        // The sound at other speeds keeps its pitch (scaletempo), then the system's output.
-        GstElement* tempo = gst_element_factory_make("scaletempo", nullptr);
+        // The sound at other speeds keeps its pitch (scaletempo), then the system's output (both
+        // gst-plugins-good's). Without autoaudiosink, playbin's own choice of an output hangs a
+        // pipeline where there is none (its state changes wait on each other): the sound dropped in
+        // time instead (a fakesink that syncs), the picture played at its speed.
         GstElement* out = gst_element_factory_make("autoaudiosink", nullptr);
-        if (tempo && out) {
+        if (!out) {
+            platform::log("kompoz: video: no sound (GStreamer's autoaudiosink is missing: gst-plugins-good)");
+            out = gst_element_factory_make("fakesink", nullptr);
+            if (out) g_object_set(out, "sync", TRUE, nullptr);
+        }
+        GstElement* tempo = gst_element_factory_make("scaletempo", nullptr);
+        GstElement* audioOut = out;
+        if (out) {
             audio_ = gst_bin_new("kompoz-audio");
-            gst_bin_add_many(GST_BIN(audio_), tempo, out, nullptr);
-            gst_element_link(tempo, out);
-            GstPad* pad = gst_element_get_static_pad(tempo, "sink");
+            gst_bin_add(GST_BIN(audio_), out);
+            GstElement* first = out;
+            if (tempo) {
+                gst_bin_add(GST_BIN(audio_), tempo);
+                gst_element_link(tempo, out);
+                first = tempo;
+            }
+            GstPad* pad = gst_element_get_static_pad(first, "sink");
             gst_element_add_pad(audio_, gst_ghost_pad_new("sink", pad));
             gst_object_unref(pad);
             gst_object_ref(audio_);
             g_object_set(playbin_, "audio-sink", audio_, nullptr);
-        } else {
-            if (tempo) gst_object_unref(tempo);
-            if (out) gst_object_unref(out);
+        } else if (tempo) {
+            gst_object_unref(tempo);
         }
-        bus_ = std::thread([s = shared_, bus = gst_element_get_bus(playbin_), this] { watch(s, bus); });
+        // (the flushes the sinks are sent: the picture's, the sound's)
+        for (GstElement* e : {sink_, audioOut}) {
+            if (GstPad* pad = e ? gst_element_get_static_pad(e, "sink") : nullptr) {
+                gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_FLUSH, onFlush, shared_.get(), nullptr);
+                gst_object_unref(pad);
+            }
+        }
+        GstBus* bus = gst_element_get_bus(playbin_);
+        gst_bus_set_sync_handler(bus, onMessage, new std::shared_ptr<Shared>(shared_),
+                                 [](gpointer h) { delete static_cast<std::shared_ptr<Shared>*>(h); });
+        gst_object_unref(bus);
+        bus_ = std::thread([s = shared_, this] { watch(s); });
     }
 
     ~GstEngine() override {
         shared_->alive = false;
         if (playbin_) gst_element_set_state(playbin_, GST_STATE_NULL);  // (the streaming threads stopped)
-        shared_->busRunning = false;
+        {
+            std::lock_guard lock(shared_->busLock);
+            shared_->busRunning = false;
+        }
+        shared_->busWake.notify_one();
         if (bus_.joinable()) bus_.join();
+        // (what is left queued holds its sources, the pipeline among them, which holds the bus and
+        // with it the handler's Shared that holds the queue: let go, or none of it is freed)
+        if (playbin_) {
+            GstBus* bus = gst_element_get_bus(playbin_);
+            gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
+            gst_object_unref(bus);
+        }
+        {
+            std::lock_guard lock(shared_->busLock);
+            for (Shared::Posted& p : shared_->messages) gst_message_unref(p.message);
+            shared_->messages.clear();
+        }
         if (playbin_) gst_object_unref(playbin_);
         if (sink_) gst_object_unref(sink_);
         if (audio_) gst_object_unref(audio_);
@@ -181,8 +263,8 @@ public:
 
     void open(const std::string& uri) override {
         if (!playbin_) return fail(VideoPlayerError::UnknownError{"GStreamer's playbin is missing"});
-        gst_element_set_state(playbin_, GST_STATE_NULL);
-        clearFrame();
+        std::lock_guard handling(shared_->handling);  // (the bus thread between messages)
+        stop();
         std::string resolved = uri;
         if (!gst_uri_is_valid(uri.c_str())) {  // (a path: a file:// URI)
             GError* e = nullptr;
@@ -196,11 +278,7 @@ public:
             g_free(made);
         }
         shared_->uri = resolved;
-        shared_->failed = false;
         shared_->opening = true;
-        shared_->seeking = false;
-        shared_->wantPlaying = false;
-        shared_->buffering = false;
         g_object_set(playbin_, "uri", resolved.c_str(), nullptr);
         g_object_set(playbin_, "volume", gdouble(volume_), nullptr);
         // (failing, the bus has the error that says why: told as it comes)
@@ -220,9 +298,8 @@ public:
     }
     void close() override {
         if (!playbin_) return;
-        shared_->opening = shared_->seeking = shared_->wantPlaying = shared_->buffering = false;
-        gst_element_set_state(playbin_, GST_STATE_NULL);
-        clearFrame();
+        std::lock_guard handling(shared_->handling);
+        stop();
     }
     void seek(double seconds) override {
         if (!playbin_) return;
@@ -276,8 +353,23 @@ private:
         gst_caps_unref(caps);
     }
     bool seekAt(gint64 at) {
-        return gst_element_seek(playbin_, gdouble(rate_), GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
-                                GST_SEEK_TYPE_SET, at, GST_SEEK_TYPE_NONE, GST_CLOCK_TIME_NONE);
+        GstEvent* seek = gst_event_new_seek(gdouble(rate_), GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
+                                            GST_SEEK_TYPE_SET, at, GST_SEEK_TYPE_NONE, GST_CLOCK_TIME_NONE);
+        shared_->seekSeqnum = gst_event_get_seqnum(seek);
+        return gst_element_send_event(playbin_, seek);
+    }
+    // Stopped (its threads gone), with what it posted and what it was doing: what comes next is
+    // another media's (or none's). With `handling` held.
+    void stop() {
+        gst_element_set_state(playbin_, GST_STATE_NULL);
+        {
+            std::lock_guard lock(shared_->busLock);
+            for (Shared::Posted& p : shared_->messages) gst_message_unref(p.message);
+            shared_->messages.clear();
+        }
+        shared_->failed = false;
+        shared_->opening = shared_->seeking = shared_->wantPlaying = shared_->buffering = false;
+        clearFrame();
     }
     void clearFrame() {
         std::lock_guard lock(shared_->frameLock);
@@ -330,7 +422,7 @@ private:
     }
 
     // The bus thread: the pipeline's messages, told on the UI thread; time going on while playing.
-    void watch(std::shared_ptr<Shared> s, GstBus* bus) {
+    void watch(std::shared_ptr<Shared> s) {
         Info known;
         auto tellInfo = [&] {
             known = infoOf(playbin_, sink_, audio_, known);
@@ -338,16 +430,27 @@ private:
             s->tell([info](Shared& s) { if (s.events.info) s.events.info(info); }, s);
         };
         gint64 lastTick = 0;
-        while (s->busRunning) {
-            GstMessage* m = gst_bus_timed_pop(bus, 50 * GST_MSECOND);
-            if (m) {
+        std::deque<Shared::Posted> taken;
+        for (;;) {
+            {
+                std::unique_lock lock(s->busLock);
+                s->busWake.wait_for(lock, std::chrono::milliseconds(50), [&] { return !s->messages.empty() || !s->busRunning; });
+                if (!s->busRunning) break;
+            }
+            std::unique_lock handling(s->handling);  // (not while open() drops what was posted before it)
+            {
+                std::lock_guard lock(s->busLock);
+                taken.swap(s->messages);
+            }
+            for (auto [m, sought] : taken) {
                 switch (GST_MESSAGE_TYPE(m)) {
                 case GST_MESSAGE_ASYNC_DONE:
-                    // A preroll done: the media opened (what is known of it), or a seek's frame shown.
+                    // A preroll done: the media opened (what is known of it), or a seek's frame shown
+                    // (not a pause's that ends after a seek began: done before the seek's flush).
                     if (s->opening.exchange(false)) {
                         known = {};
                         tellInfo();
-                    } else if (s->seeking.exchange(false)) {
+                    } else if (sought && s->seeking.exchange(false)) {
                         s->tell([](Shared& s) { if (s.events.seeked) s.events.seeked(); }, s);
                     }
                     break;
@@ -398,6 +501,8 @@ private:
                 }
                 gst_message_unref(m);
             }
+            taken.clear();
+            handling.unlock();
             // (ten times a second while it plays: the slider and the times move without frames too, a song's)
             gint64 now = g_get_monotonic_time();
             if (s->wantPlaying && !s->buffering && now - lastTick >= 100'000 && !s->tickPosted.exchange(true)) {
@@ -410,7 +515,6 @@ private:
                     s);
             }
         }
-        gst_object_unref(bus);
     }
 
     std::shared_ptr<Shared> shared_;
