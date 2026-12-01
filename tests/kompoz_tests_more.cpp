@@ -17830,3 +17830,322 @@ TEST(platform_file_reaches_content_uris_through_the_platform) {
     fs::remove_all(root);
 }
 
+
+// ---- The video player (videoplayer.hpp) ----
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace vfs = std::filesystem;
+
+namespace {
+// A platform's media player of the test's: what it was asked, in a log; its events the test's to give.
+struct FakeVideoEngine final : detail::VideoEngine {
+    std::vector<std::string>* log;
+    Events events;
+    std::function<void(std::function<void()>)> post;
+    double at = 0;  // its position, s
+    std::vector<uint8_t> pixels;
+    int width = 0, height = 0;
+    FakeVideoEngine(std::vector<std::string>* log, Events events, std::function<void(std::function<void()>)> post)
+        : log(log), events(std::move(events)), post(std::move(post)) {}
+    ~FakeVideoEngine() override { log->push_back("gone"); }
+    void open(const std::string& uri) override { log->push_back("open " + uri); }
+    void openAsset(const std::string& name) override { log->push_back("asset " + name); }
+    void play() override { log->push_back("play"); }
+    void pause() override { log->push_back("pause"); }
+    void close() override { log->push_back("close"); }
+    void seek(double seconds) override {
+        std::ostringstream text;
+        text << "seek " << seconds;
+        log->push_back(text.str());
+    }
+    void setVolume(float v) override {
+        std::ostringstream text;
+        text << "volume " << v;
+        log->push_back(text.str());
+    }
+    void setRate(float r) override {
+        std::ostringstream text;
+        text << "rate " << r;
+        log->push_back(text.str());
+    }
+    double position() override { return at; }
+    void setOutputSize(int w, int h) override { log->push_back("output " + std::to_string(w) + "x" + std::to_string(h)); }
+    bool lastFrame(std::vector<uint8_t>& rgba, int& w, int& h) override {
+        if (pixels.empty()) return false;
+        rgba = pixels, w = width, h = height;
+        return true;
+    }
+};
+detail::VideoEngine::Info movieInfo() {
+    detail::VideoEngine::Info info;
+    info.width = 640, info.height = 360, info.duration = 125.5, info.frameRate = 24;
+    info.title = "Sintel", info.mimeType = "Quicktime";
+    info.bitrate = 800000, info.audioChannels = 2, info.audioSampleRate = 48000;
+    return info;
+}
+} // namespace
+
+TEST(video_player_state_opens_plays_seeks_and_follows_its_player) {
+    std::vector<std::string> log;
+    FakeVideoEngine* engine = nullptr;
+    detail::setVideoEngineFactory([&](detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
+        auto e = std::make_unique<FakeVideoEngine>(&log, std::move(events), std::move(post));
+        engine = e.get();
+        return e;
+    });
+    auto shown = mutableStateOf(true);
+    std::optional<VideoPlayerState> state;
+    KompozTestRule rule([&] {
+        if (shown.get()) state = rememberVideoPlayerState();
+    });
+    VideoPlayerState& s = *state;
+    CHECK(engine && !s.hasMedia() && !s.isPlaying() && !s.isLoading() && s.volume() == 1 && s.positionText() == "00:00");
+    CHECK(s.aspectRatio() == 16.f / 9.f && !s.isPipSupported() && s.metadata().isAllNull());
+    // Opened: loading until the player says it is ready, then playing (InitialPlayerState.PLAY),
+    // at the volume and speed set; what is known of the media in the metadata.
+    s.openUri("https://media.w3.org/2010/05/sintel/trailer.mp4");
+    CHECK((log == std::vector<std::string>{"open https://media.w3.org/2010/05/sintel/trailer.mp4"}));
+    CHECK(s.isLoading() && !s.hasMedia());
+    log.clear();
+    engine->events.info(movieInfo());
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"volume 1", "rate 1", "play"}));
+    CHECK(s.hasMedia() && s.isPlaying() && !s.isLoading() && s.duration() == 125.5 && s.durationText() == "02:05");
+    VideoMetadata m = s.metadata();
+    CHECK(m.width() == 640 && m.height() == 360 && m.duration() == int64_t(125500) && m.frameRate() == 24.f && m.title() == "Sintel");
+    CHECK(m.mimeType() == "Quicktime" && m.bitrate() == int64_t(800000) && m.audioChannels() == 2 && m.audioSampleRate() == 48000);
+    CHECK(near(s.aspectRatio(), 640.f / 360.f, 0.001f));
+    // Time going on: the position's text and the slider (0..1000) follow the player's.
+    engine->at = 62.75;
+    engine->events.tick();
+    CHECK(s.positionText() == "01:02" && near(s.sliderPos(), 500, 0.5f) && s.currentTime() == 62.75);
+    // Paused and played again.
+    log.clear();
+    s.pause();
+    CHECK(!s.isPlaying());
+    s.play();
+    CHECK(s.isPlaying() && (log == std::vector<std::string>{"pause", "play"}));
+    // A drag along the slider: its position the finger's (the player's not taking it back), then a
+    // seek there, loading until the player has it.
+    log.clear();
+    s.seekStart(250);
+    engine->at = 70;
+    engine->events.tick();
+    CHECK(s.userDragging() && s.sliderPos() == 250 && s.positionText() == "01:02");
+    s.seekFinished();
+    CHECK(!s.userDragging() && s.isLoading() && (log == std::vector<std::string>{"seek 31.375"}) && s.positionText() == "00:31");
+    engine->at = 31.375;
+    engine->events.seeked();
+    CHECK(!s.isLoading() && near(s.sliderPos(), 250, 0.5f));
+    // The volume (0..1) and the speed (0.25..2), kept in their ranges.
+    log.clear();
+    s.setVolume(0.5f);
+    s.setVolume(3);
+    s.setPlaybackSpeed(1.5f);
+    s.setPlaybackSpeed(5);
+    s.setPlaybackSpeed(0.1f);
+    CHECK(s.volume() == 1 && s.playbackSpeed() == VideoPlayerState::MIN_PLAYBACK_SPEED);
+    CHECK((log == std::vector<std::string>{"volume 0.5", "volume 1", "rate 1.5", "rate 2", "rate 0.25"}));
+    // The end: paused at the end, onPlaybackEnded told; looping, from the start again, onRestart told.
+    int ended = 0, restarted = 0;
+    s.setOnPlaybackEnded([&] { ++ended; });
+    s.setOnRestart([&] { ++restarted; });
+    log.clear();
+    engine->events.ended();
+    CHECK(ended == 1 && !s.isPlaying() && s.sliderPos() == 1000 && s.positionText() == "02:05" && (log == std::vector<std::string>{"pause"}));
+    s.setLoop(true);
+    s.play();
+    log.clear();
+    engine->events.ended();
+    CHECK(restarted == 1 && s.isPlaying() && (log == std::vector<std::string>{"seek 0", "play"}));
+    // The network holding it up: loading meanwhile.
+    engine->events.buffering(true);
+    CHECK(s.isLoading());
+    engine->events.buffering(false);
+    CHECK(!s.isLoading());
+    // An error: in the state until cleared.
+    engine->events.error(VideoPlayerError::CodecError{"no decoder"});
+    CHECK(s.error() && std::holds_alternative<VideoPlayerError::CodecError>(s.error()->kompoz_value) && s.error()->message() == "no decoder");
+    CHECK(!s.isPlaying() && !s.isLoading());
+    s.clearError();
+    CHECK(!s.error());
+    // A file that isn't there: said at once, the player not asked.
+    log.clear();
+    s.openUri("/no/such/video.mp4");
+    CHECK(log.empty() && s.error() == VideoPlayerError(VideoPlayerError::SourceError{"File not found: /no/such/video.mp4"}));
+    // Opened paused (InitialPlayerState.PAUSE): the last one let go first, the speed back to 1.
+    vfs::path file = vfs::temp_directory_path() / "kompoz-video-test.mp4";
+    { std::ofstream(file) << "x"; }
+    log.clear();
+    s.openFile(PlatformFile(file.string()), InitialPlayerState::PAUSE);
+    CHECK((log == std::vector<std::string>{"rate 1", "close", "open " + file.string()}) && !s.error() && s.playbackSpeed() == 1);
+    log.clear();
+    engine->events.info(movieInfo());
+    CHECK(s.hasMedia() && !s.isPlaying() && (log == std::vector<std::string>{"volume 1", "rate 1"}));
+    // Stopped: the media let go, the texts back to none; played again, opened again.
+    log.clear();
+    s.stop();
+    CHECK(!s.hasMedia() && s.positionText() == "00:00" && s.durationText() == "00:00" && s.sliderPos() == 0 && (log == std::vector<std::string>{"close"}));
+    log.clear();
+    s.play();
+    CHECK((log == std::vector<std::string>{"open " + file.string()}) && s.isLoading());
+    vfs::remove(file);
+    // An asset: the platform's to find.
+    log.clear();
+    s.openAsset("videos/intro.mp4", InitialPlayerState::PAUSE);
+    CHECK((log == std::vector<std::string>{"asset videos/intro.mp4"}));
+    // Subtitles chosen and left off; fullscreen toggled.
+    SubtitleTrack track{"Türkçe", "tr", "/subs/tr.srt"};
+    s.availableSubtitleTracks().push_back(track);
+    s.selectSubtitleTrack(track);
+    CHECK(s.subtitlesEnabled() && s.currentSubtitleTrack() == track && s.availableSubtitleTracks().size() == 1);
+    s.disableSubtitles();
+    CHECK(!s.subtitlesEnabled() && !s.currentSubtitleTrack());
+    s.toggleFullscreen();
+    CHECK(s.isFullscreen());
+    s.toggleFullscreen();
+    // Picture-in-picture: not here.
+    PipResult pip = PipResult::Success;
+    auto awaiter = s.enterPip();
+    if (awaiter.await_ready()) pip = awaiter.await_resume();
+    CHECK(pip == PipResult::NotSupported);
+    // Gone from the composition: its player let go.
+    log.clear();
+    shown.set(false);
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"close", "gone"}));
+    detail::setVideoEngineFactory({});
+}
+
+TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_and_overlay) {
+    std::vector<std::string> log;
+    FakeVideoEngine* engine = nullptr;
+    detail::setVideoEngineFactory([&](detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
+        auto e = std::make_unique<FakeVideoEngine>(&log, std::move(events), std::move(post));
+        engine = e.get();
+        return e;
+    });
+    auto scale = mutableStateOf(ContentScale::Fit);
+    std::optional<VideoPlayerState> state;
+    KompozTestRule rule([&] {
+        KompozitionLocalProvider({LocalDensity.provides(Density{2})}, [&] {
+            state = rememberVideoPlayerState();
+            VideoPlayerSurface(*state, Modifier().size(100, 50).testTag("video"), scale.get(), [] { Text("Kontroller"); });
+        });
+    });
+    VideoPlayerState& s = *state;
+    // The overlay over it from the start; the picture once there is one.
+    rule.onNodeWithText("Kontroller").assertIsDisplayed();
+    s.openUri("https://x/v.mp4");
+    engine->events.info(movieInfo());
+    engine->width = 64, engine->height = 36;
+    engine->pixels.assign(64 * 36 * 4, 255);
+    engine->events.frame();
+    rule.waitForIdle();
+    rule.mainClock().advanceTimeBy(200);
+    // The player told the surface's size in px (200x100), the picture's shape kept: 177x100.
+    CHECK(std::find(log.begin(), log.end(), "output 177x100") != log.end());
+    testing::RecordingCanvas canvas;
+    rule.host().draw(canvas);
+    CHECK(canvas.drawnImages.size() == 1 && canvas.drawnImages[0].width() == 64);
+    // Fit: all of it, as big as its shape lets it be in the middle (88.9x50 dp).
+    CHECK(sameRect(canvas.imageSources[0], {0, 0, 64, 36}) && sameRect(canvas.imageDestinations[0], {5.56f, 0, 88.89f, 50}));
+    // Crop: the middle of it covering the box.
+    scale.set(ContentScale::Crop);
+    rule.waitForIdle();
+    testing::RecordingCanvas cropped;
+    rule.host().draw(cropped);
+    CHECK(cropped.drawnImages.size() == 1 && sameRect(cropped.imageSources[0], {0, 2, 64, 32}) && sameRect(cropped.imageDestinations[0], {0, 0, 100, 50}));
+    // Subtitles: an SRT file's, at the slider's time.
+    vfs::path srt = vfs::temp_directory_path() / "kompoz-video-test.srt";
+    { std::ofstream(srt) << "1\n00:00:10,000 --> 00:00:20,000\nMerhaba\ndünya\n\n2\n00:01:00,000 --> 00:01:05,000\nSon\n"; }
+    s.selectSubtitleTrack(SubtitleTrack{"Türkçe", "tr", srt.string()});
+    s.pause();
+    engine->at = 15;
+    engine->events.tick();
+    rule.waitForIdle();
+    rule.onNodeWithText("Merhaba\ndünya").assertIsDisplayed();
+    engine->at = 30;
+    engine->events.tick();
+    rule.waitForIdle();
+    rule.onAllNodesWithText("Merhaba\ndünya").assertCountEquals(0);
+    vfs::remove(srt);
+    // Fullscreen: a window of its own filling the screen, the picture there (not here).
+    CHECK(rule.host().windowRequests().empty());
+    s.toggleFullscreen();
+    rule.waitForIdle();
+    CHECK(rule.host().windowRequests().size() == 1 && rule.host().windowRequests()[0]->state.placement() == WindowPlacement::Fullscreen);
+    CHECK(rule.host().windowRequests()[0]->undecorated);
+    testing::RecordingCanvas inline_;
+    rule.host().draw(inline_);
+    CHECK(inline_.drawnImages.empty());
+    rule.host().windowRequests()[0]->onCloseRequest();  // (closed: fullscreen no more)
+    rule.waitForIdle();
+    CHECK(!s.isFullscreen() && rule.host().windowRequests().empty());
+    detail::setVideoEngineFactory({});
+}
+
+TEST(video_player_without_a_player_says_video_cant_be_played) {
+    detail::setVideoEngineFactory({});
+    std::optional<VideoPlayerState> state;
+    KompozTestRule rule([&] {
+        state = rememberVideoPlayerState();
+        VideoPlayerSurface(*state, Modifier().size(100, 50));
+    });
+    rule.onNodeWithText("Video can't be played here").assertIsDisplayed();
+    state->openUri("https://x/v.mp4");
+    CHECK(state->error() && std::holds_alternative<VideoPlayerError::UnknownError>(state->error()->kompoz_value) && !state->isLoading());
+}
+
+TEST(video_player_previewable_state_says_what_it_is_given) {
+    detail::setVideoEngineFactory({});
+    PreviewableVideoPlayerState preview;
+    preview.isPlaying = false;
+    preview.positionText = "00:42";
+    preview.metadata = VideoMetadata(kompoz::arg::title = "Önizleme", kompoz::arg::width = 1920);
+    VideoPlayerState s = preview;
+    CHECK(s.hasMedia() && !s.isPlaying() && s.positionText() == "00:42" && s.durationText() == "00:10" && s.sliderPos() == 500);
+    CHECK(s.currentTime() == 5000 && s.duration() == 10 && near(s.aspectRatio(), 1.7f, 0.001f) && s.loop());
+    CHECK(s.metadata().title() == "Önizleme" && s.metadata().width() == 1920 && !s.metadata().height());
+    s.play();
+    s.seekTo(100);
+    CHECK(!s.isPlaying() && s.sliderPos() == 500 && !s.error());
+}
+
+TEST(video_metadata_copies_compares_and_says_itself) {
+    VideoMetadata a(kompoz::arg::title = "Film", kompoz::arg::duration = int64_t(5000), kompoz::arg::frameRate = 25.f);
+    CHECK(!a.isAllNull() && VideoMetadata().isAllNull());
+    VideoMetadata b = a.copy(kompoz::arg::width = 1280, kompoz::arg::height = 720);
+    CHECK(b.title() == "Film" && b.width() == 1280 && b.height() == 720 && a.width() == std::nullopt);
+    CHECK(a == a.copy() && !(a == b));
+    b.setTitle(std::nullopt);  // (copies are their own; the same one's fields shared)
+    CHECK(a.title() == "Film");
+    CHECK(a.toString() == "VideoMetadata(title=Film, duration=5000, width=null, height=null, bitrate=null, frameRate=25.0, mimeType=null, "
+                          "audioChannels=null, audioSampleRate=null)");
+}
+
+TEST(video_subtitle_parsers_and_time_texts) {
+    SubtitleCueList srt = SrtParser::parse("1\r\n00:00:01,500 --> 00:00:03,000\r\nBir\r\niki\r\n\r\n  \r\n2\r\n01:02:03,004 --> 01:02:05,000\r\nÜç\r\n"
+                                          "\r\nnot a number\r\n00:00:09,000 --> 00:00:10,000\r\nKayıp\r\n");
+    CHECK((srt.cues.size() == 2 && srt.cues[0] == SubtitleCue{1500, 3000, "Bir\niki"} && srt.cues[1] == SubtitleCue{3723004, 3725000, "Üç"}));
+    CHECK(srt.getActiveCues(1500).size() == 1 && srt.getActiveCues(3000).size() == 1 && srt.getActiveCues(3001).empty());
+    SubtitleCueList vtt = WebVttParser::parse("WEBVTT\n\nNOTE x\n\n00:01.000 --> 00:02.500\nKısa\n\nid\n01:00:00.000 --> 01:00:01.000 align:center\nUzun\nsatır\n");
+    CHECK((vtt.cues.size() == 2 && vtt.cues[0] == SubtitleCue{1000, 2500, "Kısa"} && vtt.cues[1] == SubtitleCue{3600000, 3601000, "Uzun\nsatır"}));
+    CHECK(WebVttParser::parse("00:01.000 --> 00:02.500\nno header\n").cues.empty());
+    CHECK(detail::formatTime(0) == "00:00" && detail::formatTime(65.9) == "01:05" && detail::formatTime(3723) == "01:02:03");
+    CHECK(detail::toTimeMs("01:05") == 65000 && detail::toTimeMs("01:02:03") == 3723000 && detail::toTimeMs("x") == 0 && detail::toTimeMs("a:5") == 5000);
+}
+
+TEST(window_state_placement) {
+    std::optional<WindowState> floating, maximized;
+    KompozTestRule rule([&] {
+        floating = detail::rememberWindowState(Size{400, 300}, false, WindowPlacement::Floating, CallSite::current());
+        maximized = rememberWindowState(kompoz::arg::placement = WindowPlacement::Maximized);
+    });
+    CHECK(floating->placement() == WindowPlacement::Floating && maximized->placement() == WindowPlacement::Maximized);
+    maximized->setPlacement(WindowPlacement::Fullscreen);
+    CHECK(maximized->placement() == WindowPlacement::Fullscreen);
+}

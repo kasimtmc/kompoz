@@ -1,0 +1,19 @@
+1
+00:00:01,000 --> 00:00:05,000
+[Rüzgâr karlı dağlarda uğulduyor]
+
+2
+00:00:08,000 --> 00:00:13,000
+Genç bir kadın yalnız başına yola çıkıyor.
+
+3
+00:00:17,000 --> 00:00:22,000
+[Uzaklardan bir ejderhanın sesi geliyor]
+
+4
+00:00:30,000 --> 00:00:36,000
+Aradığı şey onu karların ötesine götürecek.
+
+5
+00:00:44,000 --> 00:00:50,000
+Sintel — Blender Vakfı'nın açık filmi

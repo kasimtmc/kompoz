@@ -394,6 +394,8 @@ Loader& loader() {
 
 } // namespace
 
+std::vector<uint8_t> httpBytes(const std::string& url) { return httpGet(url); }
+
 
 ImageBitmap decodeImage(const std::vector<uint8_t>& bytes, const ImageRequestSize& size) {
     if (bytes.size() < 12) return {};

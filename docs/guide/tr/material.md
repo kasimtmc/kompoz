@@ -509,6 +509,43 @@ fun SavedBrowser() {
 
 Gidip geri gelen bir WebView (bir sekme, geri yığınındaki bir ekran) sayfasını aynı biçimde yeniden gösterir: `state.viewState` ve `state.scrollOffset` gittiği andaki hâlidir.
 
+### Video
+
+Compose'da video oynatıcı yok; Kompoz'da kdroidFilter'ın ComposeMediaPlayer'ı, Compose Multiplatform uygulamalarının kullandığı var. Bir durum medyayı oynatır ve oynatmanın nasıl gittiğini söyler, bir yüzey resmi üstünde sizin denetimlerinizle gösterir:
+
+```kotlin
+@Kompozable
+fun Player() {
+    val playerState = rememberVideoPlayerState()
+    LaunchedEffect(playerState) {
+        playerState.openUri("https://media.w3.org/2010/05/sintel/trailer.mp4", initializeplayerState = InitialPlayerState.PAUSE)
+    }
+    Column {
+        VideoPlayerSurface(
+            playerState = playerState,
+            modifier = Modifier.fillMaxWidth().height(240.dp),
+            overlay = {
+                if (playerState.isLoading) CircularProgressIndicator()
+            },
+        )
+        Slider(value = playerState.sliderPos, onValueChange = { playerState.seekStart(it) },
+               onValueChangeFinished = { playerState.seekFinished() }, valueRange = 0f..1000f)
+        Text("${playerState.positionText} / ${playerState.durationText}")
+        Button(onClick = { if (playerState.isPlaying) playerState.pause() else playerState.play() }) {
+            Text(if (playerState.isPlaying) "Duraklat" else "Oynat")
+        }
+    }
+}
+```
+
+`openUri` bir yol ya da adres alır (`file://`, `http(s)://` ve platformun oynatıcısının okuduğu başka ne varsa), `openFile` [dosya pencerelerinin](resources.md#dosyalar) verdiği bir dosyayı, `openAsset` varlıklarınızdan birini; `InitialPlayerState.PAUSE` onu ilk karesinde duraklatılmış açar. Durumda `hasMedia`, `isPlaying`, `isLoading` (açılırken, sarılırken ya da ağı beklerken), saniye olarak `currentTime` ve `duration`, `positionText` ve `durationText` ("01:05", bir saati geçince "1:02:03"), `aspectRatio`, `metadata` (boyut, süre, kare hızı, bit hızı, kabın türü, başlık, sesin kanalları ve örnekleme hızı; oynatıcı öğrendikçe doldurulur) ve `error` (`CodecError`, `NetworkError`, `SourceError` ya da `UnknownError`, her biri `message`'ıyla; `clearError()`) vardır. `play`, `pause`, `stop`, `restart`, `seekTo(0..1000)`; `volume` (0'dan 1'e), `playbackSpeed` (0.25'ten 2'ye, sesin perdesi korunur) ve `loop` özellik olarak ayarlanır, `onPlaybackEnded` ve `onRestart` dinlenir. Sürgünün konumu `sliderPos`'tur, 0'dan 1000'e: `seekStart` onu bir parmak sürüklerken taşır (`userDragging`, oynatıcının konumu onu geri almaz), `seekFinished` oraya sarar. `rememberVideoPlayerState` oynatıcıyı kompozisyondan çıkarken bırakır; `createVideoPlayerState` ile yapılanı `dispose()` bırakır. `PreviewableVideoPlayerState(isPlaying = false, …)` yalnızca kendisine verileni söyler; denetimlerinizin önizlemeleri ve testleri için.
+
+`contentScale` resmin yüzeye nasıl sığacağını söyler (varsayılan `Fit`, `Crop`, `FillWidth`, `FillHeight`, `FillBounds`, `None`); kareler çizilmeden önce yüzeyin boyutuna küçültülür. `toggleFullscreen()` (ya da `isFullscreen = true`) resmi ve üstündekileri masaüstlerinde ekranı dolduran kendi penceresinde gösterir (telefonlarda ve web'de uygulamayı dolduran bir iletişim kutusunda); Escape ya da pencereyi kapatmak bunu bitirir.
+
+Altyazılar SubRip (`.srt`) ya da WebVTT dosyalarıdır; bir yol, bir varlık ya da bir adres; oynatıcının zamanında resmin üstüne çizilir: `playerState.selectSubtitleTrack(SubtitleTrack(label = "Türkçe", language = "tr", src = "subtitles/film.tr.srt"))`, `disableSubtitles()`, görünüşleri `subtitleTextStyle` ve `subtitleBackgroundColor`'da. `SrtParser.parse` ve `WebVttParser.parse` onları ipuçlarına okur, `SubtitleDisplay` ve `ComposeSubtitleLayer` onları her yerde gösterir.
+
+Oynatıcı platformunkidir: Linux'ta GStreamer, Kompoz onunla derlendiğinde (`KOMPOZ_WITH_GSTREAMER`, `gstreamer-1.0`, `gstreamer-app-1.0` ve `gstreamer-video-1.0` kuruluysa varsayılan olarak açık); kurulu eklentilerinin çözdüğünü oynatır (alışılmış MP4 ve WebM için `gst-plugins-good` ve `gst-libav`), sesi masaüstünün ses sunucusuna gider. Henüz oynatıcının olmadığı yerde yüzey, resmin olacağı yerde bunu söyler.
+
 ## Diğer bileşenler
 
 Rozetler (`BadgedBox`, `Badge`), ayırıcılar (`HorizontalDivider`, `VerticalDivider`), carousel'ler (bkz. [Listeler ve ızgaralar](lists.md#carouseller)), çekip yenileme, kaydırarak kapatma (`SwipeToDismissBox`), yüzen araç çubukları ve daha fazlası. Tam listesi [API sayfasında](api.md).

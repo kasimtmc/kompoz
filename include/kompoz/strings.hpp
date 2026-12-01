@@ -69,6 +69,8 @@ struct Strings {
     std::string success = "Success", information = "Information", warning = "Warning", error = "Error";
     // A WebView where no web engine was built in.
     std::string webViewUnavailable = "Web pages can't be shown here";
+    // A video player's surface where no media player was built in.
+    std::string videoPlayerUnavailable = "Video can't be played here";
     // A stepper's step (KotStep), and its state.
     std::string step = "Step", stepNotCompleted = "Not completed", stepCurrent = "Current step", stepCompleted = "Completed";
     std::string decimalSeparator = ".";

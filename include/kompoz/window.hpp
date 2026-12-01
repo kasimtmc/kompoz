@@ -44,15 +44,17 @@
 
 namespace kompoz {
 
-// A window's state (Compose Desktop's WindowState): its size and whether it is minimized, both
-// observable and set from code too (the window follows), the user's changes read back.
+// A window's state (Compose Desktop's WindowState): its size, whether it is minimized and how it is
+// placed, observable and set from code too (the window follows), the user's changes read back.
 class WindowState {
 public:
-    explicit WindowState(Size size = {800, 600}, bool isMinimized = false);
+    explicit WindowState(Size size = {800, 600}, bool isMinimized = false, WindowPlacement placement = WindowPlacement::Floating);
     Size size() const;  // dp
     void setSize(Size size) const;
     bool isMinimized() const;
     void setIsMinimized(bool minimized) const;
+    WindowPlacement placement() const;
+    void setPlacement(WindowPlacement placement) const;
     // The window to the front, restored if it is minimized, the keyboard's focus given to it
     // (Compose Desktop's window.toFront()).
     void toFront() const;
@@ -64,14 +66,15 @@ public:
 };
 
 namespace detail {
-WindowState rememberWindowState(Size size, bool isMinimized, CallSite site);
-// rememberWindowState(size = DpSize(…), isMinimized = false), as Compose Desktop's.
+WindowState rememberWindowState(Size size, bool isMinimized, WindowPlacement placement, CallSite site);
+// rememberWindowState(size = DpSize(…), isMinimized = false, placement = WindowPlacement.Maximized), as Compose Desktop's.
 struct RememberWindowStateImpl {
-    using P = Params<names::Size, names::IsMinimized>;
+    using P = Params<names::Size, names::IsMinimized, names::Placement>;
     template <class... A>
     static WindowState call(CallSite site, A&&... args) {
         static_assert(P::check<A...>());
-        return rememberWindowState(P::get<names::Size>(Size{800, 600}, args...), P::get<names::IsMinimized>(false, args...), site);
+        return rememberWindowState(P::get<names::Size>(Size{800, 600}, args...), P::get<names::IsMinimized>(false, args...),
+                                   P::get<names::Placement>(WindowPlacement::Floating, args...), site);
     }
 };
 } // namespace detail

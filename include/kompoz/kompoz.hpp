@@ -56,6 +56,7 @@
 #include "breadcrumb_bar.hpp"
 #include "color_picker.hpp"
 #include "webview.hpp"
+#include "videoplayer.hpp"
 #include "tray.hpp"
 #include "tree.hpp"
 #include "viewmodel.hpp"

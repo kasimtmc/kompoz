@@ -10,6 +10,8 @@
 #include "../platform/linux/libdbus.hpp"
 #include "../platform/common/wallpaper_colors.hpp"
 
+#include <kompoz/videoplayer.hpp>
+
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -20,6 +22,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <mutex>
+#include <optional>
 #include <signal.h>
 #include <spawn.h>
 #include <string>
@@ -906,6 +910,107 @@ void clipsGoByMimeTypes() {
     CHECK(platform::clipFormats(ClipEntry{}).empty() && platform::clipFromFormats({}, [](const std::string&) { return std::string(); }).items.empty());
 }
 
+#ifdef KOMPOZ_GSTREAMER
+// The video player's engine on GStreamer (videoplayer.hpp): a short Ogg (Theora and Vorbis) made
+// by GStreamer itself, opened (what is known of it, its first frame red), scaled, sought, played
+// to its end at twice the speed; a file that isn't media, and one that isn't there, said so.
+namespace kompoz::platform {
+void useGstVideoEngine();
+}
+void videoIsPlayedByGStreamer() {
+    std::printf("video played by GStreamer\n");
+    kompoz::platform::useGstVideoEngine();
+    fs::path dir = fs::temp_directory_path() / ("kompoz-video-" + std::to_string(getpid()));
+    fs::create_directories(dir);
+    fs::path movie = dir / "red.ogg";
+    // (made with gst-launch-1.0, as a user would: the engine's own GStreamer started by the engine)
+    std::string make = "gst-launch-1.0 -q oggmux name=mux ! filesink location=" + movie.string() +
+                       " videotestsrc num-buffers=48 pattern=solid-color foreground-color=0xffff0000 ! video/x-raw,width=64,height=48,framerate=24/1"
+                       " ! theoraenc ! queue ! mux. audiotestsrc num-buffers=87 ! audio/x-raw,rate=44100,channels=2 ! vorbisenc ! queue ! mux.";
+    if (std::system(make.c_str()) != 0 || !fs::exists(movie)) {
+        std::printf("  (skipped: gst-launch-1.0 with theoraenc, vorbisenc and oggmux is needed to make the video)\n");
+        fs::remove_all(dir);
+        return;
+    }
+    // What the engine posts (from its threads), run here as a UI thread would.
+    std::mutex lock;
+    std::vector<std::function<void()>> posted;
+    auto post = [&](std::function<void()> f) {
+        std::lock_guard l(lock);
+        posted.push_back(std::move(f));
+    };
+    auto until = [&](const std::function<bool()>& done, double seconds) {
+        auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+        while (std::chrono::steady_clock::now() < end) {
+            std::vector<std::function<void()>> now;
+            {
+                std::lock_guard l(lock);
+                now.swap(posted);
+            }
+            for (auto& f : now) f();
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    };
+    std::optional<detail::VideoEngine::Info> info;
+    std::optional<VideoPlayerError> error;
+    int frames = 0, seeked = 0, ended = 0;
+    detail::VideoEngine::Events events{
+        .frame = [&] { ++frames; },
+        .info = [&](detail::VideoEngine::Info i) { info = i; },
+        .seeked = [&] { ++seeked; },
+        .ended = [&] { ++ended; },
+        .error = [&](VideoPlayerError e) { error = e; },
+    };
+    std::unique_ptr<detail::VideoEngine> engine = detail::makeVideoEngine(events, post);
+    CHECK(engine != nullptr);
+    if (!engine) return;
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    // Opened: paused on its first frame, what it is told.
+    engine->open(movie.string());
+    CHECK(until([&] { return info && frames > 0; }, 10));
+    if (info) {
+        CHECK(info->width == 64 && info->height == 48 && std::abs(info->duration - 2.0) < 0.1 && std::abs(info->frameRate - 24) < 0.01f);
+        CHECK(info->audioChannels == 2 && info->audioSampleRate == 44100);
+    }
+    CHECK(engine->lastFrame(rgba, w, h) && w == 64 && h == 48 && rgba.size() == 64u * 48 * 4);
+    if (rgba.size() >= 4) CHECK(rgba[0] > 200 && rgba[1] < 60 && rgba[2] < 60 && rgba[3] == 255);  // (red, opaque)
+    // Scaled down for a smaller surface, played: its frames that size.
+    engine->setOutputSize(32, 24);
+    engine->play();
+    CHECK(until([&] { return engine->lastFrame(rgba, w, h) && w == 32 && h == 24; }, 3));
+    // Sought: there once it says so.
+    engine->pause();
+    engine->seek(1.0);
+    CHECK(until([&] { return seeked > 0; }, 5));
+    CHECK(std::abs(engine->position() - 1.0) < 0.1);
+    // From the start at twice the speed: at its end in about a second.
+    engine->seek(0);
+    CHECK(until([&] { return seeked > 1; }, 5));
+    engine->setRate(2);
+    auto start = std::chrono::steady_clock::now();
+    engine->play();
+    CHECK(until([&] { return ended > 0; }, 5));
+    double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    CHECK(took < 1.6);
+    CHECK(!error);
+    // Not media: the coding's error; not there: the source's.
+    fs::path text = dir / "notes.txt";
+    std::ofstream(text) << "not a video at all, just some words";
+    engine->open(text.string());
+    CHECK(until([&] { return error.has_value(); }, 5));
+    CHECK(error && std::holds_alternative<VideoPlayerError::CodecError>(error->kompoz_value));
+    error.reset();
+    engine->open((dir / "missing.mp4").string());
+    CHECK(until([&] { return error.has_value(); }, 5));
+    CHECK(error && std::holds_alternative<VideoPlayerError::SourceError>(error->kompoz_value));
+    engine.reset();
+    fs::remove_all(dir);
+}
+#endif
+
 int main() {
     setvbuf(stdout, nullptr, _IOLBF, 0);  // what failed seen before a crash
     // libdbus kept loaded throughout, and what it keeps for the process freed at the end, its users
@@ -918,6 +1023,9 @@ int main() {
     wallpaperChangesAreFollowed();
     atspiBridgeServesTheTree();
     atspiBridgeFollowsTheDesktop();
+#ifdef KOMPOZ_GSTREAMER
+    videoIsPlayedByGStreamer();
+#endif
     if (dbus) {
         if (auto shutdown = reinterpret_cast<void (*)()>(dlsym(dbus, "dbus_shutdown"))) shutdown();
         dlclose(dbus);

@@ -9,15 +9,18 @@ namespace kompoz {
 struct WindowState::Data {
     MutableState<Size> size;
     MutableState<bool> minimized;
+    MutableState<WindowPlacement> placement;
     MutableState<int> frontRequests = mutableStateOf(0);  // toFront's, counted: the app core does each once
 };
 
-WindowState::WindowState(Size size, bool isMinimized)
-    : data_(std::make_shared<Data>(Data{mutableStateOf(size), mutableStateOf(isMinimized)})) {}
+WindowState::WindowState(Size size, bool isMinimized, WindowPlacement placement)
+    : data_(std::make_shared<Data>(Data{mutableStateOf(size), mutableStateOf(isMinimized), mutableStateOf(placement)})) {}
 Size WindowState::size() const { return data_->size.get(); }
 void WindowState::setSize(Size size) const { data_->size.set(size); }
 bool WindowState::isMinimized() const { return data_->minimized.get(); }
 void WindowState::setIsMinimized(bool minimized) const { data_->minimized.set(minimized); }
+WindowPlacement WindowState::placement() const { return data_->placement.get(); }
+void WindowState::setPlacement(WindowPlacement placement) const { data_->placement.set(placement); }
 int WindowState::toFrontRequests() const {
     return data_->frontRequests.peek();
 }
@@ -26,8 +29,8 @@ void WindowState::toFront() const {
     data_->frontRequests.set(data_->frontRequests.peek() + 1);
 }
 
-WindowState detail::rememberWindowState(Size size, bool isMinimized, CallSite site) {
-    return remember([&] { return WindowState(size, isMinimized); }, site);
+WindowState detail::rememberWindowState(Size size, bool isMinimized, WindowPlacement placement, CallSite site) {
+    return remember([&] { return WindowState(size, isMinimized, placement); }, site);
 }
 
 void detail::Window(std::function<void()> onCloseRequest, std::optional<WindowState> state, bool visible, std::string title,

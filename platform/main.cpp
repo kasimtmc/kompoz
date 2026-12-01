@@ -28,11 +28,19 @@ namespace kompoz::platform {
 void useWpeWebEngine();  // (linux/webview_wpe.cpp: WebView's engine)
 }
 #endif
+#ifdef KOMPOZ_GSTREAMER
+namespace kompoz::platform {
+void useGstVideoEngine();  // (linux/video_gst.cpp: the video player's engine)
+}
+#endif
 
 int main(int argc, char* argv[]) {
     using namespace kompoz::platform;
 #ifdef KOMPOZ_WPE
     useWpeWebEngine();
+#endif
+#ifdef KOMPOZ_GSTREAMER
+    useGstVideoEngine();
 #endif
 #ifdef KOMPOZ_HEADLESS
     if (headlessRequested()) return runHeadless(argc, argv);

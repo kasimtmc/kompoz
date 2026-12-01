@@ -12,9 +12,9 @@ readval(){ printf '%s ' "$(trmsg "$1" "$2")" >&2; read -r REPLY || exit 1; }
 command -v sudo >/dev/null && SUDO=(sudo) || SUDO=()
 [[ $EUID == 0 ]] && SUDO=()
 if [[ $(uname -s) != Linux ]]; then say 'Only Linux hosts are supported.' 'Yalnızca Linux ana makineleri desteklenir.'; exit 1; fi
-if command -v pacman >/dev/null; then pm=arch; install=(pacman -S --needed); core=(cmake make freetype2 libpng pkgconf); git=git; vk=(vulkan-headers); wl=(libxkbcommon wayland); x11=(libxkbcommon libx11 libxi libxcursor libxrandr); hb=harfbuzz; curl=curl; webp=libwebp; jpeg=libjpeg-turbo; dbus=dbus
-elif command -v apt-get >/dev/null; then pm=apt; install=(apt-get install); core=(cmake make libfreetype-dev libpng-dev pkg-config); git=git; vk=(libvulkan-dev); wl=(libxkbcommon-dev libwayland-dev); x11=(libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev); hb=libharfbuzz-dev; curl=libcurl4-openssl-dev; webp=libwebp-dev; jpeg=libturbojpeg0-dev; dbus=libdbus-1-3
-elif command -v dnf >/dev/null; then pm=fedora; install=(dnf install); core=(cmake make freetype-devel libpng-devel pkgconf-pkg-config); git=git; vk=(vulkan-headers); wl=(libxkbcommon-devel wayland-devel); x11=(libxkbcommon-devel libX11-devel libXi-devel libXcursor-devel libXrandr-devel); hb=harfbuzz-devel; curl=libcurl-devel; webp=libwebp-devel; jpeg=libjpeg-turbo-devel; dbus=dbus-libs
+if command -v pacman >/dev/null; then pm=arch; install=(pacman -S --needed); core=(cmake make freetype2 libpng pkgconf); git=git; vk=(vulkan-headers); wl=(libxkbcommon wayland); x11=(libxkbcommon libx11 libxi libxcursor libxrandr); hb=harfbuzz; curl=curl; webp=libwebp; jpeg=libjpeg-turbo; dbus=dbus; gst=(gstreamer gst-plugins-base gst-plugins-good gst-libav)
+elif command -v apt-get >/dev/null; then pm=apt; install=(apt-get install); core=(cmake make libfreetype-dev libpng-dev pkg-config); git=git; vk=(libvulkan-dev); wl=(libxkbcommon-dev libwayland-dev); x11=(libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev); hb=libharfbuzz-dev; curl=libcurl4-openssl-dev; webp=libwebp-dev; jpeg=libturbojpeg0-dev; dbus=libdbus-1-3; gst=(libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-libav)
+elif command -v dnf >/dev/null; then pm=fedora; install=(dnf install); core=(cmake make freetype-devel libpng-devel pkgconf-pkg-config); git=git; vk=(vulkan-headers); wl=(libxkbcommon-devel wayland-devel); x11=(libxkbcommon-devel libX11-devel libXi-devel libXcursor-devel libXrandr-devel); hb=harfbuzz-devel; curl=libcurl-devel; webp=libwebp-devel; jpeg=libjpeg-turbo-devel; dbus=dbus-libs; gst=(gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-good gstreamer1-plugin-libav)
 else say 'Unsupported package manager.' 'Desteklenmeyen paket yöneticisi.'; exit 1; fi
 say 'Kompoz dependency installer' 'Kompoz bağımlılık kurucusu'
 say 'Uses configured repositories only; no third-party repositories are added.' 'Yalnızca yapılandırılmış depolar kullanılır; üçüncü taraf depo eklenmez.'
@@ -97,6 +97,7 @@ if [[ $target == 1 || $target == 4 ]]; then
   jv=$(candidate "$jpeg" || true); jm=$(major "$jv"); if [[ -n $jm ]] && (( jm >= 3 )); then packages+=("$jpeg"); else say 'Skipping JPEG: repository version is unavailable or below 3.0.' 'JPEG atlanıyor: depo sürümü bulunamadı veya 3.0 altında.'; fi
  fi
  if ask 'Install runtime D-Bus library (desktop theme/accent detection)?' 'D-Bus çalışma zamanı kütüphanesi (masaüstü tema/vurgu rengi) kurulsun mu?'; then packages+=("$dbus"); fi
+ if ask 'Install GStreamer (video player, with its MP4/WebM decoders)?' 'GStreamer (video oynatıcı, MP4/WebM çözücüleriyle) kurulsun mu?'; then packages+=("${gst[@]}"); fi
 fi
 # (Both backends add xkbcommon: once is enough.)
 declare -A seen; unique=(); for p in "${packages[@]}"; do [[ -n ${seen[$p]} ]] || { seen[$p]=1; unique+=("$p"); }; done; packages=("${unique[@]}")

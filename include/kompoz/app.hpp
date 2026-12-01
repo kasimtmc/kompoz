@@ -31,6 +31,11 @@ struct WindowPopup {
     bool operator==(const WindowPopup&) const = default;
 };
 
+// How a window is on the screen (Compose Desktop's WindowPlacement): at its own size and place,
+// maximized (filling the screen's work area, with the window manager's frame), or fullscreen
+// (filling the screen, nothing else over it).
+enum class WindowPlacement { Floating, Maximized, Fullscreen };
+
 // Which GPU draws, on a computer with two (a laptop's integrated one and a discrete one), as Compose
 // Desktop's Skiko has it (skiko.directx.gpu.priority). Auto: the one the screen is on where the
 // platform tells (Linux), else the integrated one; Integrated: the integrated one; Discrete: the

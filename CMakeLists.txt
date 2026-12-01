@@ -88,6 +88,7 @@ add_library(kompoz_core STATIC
     src/breadcrumb_bar.cpp
     src/color_picker.cpp
     src/webview.cpp
+    src/videoplayer.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp
@@ -410,6 +411,30 @@ if(KOMPOZ_BUILD_APP)
                 message(STATUS "Kompoz: WPE WebKit not found; a WebView says pages can't be shown")
             endif()
         endif()
+        # The video player's engine (videoplayer.hpp): GStreamer 1.x's playbin, where it is
+        # (pkg-config's gstreamer-1.0, gstreamer-app-1.0, gstreamer-video-1.0); without it a video
+        # player's surface says video can't be played. What it plays: the GStreamer plugins installed.
+        set(KOMPOZ_WITH_GSTREAMER AUTO CACHE STRING "The video player's engine on Linux, GStreamer: AUTO (when found), ON (required) or OFF")
+        set_property(CACHE KOMPOZ_WITH_GSTREAMER PROPERTY STRINGS AUTO ON OFF)
+        if(kompoz_linux_platform AND NOT KOMPOZ_WITH_GSTREAMER STREQUAL "OFF")
+            find_package(PkgConfig QUIET)
+            if(PkgConfig_FOUND)
+                pkg_check_modules(KOMPOZ_GST QUIET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0)
+            endif()
+            if(KOMPOZ_GST_FOUND)
+                target_sources(kompoz_app PRIVATE platform/linux/video_gst.cpp)
+                # (by the libraries' own paths, not pkg-config's imported target: the installed package exports them so)
+                target_include_directories(kompoz_app PRIVATE ${KOMPOZ_GST_INCLUDE_DIRS})
+                target_compile_options(kompoz_app PRIVATE ${KOMPOZ_GST_CFLAGS_OTHER})
+                target_link_libraries(kompoz_app PRIVATE ${KOMPOZ_GST_LINK_LIBRARIES})
+                target_compile_definitions(kompoz_app PRIVATE KOMPOZ_GSTREAMER=1)
+                message(STATUS "Kompoz: video player on GStreamer ${KOMPOZ_GST_gstreamer-1.0_VERSION}")
+            elseif(KOMPOZ_WITH_GSTREAMER STREQUAL "ON")
+                message(FATAL_ERROR "KOMPOZ_WITH_GSTREAMER=ON: GStreamer 1.x (pkg-config gstreamer-1.0, gstreamer-app-1.0, gstreamer-video-1.0) not found")
+            else()
+                message(STATUS "Kompoz: GStreamer not found; a video player says video can't be played")
+            endif()
+        endif()
     endif()
     # Text is shaped with HarfBuzz when it is there: ligatures, kerning, Arabic joining, Indic
     # scripts, emoji sequences.
@@ -491,6 +516,12 @@ if(KOMPOZ_BUILD_APP)
                        platform/common/system.cpp)
         target_link_libraries(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,INTERFACE_LINK_LIBRARIES>)
         target_compile_definitions(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,COMPILE_DEFINITIONS>)
+        if(KOMPOZ_GST_FOUND)  # (the video player's engine, with GStreamer itself)
+            target_sources(kompoz_platform_tests PRIVATE platform/linux/video_gst.cpp)
+            target_include_directories(kompoz_platform_tests PRIVATE ${KOMPOZ_GST_INCLUDE_DIRS})
+            target_compile_options(kompoz_platform_tests PRIVATE ${KOMPOZ_GST_CFLAGS_OTHER})
+            target_link_libraries(kompoz_platform_tests PRIVATE ${KOMPOZ_GST_LINK_LIBRARIES})
+        endif()
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND WIN32)
         add_executable(kompoz_platform_tests tests/platform_tests_windows.cpp platform/windows/uia_bridge.cpp)

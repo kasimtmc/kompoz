@@ -1047,6 +1047,25 @@ struct TargetScale {};
 struct NavigationItems {};
 struct NavigationSuiteType {};
 struct Shortcut {};
+struct Placement {};  // (WindowState's)
+// (the video player's: videoplayer.hpp)
+struct AudioMode {};
+struct CacheConfig {};
+struct Subtitles {};
+struct CurrentTimeMs {};
+struct IsPlaying {};
+struct DurationMs {};
+struct SubtitleTrack {};
+struct SubtitlesEnabled {};
+struct PlayerState {};
+struct Overlay {};
+struct Bitrate {};
+struct FrameRate {};
+struct AudioChannels {};
+struct AudioSampleRate {};
+struct Uri {};
+struct File {};
+struct InitializeplayerState {};
 } // namespace detail::names
 inline namespace args {
 inline constexpr Param<detail::names::Modifier> modifier;
@@ -1819,6 +1838,25 @@ inline constexpr Param<detail::names::AmbientShadowColor> ambientShadowColor;
 inline constexpr Param<detail::names::SpotShadowColor> spotShadowColor;
 inline constexpr Param<detail::names::CompositingStrategy> compositingStrategy;
 inline constexpr Param<detail::names::BlendMode> blendMode;
+inline constexpr Param<detail::names::Placement> placement;  // (WindowState's)
+// (the video player's: videoplayer.hpp)
+inline constexpr Param<detail::names::AudioMode> audioMode;
+inline constexpr Param<detail::names::CacheConfig> cacheConfig;
+inline constexpr Param<detail::names::Subtitles> subtitles;
+inline constexpr Param<detail::names::CurrentTimeMs> currentTimeMs;
+inline constexpr Param<detail::names::IsPlaying> isPlaying;
+inline constexpr Param<detail::names::DurationMs> durationMs;
+inline constexpr Param<detail::names::SubtitleTrack> subtitleTrack;
+inline constexpr Param<detail::names::SubtitlesEnabled> subtitlesEnabled;
+inline constexpr Param<detail::names::PlayerState> playerState;
+inline constexpr Param<detail::names::Overlay> overlay;
+inline constexpr Param<detail::names::Bitrate> bitrate;
+inline constexpr Param<detail::names::FrameRate> frameRate;
+inline constexpr Param<detail::names::AudioChannels> audioChannels;
+inline constexpr Param<detail::names::AudioSampleRate> audioSampleRate;
+inline constexpr Param<detail::names::Uri> uri;
+inline constexpr Param<detail::names::File> file;
+inline constexpr Param<detail::names::InitializeplayerState> initializeplayerState;
 } // namespace arg
 
 // KompozitionLocalProvider(LocalX provides x, content = content), with one to three values or a

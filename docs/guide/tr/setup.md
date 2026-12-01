@@ -37,6 +37,7 @@ Kurucu soruları teker teker sorar. Bir sayıyla ya da `e` (evet) veya `h` (hay�
 | HarfBuzz kurulsun mu? | `e` | Metin her dilde doğru görünür. |
 | Linux arka ucu | `3` | Hem Wayland hem X11: uygulamalarınız her türlü masaüstü oturumunda açılır. |
 | libcurl, libwebp, libturbojpeg, D-Bus | her birine `e` | İnternetten resimler, WebP ve JPEG resimleri, masaüstünüzün renkleri ve koyu modu. |
+| GStreamer kurulsun mu? | `e` | Uygulamalarınızda videolar oynar. |
 | Kurulum başlatılsın mı? | `e` | Şimdi paketleri kurar. Parolanızı sorar (bu `sudo`'dur): yazıp **Enter**'a basın. Yazarken göremezsiniz: bu normal. |
 | Kompoz GitHub'dan şimdi indirilsin mi? | `e`, sonra **Enter** | Kompoz, ev klasörünüzde `kompoz` adlı bir klasöre konur. |
 | Kompoz ve showcase'i şimdi derlensin mi? | `e` | Birkaç dakika sürer. Çok fazla yazı akar: bu normal. |
@@ -97,7 +98,7 @@ Aynısı, elle; öğrenmek ya da kendiniz yapmak istediğinizde:
 - Android ve web için derlemeyi yapan makinenin de bir C++ derleyicisi: Kompoz'un derleyicisi kompozc orada çalışır (bkz. [aşağısı](#kompozc)).
 - FreeType ve libpng.
 - İsteğe bağlı: metin şekillendirme için HarfBuzz (Arapça harf bağlama, Hint yazıları, bitişik harfler, emoji dizileri). Olmadan metin karakter karakter çizilir.
-- Linux'ta isteğe bağlı: `AsyncImage`'ın resim indirmek ve WebP ile JPEG çözmek için kullandığı libcurl, libwebp ve libturbojpeg (3.0 ya da sonrası). libdbus, varsa, masaüstünün vurgu rengini ve açık ya da koyu tercihini okumak için çalışma anında yüklenir.
+- Linux'ta isteğe bağlı: `AsyncImage`'ın resim indirmek ve WebP ile JPEG çözmek için kullandığı libcurl, libwebp ve libturbojpeg (3.0 ya da sonrası). libdbus, varsa, masaüstünün vurgu rengini ve açık ya da koyu tercihini okumak için çalışma anında yüklenir. Video oynatıcı için GStreamer (`gstreamer-1.0`, `gstreamer-app-1.0`, `gstreamer-video-1.0`; `libgstreamer1.0-dev` ve `libgstreamer-plugins-base1.0-dev`), oynattığını çözen eklentileriyle (`gst-plugins-good`, `gst-libav`).
 - Linux'ta xkbcommon'ın başlıkları (`libxkbcommon-dev`; Arch'ta `libxkbcommon` ile gelir), bunlarla birlikte bir Wayland oturumunun üzerinde çalıştığı Kompoz'un kendi Wayland platformu için Wayland'inkiler (`libwayland-dev`; `wayland`), bir X11 oturumunun üzerinde çalıştığı X11 platformu için de X11'in, XInput 2'nin, Xcursor'ın ve XRandR'ın başlıkları (`libx11-dev`, `libxi-dev`, `libxcursor-dev`, `libxrandr-dev`; `libx11`, `libxi`, `libxcursor`, `libxrandr`); kitaplıkları çalışma anında yüklenir. İkisinden en az biri gerekir.
 - Linux'ta GPU çiziminin Vulkan arka ucu için Vulkan'ın başlıkları (`libvulkan-dev`; Arch'ta ve Fedora'da `vulkan-headers`); Vulkan'ın kendisi çalışma anında yüklenir. Yoksa `scripts/fetch-deps.sh` onları indirir.
 
@@ -237,7 +238,7 @@ fun Phones(apps: List<String>) {
 }
 ```
 
-`WindowState` pencerenin boyutunu (dp) ve küçültülmüş olup olmadığını tutar; ikisi de koddan ayarlanır (pencere ona uyar) ve kullanıcı değiştirdikçe geri okunur. `toFront()` pencereyi geri getirip klavye odağıyla öne çıkarır. `visible = false` onu oluşturulmuş ama gösterilmemiş tutar. Uygulamanın penceresini kapatmak hepsini kapatır. Bir uygulamaya tek pencere veren Android'de ve web'de bir `Window` gösterilmez. Bir betik birine başlığıyla ulaşır: `@Mesajlar: shot mesajlar.png` ([Araçlar](tools.md) sayfasına bakın).
+`WindowState` pencerenin boyutunu (dp), küçültülmüş olup olmadığını ve yerleşimini (`placement`: `WindowPlacement.Floating`, `Maximized` ya da `Fullscreen`; `rememberWindowState(placement = …)`) tutar; hepsi koddan ayarlanır (pencere ona uyar) ve kullanıcı değiştirdikçe geri okunur (Linux'ta; başka yerlerde şimdilik yerleşim yalnızca pencereye gider). `toFront()` pencereyi geri getirip klavye odağıyla öne çıkarır. `visible = false` onu oluşturulmuş ama gösterilmemiş tutar. Uygulamanın penceresini kapatmak hepsini kapatır. Bir uygulamaya tek pencere veren Android'de ve web'de bir `Window` gösterilmez. Bir betik birine başlığıyla ulaşır: `@Mesajlar: shot mesajlar.png` ([Araçlar](tools.md) sayfasına bakın).
 
 ## Platformlar
 

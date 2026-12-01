@@ -4,6 +4,18 @@
 
 ## Unreleased
 
+- **Video player** (kdroidFilter's ComposeMediaPlayer API; Compose has none): `rememberVideoPlayerState`,
+  `VideoPlayerSurface` (its picture scaled by `contentScale`, the app's `overlay` over it, fullscreen in a window of
+  its own), `VideoPlayerState` (open a URL, file or asset playing or paused; play, pause, stop, seek, the slider's
+  0..1000 with `seekStart`/`seekFinished`, volume, speed, loop, `onPlaybackEnded`/`onRestart`, the times, metadata,
+  errors by kind), `PreviewableVideoPlayerState`, SRT and WebVTT subtitles (`SubtitleTrack`, `SrtParser`,
+  `WebVttParser`, `SubtitleDisplay`, `ComposeSubtitleLayer`). On Linux GStreamer plays it (`KOMPOZ_WITH_GSTREAMER`,
+  on when found): playbin's frames scaled down to the surface's size and drawn as any other content, its sound
+  through scaletempo (the pitch kept at other speeds) to the desktop's sound server. Tested against GStreamer in the
+  Linux platform tests.
+- **Window placement** (Compose Desktop's `WindowPlacement`): `WindowState.placement` (`Floating`, `Maximized`,
+  `Fullscreen`; `rememberWindowState(placement = …)`) asked of the compositor on Wayland and the window manager on
+  X11 (EWMH), and read back as the user changes it.
 - **WebView on the web**: an `<iframe>` laid over the canvas where the WebView is and cut to the part of it shown, the
   browser giving it its own input. For pages of the app's own origin (HTML given to it, the app's files): the title
   (followed as it changes), the address, scripts (values as JSON), the JS bridge, the console and the scroll, put in

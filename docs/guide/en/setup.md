@@ -37,6 +37,7 @@ The installer asks questions, one at a time. Answer with a number or with `y` (y
 | Install HarfBuzz? | `y` | Text looks right in every language. |
 | Linux backend | `3` | Both Wayland and X11: your apps open in any kind of desktop session. |
 | libcurl, libwebp, libturbojpeg, D-Bus | `y` to each | Pictures from the internet, WebP and JPEG pictures, and your desktop's colors and dark mode. |
+| Install GStreamer? | `y` | Videos play in your apps. |
 | Proceed with installation? | `y` | Now it installs the packages. It asks for your password (that's `sudo`): type it and press **Enter**. You don't see it as you type: that's normal. |
 | Download Kompoz from GitHub now? | `y`, then **Enter** | Kompoz is put in a folder named `kompoz` in your home folder. |
 | Build Kompoz and its showcase now? | `y` | This takes a few minutes. Lots of text goes by: that's normal. |
@@ -97,7 +98,7 @@ The same, by hand, for when you want to know or do it yourself:
 - For Android and the web, a C++ compiler for the machine that builds as well: Kompoz's compiler, kompozc, runs there (see [below](#kompozc)).
 - FreeType and libpng.
 - Optional: HarfBuzz for text shaping (Arabic joining, Indic scripts, ligatures, emoji sequences). Without it, text is drawn character by character.
-- Optional on Linux: libcurl, libwebp and libturbojpeg (3.0 or later), which `AsyncImage` uses to download images and decode WebP and JPEG. libdbus is loaded at run time, if present, to read the desktop's accent color and its light or dark preference.
+- Optional on Linux: libcurl, libwebp and libturbojpeg (3.0 or later), which `AsyncImage` uses to download images and decode WebP and JPEG. libdbus is loaded at run time, if present, to read the desktop's accent color and its light or dark preference. GStreamer (`gstreamer-1.0`, `gstreamer-app-1.0`, `gstreamer-video-1.0`; `libgstreamer1.0-dev` and `libgstreamer-plugins-base1.0-dev`) for the video player, with the plugins that decode what it plays (`gst-plugins-good`, `gst-libav`).
 - On Linux, xkbcommon's headers (`libxkbcommon-dev`; on Arch they come with `libxkbcommon`) with Wayland's (`libwayland-dev`; `wayland`) for Kompoz's own Wayland platform, which a Wayland session runs on, and X11's, XInput 2's, Xcursor's and XRandR's (`libx11-dev`, `libxi-dev`, `libxcursor-dev`, `libxrandr-dev`; `libx11`, `libxi`, `libxcursor`, `libxrandr`) for its X11 platform, which an X11 session runs on; their libraries are loaded at run time. At least one of the two is needed.
 - On Linux, Vulkan's headers (`libvulkan-dev`; `vulkan-headers` on Arch and Fedora), for the GPU renderer's Vulkan backend; Vulkan itself is loaded at run time. Without them, `scripts/fetch-deps.sh` downloads them.
 
@@ -237,7 +238,7 @@ fun Phones(apps: List<String>) {
 }
 ```
 
-`WindowState` holds its size (dp) and whether it is minimized, both set from code (the window follows) and read back as the user changes them; `toFront()` restores it and brings it to the front with the keyboard's focus. `visible = false` keeps it composed but not shown. Closing the app's window closes them all. On Android and the web, which give an app one window, a `Window` isn't shown. A script reaches one by its title: `@Messages: shot messages.png` (see [Tools](tools.md)).
+`WindowState` holds its size (dp), whether it is minimized and its `placement` (`WindowPlacement.Floating`, `Maximized` or `Fullscreen`; `rememberWindowState(placement = …)`), all set from code (the window follows) and read back as the user changes them (on Linux; elsewhere as yet the placement only goes to the window); `toFront()` restores it and brings it to the front with the keyboard's focus. `visible = false` keeps it composed but not shown. Closing the app's window closes them all. On Android and the web, which give an app one window, a `Window` isn't shown. A script reaches one by its title: `@Messages: shot messages.png` (see [Tools](tools.md)).
 
 ## Platforms
 

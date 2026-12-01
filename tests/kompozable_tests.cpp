@@ -4694,6 +4694,129 @@ TEST(markdown_as_the_renderer_writes_it) {
     CHECK(std::ranges::any_of(drawn, [](const std::string& t) { return t.starts_with("KOD "); }));
 }
 
+// A player as ComposeMediaPlayer's README and sample write one: a remembered state opened paused,
+// its surface with the app's controls over it, the slider (0..1000) seeking where the finger leaves
+// it, play and pause, the volume, the times, the media's size, a network error told apart, the end.
+@Kompozable
+fun MoviePlayer() {
+    val playerState = rememberVideoPlayerState()
+    var ended by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        playerState.loop = false
+        playerState.onPlaybackEnded = { ended++ }
+        playerState.openUri("https://media.w3.org/2010/05/sintel/trailer.mp4", initializeplayerState = InitialPlayerState.PAUSE)
+    }
+    Column {
+        VideoPlayerSurface(
+            playerState = playerState,
+            modifier = Modifier.fillMaxWidth().height(200.dp),
+            contentScale = ContentScale.Crop,
+            overlay = {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    TextButton(onClick = { playerState.toggleFullscreen() }, modifier = Modifier.align(Alignment.BottomEnd)) {
+                        Text(if (playerState.isFullscreen) "Küçült" else "Tam ekran")
+                    }
+                }
+            },
+        )
+        Slider(
+            value = playerState.sliderPos,
+            onValueChange = {
+                playerState.sliderPos = it
+                playerState.userDragging = true
+            },
+            onValueChangeFinished = {
+                playerState.userDragging = false
+                playerState.seekTo(playerState.sliderPos)
+            },
+            valueRange = 0f..1000f,
+        )
+        Text("${playerState.positionText} / ${playerState.durationText}", modifier = Modifier.testTag("süre"))
+        Button(onClick = { if (playerState.isPlaying) playerState.pause() else playerState.play() }) {
+            Text(if (playerState.isPlaying) "Duraklat" else "Oynat")
+        }
+        Slider(value = playerState.volume, onValueChange = { playerState.volume = it }, valueRange = 0f..1f)
+        Text("${playerState.metadata.width ?: 0}x${playerState.metadata.height ?: 0}", modifier = Modifier.testTag("boyut"))
+        val error = playerState.error
+        if (error is VideoPlayerError.NetworkError) Text("Ağ: ${error.message}", modifier = Modifier.testTag("hata"))
+        Text("bitti $ended", modifier = Modifier.testTag("bitti"))
+    }
+}
+
+// The rest of the library as Kotlin writes it: a state for a preview, the subtitles' parsers, a
+// subtitle track chosen, metadata made and copied, a window maximized.
+@Kompozable
+fun PlayerParts() {
+    val preview = PreviewableVideoPlayerState(isPlaying = false, positionText = "00:42")
+    val cues = SrtParser.parse("1\n00:00:01,000 --> 00:00:02,000\nMerhaba\n")
+    val track = SubtitleTrack(label = "Türkçe", language = "tr", src = "tr.srt")
+    val metadata = VideoMetadata(title = "Sintel").copy(width = 1280)
+    val window = rememberWindowState(placement = WindowPlacement.Maximized)
+    Column {
+        Text("${preview.positionText} ${if (preview.isPlaying) "oynuyor" else "duruyor"}", modifier = Modifier.testTag("önizleme"))
+        Text(cues.cues.first().text, modifier = Modifier.testTag("altyazı"))
+        Text("${track.label} ${metadata.title} ${metadata.width}", modifier = Modifier.testTag("parça"))
+        Text(if (window.placement == WindowPlacement.Maximized) "büyük" else "değil", modifier = Modifier.testTag("pencere"))
+        SubtitleDisplay(subtitles = cues, currentTimeMs = 1500L)
+    }
+}
+
+namespace {
+// A media player of the test's: what it was asked, and its events to send.
+struct MovieEngine final : detail::VideoEngine {
+    std::vector<std::string>* log;
+    Events events;
+    MovieEngine(std::vector<std::string>* log, Events events) : log(log), events(std::move(events)) {}
+    void open(const std::string& uri) override { log->push_back(uri); }
+    void openAsset(const std::string&) override {}
+    void play() override { log->push_back("play"); }
+    void pause() override { log->push_back("pause"); }
+    void close() override {}
+    void seek(double s) override { log->push_back("seek " + std::to_string(int(s))); }
+    void setVolume(float) override {}
+    void setRate(float) override {}
+    double position() override { return 30; }
+    bool lastFrame(std::vector<uint8_t>&, int&, int&) override { return false; }
+};
+} // namespace
+
+TEST(video_player_as_compose_media_player_writes_it) {
+    std::vector<std::string> log;
+    MovieEngine* engine = nullptr;
+    detail::setVideoEngineFactory([&](detail::VideoEngine::Events events, std::function<void(std::function<void()>)>) {
+        auto e = std::make_unique<MovieEngine>(&log, std::move(events));
+        engine = e.get();
+        return e;
+    });
+    KompozTestRule rule([] { MoviePlayer(); }, {400, 800});
+    CHECK(engine && (log == std::vector<std::string>{"https://media.w3.org/2010/05/sintel/trailer.mp4"}));
+    detail::VideoEngine::Info info;
+    info.width = 1280, info.height = 544, info.duration = 52;
+    engine->events.info(info);
+    rule.waitForIdle();
+    // Opened paused: its size and times told; played and paused by the button.
+    CHECK(rule.onNodeWithTag("boyut").text() == "1280x544" && rule.onNodeWithTag("süre").text() == "00:30 / 00:52");
+    CHECK((log == std::vector<std::string>{"https://media.w3.org/2010/05/sintel/trailer.mp4"}));
+    rule.onNodeWithText("Oynat").performClick();
+    rule.onNodeWithText("Duraklat").performClick();
+    CHECK((std::vector<std::string>(log.begin() + 1, log.end()) == std::vector<std::string>{"play", "pause"}));
+    // The end told; a network error told apart; fullscreen asked from the overlay.
+    engine->events.ended();
+    engine->events.error(VideoPlayerError::NetworkError{"bağlantı yok"});
+    rule.waitForIdle();
+    CHECK(rule.onNodeWithTag("bitti").text() == "bitti 1" && rule.onNodeWithTag("hata").text() == "Ağ: bağlantı yok");
+    rule.onNodeWithText("Tam ekran").performClick();
+    CHECK(rule.host().windowRequests().size() == 1);
+    detail::setVideoEngineFactory({});
+}
+
+TEST(video_player_parts_as_kotlin_writes_them) {
+    KompozTestRule rule([] { PlayerParts(); }, {400, 800});
+    CHECK(rule.onNodeWithTag("önizleme").text() == "00:42 duruyor" && rule.onNodeWithTag("altyazı").text() == "Merhaba");
+    CHECK(rule.onNodeWithTag("parça").text() == "Türkçe Sintel 1280" && rule.onNodeWithTag("pencere").text() == "büyük");
+    CHECK(rule.onAllNodesWithText("Merhaba").size() == 2);  // (and the subtitle shown at 1.5 s)
+}
+
 int main(int argc, char** argv) {
     for (auto& [name, fn] : registry()) {
         if (argc > 1 && std::string_view(name).find(argv[1]) == std::string_view::npos) continue;

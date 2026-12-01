@@ -4062,9 +4062,9 @@ private:
         out_->text(", " + capture("[&]") + "(auto& kompoz_copy) {");
         Scoped inside(global_);
         for (size_t i = 1; i < c.kids.size(); ++i) {
-            out_->text(" kompoz_copy." + cppName(c.names[i - 1]) + " = ");
+            out_->text(" KOMPOZ_KT_SET((kompoz_copy), " + cppName(c.names[i - 1]) + ", " + setterOf(c.names[i - 1]) + ", (");
             expr(*c.kids[i]);
-            out_->text(";");
+            out_->text("));");
         }
         out_->text(" })");
         return true;

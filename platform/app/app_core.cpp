@@ -5,6 +5,7 @@
 #include "title_bar.hpp"
 
 #include <kompoz/display_list.hpp>
+#include <kompoz/videoplayer.hpp>
 #include <kompoz/host.hpp>
 #include <kompoz/preview.hpp>
 #include <kompoz/tray.hpp>
@@ -71,6 +72,7 @@ struct AppState {
         std::string title;
         Size size;
         bool minimized = false;
+        WindowPlacement placement = WindowPlacement::Floating;
         int front = 0;
     } applied;
     bool mediaProbed = false;  // a microphone and a camera looked for (after the first frame)
@@ -199,6 +201,9 @@ void updateMetrics(App& app) {
         Size size{float(m.pointWidth) * app.pointToDp, float(m.pointHeight) * app.pointToDp};
         if (std::abs(size.width - app.applied.size.width) >= 0.5f || std::abs(size.height - app.applied.size.height) >= 0.5f)
             app.window->state.setSize(app.applied.size = size);
+        // (and its placement, as the window manager has it: the user's maximizing, a fullscreen's end)
+        if (std::optional<WindowPlacement> placement = app.platform.placement(); placement && *placement != app.applied.placement)
+            app.window->state.setPlacement(app.applied.placement = *placement);
     }
     app.fonts->setScale(scale);
     if (app.gpuCanvas) app.gpuCanvas->scale = scale;
@@ -1052,7 +1057,7 @@ bool AppCore::start(int argc, char** argv) {
         app.config.popup = w->popup;
         app.config.undecorated = w->undecorated || w->popup.has_value();
         app.config.transparent = w->transparent;
-        app.applied = {w->title, size, false, 0};
+        app.applied = {w->title, size, false, WindowPlacement::Floating, 0};  // (its placement asked for once it is open)
     } else {
         static App* logged = nullptr;  // (the GPU layer's messages into the platform's log)
         logged = &app;
@@ -1133,6 +1138,8 @@ bool AppCore::start(int argc, char** argv) {
     });
 
     kompoz::detail::setImageDecoder([](const std::vector<uint8_t>& bytes) { return decodeImage(bytes); });  // (decodeToImageBitmap)
+    kompoz::detail::setHttpGet([](const std::string& url) { return httpBytes(url); });  // (subtitles' files)
+    kompoz::detail::setFileReader([](const std::string& path) { return platform::readFile(path); });
     KompozHost::Callbacks callbacks{
         .loadImage = [](std::string_view path) { return loadImageFile(path); },
         .loadImageAsync = [](const std::string& model, kompoz::ImageRequestSize size, std::function<void(kompoz::ImageBitmap)> done) {
@@ -1303,6 +1310,10 @@ void AppCore::syncWindow() {
     if (bool minimized = w.state.isMinimized(); minimized != app.applied.minimized) {
         app.applied.minimized = minimized;
         app.platform.setMinimized(minimized);
+    }
+    if (WindowPlacement placement = w.state.placement(); placement != app.applied.placement) {
+        app.applied.placement = placement;
+        app.platform.setPlacement(placement);
     }
     if (int front = w.state.toFrontRequests(); front != app.applied.front) {
         app.applied.front = front;

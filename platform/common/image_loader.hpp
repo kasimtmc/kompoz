@@ -28,6 +28,9 @@ void startImageDiskCache(const std::string& appName, uint64_t maxBytes);
 void stopImageLoader();
 // An image asset (the APK's on Android) or a file next to the binary, decoded; empty if it can't be.
 ImageBitmap loadImageFile(std::string_view path);
+// The body of an http(s) GET (the platform's own way: libcurl, WinHTTP, Android's), on the
+// calling thread; empty if it failed.
+std::vector<uint8_t> httpBytes(const std::string& url);
 // A screenshot from pixels read back (RGBA, top row first), as a PNG.
 void savePixels(const std::string& path, int w, int h, const std::vector<uint8_t>& pixels);
 

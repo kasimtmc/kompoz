@@ -4,6 +4,18 @@
 
 ## Yayımlanmadı
 
+- **Video oynatıcı** (kdroidFilter'ın ComposeMediaPlayer API'si; Compose'da yok): `rememberVideoPlayerState`,
+  `VideoPlayerSurface` (resmi `contentScale`'e göre ölçeklenir, üstünde uygulamanın `overlay`'i, kendi penceresinde
+  tam ekran), `VideoPlayerState` (bir adresi, dosyayı ya da varlığı oynayarak ya da duraklatılmış açmak; oynatma,
+  duraklatma, durdurma, sarma, `seekStart`/`seekFinished` ile sürgünün 0..1000'i, ses düzeyi, hız, döngü,
+  `onPlaybackEnded`/`onRestart`, zamanlar, metadata, türüne göre hatalar), `PreviewableVideoPlayerState`, SRT ve
+  WebVTT altyazıları (`SubtitleTrack`, `SrtParser`, `WebVttParser`, `SubtitleDisplay`, `ComposeSubtitleLayer`).
+  Linux'ta GStreamer oynatıyor (`KOMPOZ_WITH_GSTREAMER`, bulunduğunda açık): playbin'in kareleri yüzeyin boyutuna
+  küçültülüp diğer içerik gibi çiziliyor, sesi scaletempo'dan (başka hızlarda perde korunur) masaüstünün ses
+  sunucusuna gidiyor. Linux platform testlerinde GStreamer'a karşı sınandı.
+- **Pencere yerleşimi** (Compose Desktop'un `WindowPlacement`'ı): `WindowState.placement` (`Floating`, `Maximized`,
+  `Fullscreen`; `rememberWindowState(placement = …)`) Wayland'de bileşikleştiriciye, X11'de pencere yöneticisine
+  (EWMH) soruluyor ve kullanıcı değiştirdikçe geri okunuyor.
 - **Web'de WebView**: WebView'un olduğu yere tuvalin üstüne konan ve görünen kısmına kırpılan bir `<iframe>`; girdisini
   tarayıcı verir. Uygulamanın kendi kökenindeki sayfalar için (ona verilen HTML, uygulamanın dosyaları): başlık
   (değiştikçe izlenir), adres, betikler (değerleri JSON olarak), JS köprüsü, konsol ve kaydırma, diğer motorlar gibi

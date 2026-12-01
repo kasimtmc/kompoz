@@ -509,6 +509,43 @@ fun SavedBrowser() {
 
 A WebView that goes and comes back (a tab, a screen of the back stack) shows its page again the same way: `state.viewState` and `state.scrollOffset` are what it was when it went.
 
+### Video
+
+Compose has no video player; Kompoz has kdroidFilter's ComposeMediaPlayer, the one Compose Multiplatform apps use. A state plays the media and says how playback goes, a surface shows the picture with your controls over it:
+
+```kotlin
+@Kompozable
+fun Player() {
+    val playerState = rememberVideoPlayerState()
+    LaunchedEffect(playerState) {
+        playerState.openUri("https://media.w3.org/2010/05/sintel/trailer.mp4", initializeplayerState = InitialPlayerState.PAUSE)
+    }
+    Column {
+        VideoPlayerSurface(
+            playerState = playerState,
+            modifier = Modifier.fillMaxWidth().height(240.dp),
+            overlay = {
+                if (playerState.isLoading) CircularProgressIndicator()
+            },
+        )
+        Slider(value = playerState.sliderPos, onValueChange = { playerState.seekStart(it) },
+               onValueChangeFinished = { playerState.seekFinished() }, valueRange = 0f..1000f)
+        Text("${playerState.positionText} / ${playerState.durationText}")
+        Button(onClick = { if (playerState.isPlaying) playerState.pause() else playerState.play() }) {
+            Text(if (playerState.isPlaying) "Pause" else "Play")
+        }
+    }
+}
+```
+
+`openUri` takes a path or a URL (`file://`, `http(s)://` and whatever else the platform's player reads), `openFile` a file the [file dialogs](resources.md#files) gave, `openAsset` one of your assets; `InitialPlayerState.PAUSE` opens it paused on its first frame. The state has `hasMedia`, `isPlaying`, `isLoading` (while it opens, seeks or waits for the network), `currentTime` and `duration` in seconds, `positionText` and `durationText` ("01:05", "1:02:03" past an hour), `aspectRatio`, the `metadata` (the size, the duration, the frame rate, the bitrate, the container's type, the title, the sound's channels and rate, filled in as the player finds them out) and the `error` (`CodecError`, `NetworkError`, `SourceError` or `UnknownError`, each with its `message`; `clearError()`). `play`, `pause`, `stop`, `restart`, `seekTo(0..1000)`; `volume` (0 to 1), `playbackSpeed` (0.25 to 2, the sound's pitch kept) and `loop` are set as properties, `onPlaybackEnded` and `onRestart` heard. The slider's position is `sliderPos`, 0 to 1000: `seekStart` moves it while a finger drags it (`userDragging`, the player's position not taking it back) and `seekFinished` seeks there. `rememberVideoPlayerState` lets the player go as it leaves the composition; one made with `createVideoPlayerState` is let go with `dispose()`. `PreviewableVideoPlayerState(isPlaying = false, …)` only says what it is given, for previews and tests of your controls.
+
+`contentScale` says how the picture fits the surface (`Fit` by default, `Crop`, `FillWidth`, `FillHeight`, `FillBounds`, `None`); the frames are scaled down to the surface's size before they are drawn. `toggleFullscreen()` (or `isFullscreen = true`) shows the picture and the overlay in a window of their own filling the screen on the desktops (a dialog filling the app on the phones and the web); Escape, or closing it, ends it.
+
+Subtitles are SubRip (`.srt`) or WebVTT files, a path, an asset or a URL, drawn over the picture at the player's time: `playerState.selectSubtitleTrack(SubtitleTrack(label = "Türkçe", language = "tr", src = "subtitles/movie.tr.srt"))`, `disableSubtitles()`, their look in `subtitleTextStyle` and `subtitleBackgroundColor`. `SrtParser.parse` and `WebVttParser.parse` read them into cues, `SubtitleDisplay` and `ComposeSubtitleLayer` show them anywhere.
+
+The player is the platform's: on Linux GStreamer, when Kompoz is built with it (`KOMPOZ_WITH_GSTREAMER`, on by default when `gstreamer-1.0`, `gstreamer-app-1.0` and `gstreamer-video-1.0` are installed), which plays what its installed plugins decode (`gst-plugins-good` and `gst-libav` for the usual MP4 and WebM) and its sound goes to the desktop's sound server. Where there is none yet, the surface says so where the picture would be.
+
 ## Other components
 
 Badges (`BadgedBox`, `Badge`), dividers (`HorizontalDivider`, `VerticalDivider`), carousels (see [Lists and grids](lists.md#carousels)), pull to refresh, swipe to dismiss (`SwipeToDismissBox`), floating toolbars, and more. The [API page](api.md) has the complete list.

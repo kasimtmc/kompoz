@@ -544,6 +544,79 @@ fun WebViewSection() {
     }
 }
 
+// Video (ComposeMediaPlayer's VideoPlayerSurface): Sintel's trailer from the network, opened paused;
+// the app's controls laid over the picture and under it (play and pause, the slider seeking where
+// the finger leaves it, the times, the volume, the speed, looping, Turkish subtitles from the
+// app's assets), fullscreen in a window of its own; what the player found out, and its errors.
+@Kompozable
+fun VideoPlayerSection() {
+    val playerState = rememberVideoPlayerState()
+    val subtitles = remember { SubtitleTrack(label = "Türkçe", language = "tr", src = "subtitles/sintel.tr.srt") }
+    LaunchedEffect(playerState) {
+        playerState.availableSubtitleTracks.add(subtitles)
+        playerState.openUri("https://media.w3.org/2010/05/sintel/trailer.mp4", initializeplayerState = InitialPlayerState.PAUSE)
+    }
+    Section("VideoPlayerSurface · rememberVideoPlayerState") {
+        VideoPlayerSurface(
+            playerState = playerState,
+            modifier = Modifier.width(400.dp).height(225.dp).background(Color.Black, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)),
+            overlay = {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (playerState.isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center), color = Color.White)
+                    } else if (!playerState.isPlaying && playerState.hasMedia) {
+                        FilledIconButton(onClick = { playerState.play() }, modifier = Modifier.align(Alignment.Center).size(56.dp)) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Oynat")
+                        }
+                    }
+                    TextButton(onClick = { playerState.toggleFullscreen() }, modifier = Modifier.align(Alignment.BottomEnd)) {
+                        Text(if (playerState.isFullscreen) "Küçült" else "Tam ekran", color = Color.White)
+                    }
+                }
+            },
+        )
+        Slider(
+            value = playerState.sliderPos,
+            onValueChange = { playerState.seekStart(it) },
+            onValueChangeFinished = { playerState.seekFinished() },
+            valueRange = 0f..1000f,
+            modifier = Modifier.width(400.dp),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(onClick = { if (playerState.isPlaying) playerState.pause() else playerState.play() }) {
+                Icon(if (playerState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (playerState.isPlaying) "Duraklat" else "Oynat")
+            }
+            Text("${playerState.positionText} / ${playerState.durationText}", style = MaterialTheme.typography.labelLarge)
+            Text("Ses", style = MaterialTheme.typography.labelMedium)
+            Slider(value = playerState.volume, onValueChange = { playerState.volume = it }, modifier = Modifier.width(120.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (speed in listOf(0.5f, 1f, 1.5f, 2f)) {
+                FilterChip(selected = playerState.playbackSpeed == speed, onClick = { playerState.playbackSpeed = speed }, label = { Text("${speed}x") })
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = playerState.loop, onCheckedChange = { playerState.loop = it })
+                Text("Döngü", modifier = Modifier.padding(start = 8.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = playerState.subtitlesEnabled, onCheckedChange = { if (it) playerState.selectSubtitleTrack(subtitles) else playerState.disableSubtitles() })
+                Text("Altyazı", modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+        val metadata = playerState.metadata
+        if (metadata.width != null) {
+            Text("${metadata.width}×${metadata.height} · ${metadata.frameRate ?: 0f} fps · ${metadata.mimeType ?: "?"}",
+                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val error = playerState.error
+        if (error != null) {
+            Text("Oynatılamadı: ${error.message}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

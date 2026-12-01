@@ -10,6 +10,7 @@
 #include "named_members.hpp"
 #include "runtime.hpp"
 
+#include <concepts>
 #include <algorithm>
 #include <random>
 #include <charconv>
@@ -2000,10 +2001,15 @@ auto ifBlank(const C& c, F&& f, A&&... args) {
 
 #undef KOMPOZ_KT_OWN
 
-// x.copy(b = 2) on a data class: a copy, changed by `change`.
+// x.copy(b = 2) on a data class: a copy, changed by `change` (its fields set, or its setters
+// called). A class whose copies share what they hold (an observable one's) is copied by its own
+// copy() first.
 template <class T, class F>
 T copy(const T& value, F&& change) {
-    T c = value;
+    T c = [&]() -> T {
+        if constexpr (requires { { value.copy() } -> std::same_as<T>; }) return value.copy();
+        else return value;
+    }();
     change(c);
     if constexpr (requires { c.kompoz_rebuild(); }) c.kompoz_rebuild();  // (its body's values and init blocks, made anew)
     return c;

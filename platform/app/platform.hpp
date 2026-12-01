@@ -79,6 +79,10 @@ public:
     virtual void setTitle(const std::string& title) { (void)title; }
     virtual void setMinimized(bool minimized) { (void)minimized; }
     virtual void raise() {}
+    // Floating, maximized or fullscreen (WindowState's placement), and how the window manager has
+    // it now (the user's own changes read back; none: the platform can't tell).
+    virtual void setPlacement(WindowPlacement placement) { (void)placement; }
+    virtual std::optional<WindowPlacement> placement() const { return std::nullopt; }
     // The app's window hidden (off the screen and the taskbar, the app going on) or shown again and
     // raised (Application::onCloseRequest with a Tray). False where the platform can't.
     virtual bool setWindowShown(bool shown) { (void)shown; return false; }

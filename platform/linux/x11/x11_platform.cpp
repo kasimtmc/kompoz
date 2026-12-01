@@ -51,14 +51,16 @@ struct Atoms {
         UTF8_STRING, CLIPBOARD, TARGETS, INCR, TEXT, RESOURCE_MANAGER, KOMPOZ_SELECTION,
         XdndAware, XdndEnter, XdndPosition, XdndStatus, XdndLeave, XdndDrop, XdndFinished, XdndSelection, XdndTypeList, XdndActionCopy,
         _NET_ACTIVE_WINDOW, _NET_WM_WINDOW_TYPE_UTILITY, _NET_WM_STATE, _NET_WM_STATE_ABOVE, _NET_WM_STATE_SKIP_TASKBAR,
-        _NET_WM_STATE_SKIP_PAGER, _MOTIF_WM_HINTS, _NET_WORKAREA;
+        _NET_WM_STATE_SKIP_PAGER, _MOTIF_WM_HINTS, _NET_WORKAREA, _NET_WM_STATE_FULLSCREEN, _NET_WM_STATE_MAXIMIZED_VERT,
+        _NET_WM_STATE_MAXIMIZED_HORZ;
 };
 constexpr const char* kAtomNames[] = {
     "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_PING", "_NET_WM_NAME", "_NET_WM_PID", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NORMAL",
     "UTF8_STRING", "CLIPBOARD", "TARGETS", "INCR", "TEXT", "RESOURCE_MANAGER",
     "KOMPOZ_SELECTION", "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave", "XdndDrop", "XdndFinished", "XdndSelection",
     "XdndTypeList", "XdndActionCopy", "_NET_ACTIVE_WINDOW", "_NET_WM_WINDOW_TYPE_UTILITY", "_NET_WM_STATE", "_NET_WM_STATE_ABOVE",
-    "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER", "_MOTIF_WM_HINTS", "_NET_WORKAREA"};
+    "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER", "_MOTIF_WM_HINTS", "_NET_WORKAREA", "_NET_WM_STATE_FULLSCREEN",
+    "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ"};
 static_assert(sizeof(Atoms) == sizeof(kAtomNames) / sizeof(*kAtomNames) * sizeof(Atom));
 
 // A scroll valuator of a device (XInput 2's smooth scrolling): its axis, how much is a notch, and
@@ -362,6 +364,56 @@ public:
         if (minimized) XIconifyWindow(display_, window_, screen_);
         else raise();
     }
+    // Asked of the window manager (EWMH's _NET_WM_STATE messages: fullscreen; maximized both ways),
+    // which says what it did in the window's _NET_WM_STATE (until then what it was isn't read back:
+    // not as the user's own change). Not mapped yet, written there: the window manager reads it as
+    // it takes the window up.
+    void setPlacement(WindowPlacement placement) override {
+        if (!window_) return;
+        auto ask = [&](bool add, Atom first, Atom second) {
+            XEvent e{};
+            e.xclient.type = ClientMessage;
+            e.xclient.window = window_;
+            e.xclient.message_type = atoms_._NET_WM_STATE;
+            e.xclient.format = 32;
+            e.xclient.data.l[0] = add ? 1 : 0;  // (_NET_WM_STATE_ADD, _REMOVE)
+            e.xclient.data.l[1] = long(first);
+            e.xclient.data.l[2] = long(second);
+            e.xclient.data.l[3] = 1;  // (from an application)
+            XSendEvent(display_, root_, False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
+        };
+        bool fullscreen = placement == WindowPlacement::Fullscreen, maximized = placement == WindowPlacement::Maximized;
+        std::vector<Atom> states;
+        if (auto now = property(window_, atoms_._NET_WM_STATE))
+            for (size_t i = 0; i + sizeof(long) <= now->size(); i += sizeof(long)) {
+                Atom a = Atom(*reinterpret_cast<const long*>(now->data() + i));
+                if (a != atoms_._NET_WM_STATE_FULLSCREEN && a != atoms_._NET_WM_STATE_MAXIMIZED_VERT && a != atoms_._NET_WM_STATE_MAXIMIZED_HORZ)
+                    states.push_back(a);
+            }
+        if (fullscreen) states.push_back(atoms_._NET_WM_STATE_FULLSCREEN);
+        if (maximized) states.insert(states.end(), {atoms_._NET_WM_STATE_MAXIMIZED_VERT, atoms_._NET_WM_STATE_MAXIMIZED_HORZ});
+        // (between the map request and MapNotify the window manager may or may not have taken it up: both)
+        if (!mapped_)
+            XChangeProperty(display_, window_, atoms_._NET_WM_STATE, XA_ATOM, 32, PropModeReplace,
+                            reinterpret_cast<unsigned char*>(states.data()), int(states.size()));
+        placementAsked_ = true;
+        ask(fullscreen, atoms_._NET_WM_STATE_FULLSCREEN, None);
+        ask(maximized, atoms_._NET_WM_STATE_MAXIMIZED_VERT, atoms_._NET_WM_STATE_MAXIMIZED_HORZ);
+        XFlush(display_);
+    }
+    std::optional<WindowPlacement> placement() const override {
+        if (!window_ || placementAsked_) return std::nullopt;
+        auto now = const_cast<X11Platform*>(this)->property(window_, atoms_._NET_WM_STATE);
+        if (!now) return WindowPlacement::Floating;
+        bool vertical = false, horizontal = false;
+        for (size_t i = 0; i + sizeof(long) <= now->size(); i += sizeof(long)) {
+            Atom a = Atom(*reinterpret_cast<const long*>(now->data() + i));
+            if (a == atoms_._NET_WM_STATE_FULLSCREEN) return WindowPlacement::Fullscreen;
+            vertical |= a == atoms_._NET_WM_STATE_MAXIMIZED_VERT;
+            horizontal |= a == atoms_._NET_WM_STATE_MAXIMIZED_HORZ;
+        }
+        return vertical && horizontal ? WindowPlacement::Maximized : WindowPlacement::Floating;
+    }
     // Asked of the window manager (_NET_ACTIVE_WINDOW, as an application, at the time of the user's
     // last input in any of the app's windows: what focus stealing prevention goes by), and mapped raised.
     void raise() override {
@@ -446,6 +498,8 @@ private:
     Colormap colormap_ = 0;     // a transparent window's (its 32-bit visual's)
     VisualID visual_ = 0;       // the window's
     bool transparent_ = false;  // made with a 32-bit visual, a compositing manager running
+    bool mapped_ = false;          // shown (MapNotify): the window manager has taken it up
+    bool placementAsked_ = false;  // a placement asked of the window manager, its answer not come yet
     bool focusOnHover_ = false;  // a popup with focusOnHover: the input focus set as the pointer enters
     Atoms atoms_{};
     int xiOpcode_ = 0, xiMinor_ = 0, rrEvent_ = -1;
@@ -598,8 +652,17 @@ private:
         case Expose:
             if (e.xexpose.count == 0) events_.push_back({.type = EventType::Exposed});
             break;
+        case MapNotify:
+            if (e.xmap.window == window_) mapped_ = true;
+            break;
+        case UnmapNotify:
+            if (e.xunmap.window == window_) mapped_ = false;
+            break;
         case PropertyNotify:
-            if (e.xproperty.window == root_ && e.xproperty.atom == atoms_.RESOURCE_MANAGER) {
+            if (e.xproperty.window == window_ && e.xproperty.atom == atoms_._NET_WM_STATE) {
+                placementAsked_ = false;  // (the window manager's answer: read back)
+                events_.push_back({.type = EventType::MetricsChanged});
+            } else if (e.xproperty.window == root_ && e.xproperty.atom == atoms_.RESOURCE_MANAGER) {
                 if (double s = desktopScale(); s != dpiScale_) {
                     dpiScale_ = s;
                     events_.push_back({.type = EventType::MetricsChanged});

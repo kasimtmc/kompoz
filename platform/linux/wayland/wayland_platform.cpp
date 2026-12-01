@@ -450,6 +450,23 @@ public:
         if (minimized && toplevel_) xdg_toplevel_set_minimized(toplevel_);
         else if (!minimized) raise();
     }
+    // Asked of the compositor (fullscreen on the output it chooses), which says so in its next
+    // configure (until then what it was isn't read back: not as the user's own change).
+    void setPlacement(WindowPlacement placement) override {
+        if (!toplevel_) return;
+        placementAsked_ = true;
+        if (placement == WindowPlacement::Fullscreen) {
+            xdg_toplevel_set_fullscreen(toplevel_, nullptr);
+            return;
+        }
+        if (state_.fullscreen || pendingState_.fullscreen) xdg_toplevel_unset_fullscreen(toplevel_);
+        if (placement == WindowPlacement::Maximized) xdg_toplevel_set_maximized(toplevel_);
+        else xdg_toplevel_unset_maximized(toplevel_);
+    }
+    std::optional<WindowPlacement> placement() const override {
+        if (!configured_ || placementAsked_) return std::nullopt;
+        return state_.fullscreen ? WindowPlacement::Fullscreen : state_.maximized ? WindowPlacement::Maximized : WindowPlacement::Floating;
+    }
     // Activated with a token from the connection the user last gave input to (with that input's
     // serial: the compositor activates for what the user did, not for any client's asking), which
     // may be another window's.
@@ -609,6 +626,7 @@ private:
         bool operator==(const WindowState&) const = default;
     };
     WindowState pendingState_, state_;
+    bool placementAsked_ = false;  // a placement asked for, the compositor's configure not come yet
     // What the window manager does (xdg_toplevel's wm_capabilities; all until it says).
     bool canMinimize_ = true, canMaximize_ = true;
     // Kompoz's own decorations (the compositor has none, as GNOME, or KOMPOZ_DECORATIONS=kompoz):
@@ -1244,6 +1262,10 @@ const xdg_surface_listener WaylandPlatform::kXdgSurface = {
         }
         bool stateChanged = p.pendingState_ != p.state_;
         p.state_ = p.pendingState_;
+        if (p.placementAsked_) {
+            p.placementAsked_ = false;
+            if (p.configured_) p.events_.push_back({.type = EventType::MetricsChanged});  // (its placement read back: what it gave)
+        }
         if (resized && p.configured_) {
             p.applySize();
             p.events_.push_back({.type = EventType::Resized});
