@@ -297,7 +297,7 @@ if(KOMPOZ_BUILD_APP)
     # ASYNCIFY, through which a readback waits for the GPU (WebGPU's mapping is asynchronous).
     if(EMSCRIPTEN)
         target_sources(kompoz_app PRIVATE platform/gpu/webgpu_device.cpp platform/web/web_platform.cpp  # (and Kompoz's own web platform,
-                       platform/web/webview_iframe.cpp)  # its WebView's pages iframes)
+                       platform/web/webview_iframe.cpp platform/web/video_html.cpp)  # its WebView's pages iframes, its videos <video>s)
         target_compile_definitions(kompoz_app PRIVATE KOMPOZ_WEB=1)
         set_source_files_properties(platform/gpu/webgpu_device.cpp PROPERTIES COMPILE_OPTIONS --use-port=emdawnwebgpu)
         target_compile_definitions(kompoz_app PRIVATE KOMPOZ_GPU_WEBGPU=1)
@@ -551,10 +551,14 @@ if(KOMPOZ_BUILD_APP)
                               "-framework CoreMedia" "-framework CoreVideo" "-framework QuartzCore")
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND EMSCRIPTEN)  # (WebView's engine, in the browser: emrun build-web/kompoz_platform_tests.html)
-        add_executable(kompoz_platform_tests tests/platform_tests_web.cpp platform/web/webview_iframe.cpp)
+        add_executable(kompoz_platform_tests tests/platform_tests_web.cpp platform/web/webview_iframe.cpp platform/web/video_html.cpp
+                       platform/common/system.cpp)
         target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core)
         set_target_properties(kompoz_platform_tests PROPERTIES SUFFIX ".html")
-        target_link_options(kompoz_platform_tests PRIVATE -sASYNCIFY -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 --emrun)
+        # (the video player's test movie: in its file system, and beside the page to be loaded by URL)
+        target_link_options(kompoz_platform_tests PRIVATE -sASYNCIFY -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 --emrun
+                            "--preload-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/red.mp4@/red.mp4")
+        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/red.mp4 DESTINATION ${CMAKE_BINARY_DIR})
     endif()
 
     # For an app's CMakeLists: copies what every app ships (Kompoz's assets/: the bundled fonts and

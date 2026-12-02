@@ -71,6 +71,12 @@ inline constexpr bool kOnAndroid = true;
 #else
 inline constexpr bool kOnAndroid = false;
 #endif
+// (the browser reads another site's video only where its server allows it: CORS)
+#ifdef __EMSCRIPTEN__
+inline constexpr bool kOnWeb = true;
+#else
+inline constexpr bool kOnWeb = false;
+#endif
 
 // common.cpp (Section and DesktopNote are @Kompozable there: the module declares them)
 ColorScheme animateColorScheme(const ColorScheme& t, CallSite site = CallSite::current());

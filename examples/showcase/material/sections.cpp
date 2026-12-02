@@ -556,7 +556,11 @@ fun VideoPlayerSection() {
     val subtitles = remember { SubtitleTrack(label = "Türkçe", language = "tr", src = "subtitles/sintel.tr.srt") }
     LaunchedEffect(playerState) {
         playerState.availableSubtitleTracks.add(subtitles)
-        playerState.openUri("https://media.w3.org/2010/05/sintel/trailer.mp4", initializeplayerState = InitialPlayerState.PAUSE)
+        // (in the browser Wikimedia Commons' copy, whose server lets other sites read its pictures; WebM, which
+        // macOS' AVPlayer doesn't play: elsewhere the W3C's MP4)
+        val trailer = if (kOnWeb) "https://upload.wikimedia.org/wikipedia/commons/transcoded/0/06/Sintel_trailer-1080p.ogv/Sintel_trailer-1080p.ogv.480p.vp9.webm"
+                      else "https://media.w3.org/2010/05/sintel/trailer.mp4"
+        playerState.openUri(trailer, initializeplayerState = InitialPlayerState.PAUSE)
     }
     Section("VideoPlayerSurface · rememberVideoPlayerState") {
         VideoPlayerSurface(

@@ -1,4 +1,5 @@
 #include "web_platform.hpp"
+#include "video_html.hpp"
 #include "webview_iframe.hpp"
 
 #include "../app/app_core.hpp"
@@ -298,6 +299,7 @@ public:
         if (!core_->start(argc, argv)) return false;
         web_install();
         webiframe::init();  // (WebView's pages: iframes)
+        videohtml::init();  // (the video player: the browser's <video>)
         listen();
         emscripten_set_main_loop_arg([](void* p) { static_cast<WebPlatform*>(p)->iterate(); }, this, 0, false);
         return true;

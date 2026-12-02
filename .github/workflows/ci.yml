@@ -544,10 +544,10 @@ jobs:
         run: emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release -DKOMPOZ_BUILD_TESTS=ON
       - name: Build
         run: cmake --build build-web --target showcase kompoz_gpu_tests kompoz_platform_tests -j4
-      - name: Platform tests (WebView on an iframe, in headless Chrome)
+      - name: Platform tests (WebView on an iframe, the video player on a <video>, in headless Chrome)
         run: >
           emrun --browser chrome --kill_exit --timeout 600
-          --browser_args="--headless=new --no-sandbox"
+          --browser_args="--headless=new --no-sandbox --autoplay-policy=no-user-gesture-required"
           build-web/kompoz_platform_tests.html
       - name: GPU renderer tests (WebGL 2 on Chrome's SwiftShader, against tests/golden)
         run: >

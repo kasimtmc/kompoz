@@ -13,6 +13,10 @@
   on when found): playbin's frames scaled down to the surface's size and drawn as any other content, its sound
   through scaletempo (the pitch kept at other speeds) to the desktop's sound server. Tested against GStreamer in the
   Linux platform tests.
+- **Video player on the web**: the browser's `<video>`, not in the page, its pictures drawn into a canvas the
+  surface's size and then drawn as any other content (as Nucleus's web player draws its video into the scene); the
+  app's own files given to it as blobs. Another site's video plays where its server allows it (CORS); the error says
+  so otherwise. Tested in headless Chrome. With this the player plays on every platform Kompoz runs on but iOS.
 - **Video player on Windows and macOS**: Windows' Media Foundation Media Engine (frame-server mode, each picture
   transferred into a bitmap the surface's size; on a thread of its own) and macOS' AVPlayer (an
   AVPlayerItemVideoOutput at the surface's size, read at the display's pace), both playing the sound themselves with

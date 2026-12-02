@@ -5,7 +5,9 @@
 // removed, and its iframe gone with it.
 //   emrun --browser chrome build-web/kompoz_platform_tests.html
 
+#include "../platform/web/video_html.hpp"
 #include "../platform/web/webview_iframe.hpp"
+#include "kompoz/videoplayer.hpp"
 #include "kompoz/webview.hpp"
 
 #include <emscripten.h>
@@ -118,8 +120,97 @@ void webViewShowsPages() {
 
 } // namespace
 
+// The video player's engine on the browser's <video>: a little H.264 and AAC movie (tests/data/red.mp4:
+// red, 64x48, two seconds) given from the app's file system (a blob) and by URL (beside the page):
+// opened (its size and duration, its first frame red), scaled, sought, played to its end at twice
+// the speed; a file that isn't media, and one that isn't there, said so.
+void videoIsPlayedByTheBrowser() {
+    std::printf("video played by the browser\n");
+    videohtml::init();
+    std::optional<detail::VideoEngine::Info> info;
+    std::optional<VideoPlayerError> error;
+    int frames = 0, seeked = 0, ended = 0;
+    detail::VideoEngine::Events events{
+        .frame = [&] { ++frames; },
+        .info = [&](detail::VideoEngine::Info i) { info = i; },
+        .seeked = [&] { ++seeked; },
+        .ended = [&] { ++ended; },
+        .error = [&](VideoPlayerError e) { error = e; },
+    };
+    auto engine = detail::makeVideoEngine({}, events, [](std::function<void()> f) { f(); });
+    CHECK(engine != nullptr);
+    if (!engine) return;
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    for (int source = 0; source < 2; ++source) {
+        info.reset();
+        frames = seeked = ended = 0;
+        // Opened: paused on its first frame, what it is told.
+        char* page = static_cast<char*>(EM_ASM_PTR({ return stringToNewUTF8(new URL('red.mp4', location.href).href); }));
+        std::string url = page;
+        std::free(page);
+        engine->open(source == 0 ? std::string("/red.mp4") : url);
+        CHECK(pump(10000, [&] { return info && frames > 0; }));
+        if (info) {
+            std::printf("  %s: %dx%d, %.2f s\n", source == 0 ? "a blob" : "a URL", info->width, info->height, info->duration);
+            CHECK(info->width == 64 && info->height == 48 && std::abs(info->duration - 2.0) < 0.1);
+        }
+        CHECK(engine->lastFrame(rgba, w, h) && w == 64 && h == 48 && rgba.size() == 64u * 48 * 4);
+        if (rgba.size() >= 4) CHECK(rgba[0] > 200 && rgba[1] < 60 && rgba[2] < 60 && rgba[3] == 255);  // (red, opaque)
+        // Scaled down for a smaller surface, played: its frames that size.
+        engine->setOutputSize(32, 24);
+        engine->play();
+        CHECK(pump(3000, [&] { return engine->lastFrame(rgba, w, h) && w == 32 && h == 24; }));
+        // Sought: there once it says so (a blob's: emrun's server gives no ranges, a URL there can't be sought; its
+        // seek said done at once, where it is).
+        engine->pause();
+        engine->seek(1.0);
+        CHECK(pump(5000, [&] { return seeked > 0; }));
+        if (source == 0) CHECK(std::abs(engine->position() - 1.0) < 0.1);
+        // From the start at twice the speed: at its end in about a second.
+        engine->seek(0);
+        CHECK(pump(5000, [&] { return seeked > 1; }));
+        engine->setRate(2);
+        double start = emscripten_get_now();
+        engine->play();
+        CHECK(pump(5000, [&] { return ended > 0; }));
+        double took = (emscripten_get_now() - start) / 1000;
+        std::printf("  at its end in %.2f s at twice the speed\n", took);
+        CHECK(took < 1.6);
+        CHECK(!error);
+        engine->setRate(1);
+        engine->setOutputSize(0, 0);
+    }
+    // Not media: the coding's error; not there: the source's.
+    {
+        FILE* f = std::fopen("/notes.txt", "w");
+        std::fputs("not a video at all, just some words", f);
+        std::fclose(f);
+    }
+    engine->open("/notes.txt");
+    CHECK(pump(5000, [&] { return error.has_value(); }));
+    CHECK(error && std::holds_alternative<VideoPlayerError::CodecError>(error->kompoz_value));
+    if (error) std::printf("  not media: %s\n", error->message().c_str());
+    error.reset();
+    engine->open("/missing.mp4");
+    CHECK(pump(5000, [&] { return error.has_value(); }));
+    CHECK(error && std::holds_alternative<VideoPlayerError::SourceError>(error->kompoz_value));
+    // A URL the server hasn't: the source's too.
+    error.reset();
+    char* page = static_cast<char*>(EM_ASM_PTR({ return stringToNewUTF8(new URL('missing.mp4', location.href).href); }));
+    std::string missing = page;
+    std::free(page);
+    error.reset();
+    engine->open(missing);
+    CHECK(pump(5000, [&] { return error.has_value(); }));
+    CHECK(error && std::holds_alternative<VideoPlayerError::SourceError>(error->kompoz_value));
+    if (error) std::printf("  not there: %s\n", error->message().c_str());
+    engine.reset();
+}
+
 int main() {
     webViewShowsPages();
+    videoIsPlayedByTheBrowser();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
