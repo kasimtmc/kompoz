@@ -124,8 +124,11 @@ def wgsl(source):
     its sampler at the next, where the next texture is. The uniforms go to binding 0, texture slot i
     (binding i + 1 in the source) to bindings 2i + 1 (the texture) and 2i + 2 (its sampler). And
     derivatives are taken in non-uniform control flow, as every other target allows: WGSL's
-    uniformity diagnostic for them is turned off."""
+    uniformity diagnostic for them is turned off. And a struct that isn't the stage's input or output
+    (Slang's copy of the varyings, inside the fragment shader) has no @interpolate: Tint takes it only
+    with a @location."""
     text = source.decode()
+    text = re.sub(r"@interpolate\([^)]*\)\s+(?!@location)", "", text)
     text = re.sub(r"^var<uniform> ", "@binding(0) @group(0) var<uniform> ", text, flags=re.M)
     slots = {name: int(binding) - 1
              for binding, name in re.findall(r"@binding\((\d+)\) @group\(0\) var (\w+)_texture_\d+ : texture_2d<f32>;", text)}

@@ -66,10 +66,15 @@ void webViewShowsPages() {
     engine->setConsoleCapture(true);
     engine->load(WebContent::Data{.data = "<html><head><title>Kompoz</title></head><body style='margin:0;height:2000px'>sayfa</body></html>"});
     CHECK(pump(10000, [&] { return title == "Kompoz"; }));
-    std::string box = emscripten_run_script_string(
-        "(() => { const c = document.getElementById('canvas').getBoundingClientRect(), v = Object.values(Module.kompozWebViews)[0];"
-        " const b = v.box.getBoundingClientRect(), f = v.frame.getBoundingClientRect();"
-        " return [b.left - c.left, b.top - c.top, b.width, b.height, f.left - b.left, f.top - b.top, f.width, f.height].map(Math.round).join(' '); })()");
+    // (where the canvas moves, emrun's page growing with the output, the box follows it on the next frame)
+    std::string box;
+    pump(2000, [&] {
+        box = emscripten_run_script_string(
+            "(() => { const c = document.getElementById('canvas').getBoundingClientRect(), v = Object.values(Module.kompozWebViews)[0];"
+            " const b = v.box.getBoundingClientRect(), f = v.frame.getBoundingClientRect();"
+            " return [b.left - c.left, b.top - c.top, b.width, b.height, f.left - b.left, f.top - b.top, f.width, f.height].map(Math.round).join(' '); })()");
+        return box == "30 20 200 50 0 0 200 100";
+    });
     std::printf("  box and page: %s\n", box.c_str());
     CHECK(box == "30 20 200 50 0 0 200 100");
     // Scripts' values as JSON.
@@ -212,5 +217,6 @@ int main() {
     webViewShowsPages();
     videoIsPlayedByTheBrowser();
     std::printf("%d checks, %d failed\n", checks, failures);
-    return failures == 0 ? 0 : 1;
+    // (main's return is lost once it has waited, ASYNCIFY's: exit tells emrun, and the CI step, the result)
+    std::exit(failures == 0 ? 0 : 1);
 }

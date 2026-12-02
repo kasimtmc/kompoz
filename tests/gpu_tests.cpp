@@ -4315,5 +4315,6 @@ int main() {
         std::printf("%d checks, %d failed\n", checks, failures);
         result = failures == 0 ? 0 : 1;
     }
-    return result;
+    // (in the browser main's return is lost once it has waited, ASYNCIFY's: exit tells emrun, and the CI step, the result)
+    std::exit(result);
 }
