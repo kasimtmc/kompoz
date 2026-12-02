@@ -963,7 +963,7 @@ void videoIsPlayedByGStreamer() {
         .ended = [&] { ++ended; },
         .error = [&](VideoPlayerError e) { error = e; },
     };
-    std::unique_ptr<detail::VideoEngine> engine = detail::makeVideoEngine(events, post);
+    std::unique_ptr<detail::VideoEngine> engine = detail::makeVideoEngine({}, events, post);
     CHECK(engine != nullptr);
     if (!engine) return;
     std::vector<uint8_t> rgba;

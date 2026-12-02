@@ -2,6 +2,7 @@
 
 #include <kompoz/display_list.hpp>
 #include <kompoz/draw.hpp>
+#include <kompoz/lifecycle.hpp>
 #include <kompoz/material.hpp>
 #include <kompoz/strings.hpp>
 #include <kompoz/window.hpp>
@@ -97,6 +98,7 @@ struct VideoPlayerData {
     MutableState<float> aspectRatio{16.f / 9.f};
     MutableState<bool> isPipActive{false}, isPipEnabled{false};
     bool pipSupported = false;
+    MutableState<bool> pipFullscreen{false};  // (shown filling the window as it goes into picture-in-picture)
     MutableState<std::optional<VideoPlayerError>> error{std::nullopt};
     VideoMetadata metadata;
     MutableState<bool> subtitlesEnabled{false};
@@ -114,6 +116,7 @@ struct VideoPlayerData {
     bool opening = false;          // opened, its info not come yet
     bool playWhenOpen = false;
     std::optional<double> seekTarget;
+    bool ended = false;  // played to its end (not looping): played again from the start
     int outputWidth = 0, outputHeight = 0;  // what the surface showing it asked for (px)
 
     void makeEngine(const std::shared_ptr<VideoPlayerData>& self);
@@ -137,6 +140,11 @@ bool missingLocalFile(const std::string& uri) {
     std::ifstream in(path, std::ios::binary);
     return !in.good();
 }
+} // namespace
+
+namespace {
+PictureInPicture& pictureInPicture();
+std::weak_ptr<VideoPlayerData>& pipCandidate();
 } // namespace
 
 void VideoPlayerData::makeEngine(const std::shared_ptr<VideoPlayerData>& self) {
@@ -163,6 +171,8 @@ void VideoPlayerData::makeEngine(const std::shared_ptr<VideoPlayerData>& self) {
                     m.setWidth(info.width);
                     m.setHeight(info.height);
                     d->aspectRatio.set(float(info.width) / float(info.height));
+                    // (the window going in by itself shaped as this picture)
+                    if (pipCandidate().lock() == d && pictureInPicture().autoEnter) pictureInPicture().autoEnter(true, d->aspectRatio.peek());
                 }
                 if (info.duration > 0) {
                     m.setDuration(int64_t(std::llround(info.duration * 1000)));
@@ -209,6 +219,7 @@ void VideoPlayerData::makeEngine(const std::shared_ptr<VideoPlayerData>& self) {
                     d->isPlaying.set(true);
                     if (d->onRestart) d->onRestart();
                 } else {
+                    d->ended = true;
                     d->engine->pause();
                     d->isPlaying.set(false);
                     d->isLoading.set(false);
@@ -231,8 +242,15 @@ void VideoPlayerData::makeEngine(const std::shared_ptr<VideoPlayerData>& self) {
             [weak] {
                 if (auto d = weak.lock()) d->updatePosition();
             },
+        .playing =
+            [weak](bool playing) {
+                auto d = weak.lock();
+                if (!d || !d->hasMedia.peek()) return;
+                d->isPlaying.set(playing);
+                d->updatePosition();
+            },
     };
-    engine = makeVideoEngine(std::move(events), [](std::function<void()> f) { runOnUiThread(std::move(f)); });
+    engine = makeVideoEngine({audioMode, cacheConfig}, std::move(events), [](std::function<void()> f) { runOnUiThread(std::move(f)); });
 }
 
 void VideoPlayerData::open(const std::string& source, bool asset, InitialPlayerState initial) {
@@ -253,6 +271,7 @@ void VideoPlayerData::open(const std::string& source, bool asset, InitialPlayerS
         isPlaying.set(false);
     }
     seekTarget.reset();
+    ended = false;
     opening = true;
     playWhenOpen = initial == InitialPlayerState::PLAY;
     if (asset) engine->openAsset(source);
@@ -318,8 +337,80 @@ VideoEngineFactory& engineFactory() {
 }
 } // namespace
 void setVideoEngineFactory(VideoEngineFactory factory) { engineFactory() = std::move(factory); }
-std::unique_ptr<VideoEngine> makeVideoEngine(VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
-    return engineFactory() ? engineFactory()(std::move(events), std::move(post)) : nullptr;
+std::unique_ptr<VideoEngine> makeVideoEngine(VideoEngine::Options options, VideoEngine::Events events,
+                                             std::function<void(std::function<void()>)> post) {
+    return engineFactory() ? engineFactory()(std::move(options), std::move(events), std::move(post)) : nullptr;
+}
+
+namespace {
+PictureInPicture& pictureInPicture() {
+    static PictureInPicture pip;
+    return pip;
+}
+std::weak_ptr<VideoPlayerData>& playerInPip() {  // (the one that went in: its state follows the window's)
+    static std::weak_ptr<VideoPlayerData> player;
+    return player;
+}
+std::weak_ptr<VideoPlayerData>& pipCandidate() {  // (the last one enabled: the one the system's own entering shows)
+    static std::weak_ptr<VideoPlayerData> player;
+    return player;
+}
+bool pipWindow = false;  // (the app's window in picture-in-picture)
+
+// In it: the picture filling the window, its state saying so.
+void showInPip(const std::shared_ptr<VideoPlayerData>& d) {
+    playerInPip() = d;
+    d->pipFullscreen.set(true);
+    d->isPipActive.set(true);
+}
+
+// As the app leaves (its lifecycle pausing): into it at once, as Android asks (before 12 the
+// activity can go in only while it pauses); the picture filling the window as it does.
+void enterPipNow(const std::shared_ptr<VideoPlayerData>& d) {
+    if (!d->pipSupported || d->preview || !d->isPipEnabled.peek() || !pictureInPicture().enter) return;
+    if (pipWindow || d->isPipActive.peek()) return;  // (there already: the system took it in itself)
+    if (pictureInPicture().enter(d->aspectRatio.peek())) showInPip(d);
+}
+
+// As the library's: shown filling the window first (two frames for it to be drawn so), then the
+// window into picture-in-picture, shaped as the picture.
+TaskOf<PipResult> enterPip(std::shared_ptr<VideoPlayerData> d) {
+    if (!d->pipSupported || d->preview) co_return PipResult::NotSupported;  // (a preview's: the interface's default)
+    if (!d->isPipEnabled.peek()) co_return PipResult::NotEnabled;
+    if (!pictureInPicture().enter) co_return PipResult::NotPossible;
+    if (d->isPipActive.peek()) co_return PipResult::Success;  // (there already)
+    if (pipWindow) {  // (the window there already: this one shown in it)
+        showInPip(d);
+        co_return PipResult::Success;
+    }
+    if (!d->pipFullscreen.peek()) {
+        d->pipFullscreen.set(true);
+        co_await awaitFrame();
+        co_await awaitFrame();
+    }
+    if (!pictureInPicture().enter(d->aspectRatio.peek())) {
+        d->pipFullscreen.set(false);  // (not left filling the screen for nothing)
+        co_return PipResult::NotPossible;
+    }
+    showInPip(d);
+    co_return PipResult::Success;
+}
+} // namespace
+void setPictureInPicture(PictureInPicture pip) {
+    pictureInPicture() = std::move(pip);
+    pipWindow = false;
+}
+void pictureInPictureChanged(bool active) {
+    pipWindow = active;
+    auto d = playerInPip().lock();
+    if (!d) d = pipCandidate().lock();
+    if (!d) return;
+    if (active) {
+        showInPip(d);  // (whoever put the window there: the system as the user left, or enterPip)
+    } else {
+        d->isPipActive.set(false);  // (the surface stops filling the window)
+        playerInPip().reset();
+    }
 }
 
 } // namespace detail
@@ -392,6 +483,8 @@ bool operator==(const VideoMetadata& a, const VideoMetadata& b) {
 VideoPlayerState::VideoPlayerState(AudioMode audioMode, CacheConfig cacheConfig) : data_(std::make_shared<detail::VideoPlayerData>()) {
     data_->audioMode = audioMode;
     data_->cacheConfig = cacheConfig;
+    auto& pip = detail::pictureInPicture();
+    data_->pipSupported = pip.supported && pip.supported();
     data_->makeEngine(data_);
 }
 
@@ -439,9 +532,19 @@ void VideoPlayerState::setIsPipActive(bool value) const {
 }
 bool VideoPlayerState::isPipEnabled() const { return data_->isPipEnabled.get(); }
 void VideoPlayerState::setIsPipEnabled(bool value) const {
-    if (data_->pipSupported || data_->preview) data_->isPipEnabled.set(value);
+    if (!data_->pipSupported && !data_->preview) return;
+    data_->isPipEnabled.set(value);
+    if (data_->preview) return;
+    // (the window going in by itself as the user leaves: this player's from now on, or no one's)
+    auto& candidate = detail::pipCandidate();
+    if (value) candidate = data_;
+    else if (candidate.lock() == data_) candidate.reset();
+    else return;
+    if (auto& autoEnter = detail::pictureInPicture().autoEnter) autoEnter(value, data_->aspectRatio.peek());
 }
-detail::ReadyAwaiter<PipResult> VideoPlayerState::enterPip() const { return {PipResult::NotSupported}; }
+TaskOf<PipResult> VideoPlayerState::enterPip() const {
+    return detail::enterPip(data_);
+}
 
 void VideoPlayerState::play() const {
     auto& d = *data_;
@@ -449,6 +552,11 @@ void VideoPlayerState::play() const {
     if (!d.hasMedia.peek() && d.lastUri && !d.opening) {
         d.open(*d.lastUri, d.lastIsAsset, InitialPlayerState::PLAY);
     } else if (d.hasMedia.peek() && d.engine) {
+        if (d.ended) {  // (at its end: from the start, as the library's)
+            d.ended = false;
+            d.seekTarget = 0;
+            d.engine->seek(0);
+        }
         d.engine->play();
         d.isPlaying.set(true);
     } else if (d.opening) {
@@ -484,6 +592,7 @@ void VideoPlayerState::seekTo(float value) const {
     if (total <= 0) return;
     double at = std::clamp(double(value) / 1000 * total, 0.0, total);
     d.isLoading.set(true);
+    d.ended = false;
     d.seekTarget = at;
     d.sliderPos.set(value);
     d.positionText.set(detail::formatTime(at));
@@ -531,7 +640,9 @@ void VideoPlayerState::disableSubtitles() const {
     data_->subtitlesEnabled.set(false);
     data_->currentSubtitleTrack.set(std::nullopt);
 }
-void VideoPlayerState::clearCache() const {}
+void VideoPlayerState::clearCache() const {
+    if (data_->cacheConfig.enabled && data_->engine && !data_->preview) data_->engine->clearCache();
+}
 void VideoPlayerState::dispose() const {
     auto& d = *data_;
     d.disposed = true;
@@ -856,7 +967,7 @@ void Surface(const VideoPlayerState& state, const Modifier& modifier, ContentSca
     // The surface's size, told to the player (a moment after it last changed: not each step of a
     // window's resizing), which hands over frames no bigger.
     MutableState<IntSize> sizePx = remember([] { return mutableStateOf(IntSize{0, 0}); });
-    bool drawing = !state.isFullscreen() || inFullscreen;
+    bool drawing = !(state.isFullscreen() || data->pipFullscreen.get()) || inFullscreen;
     IntSize asked = sizePx.get();
     LaunchedEffect(asked, drawing, [data, asked, drawing]() -> Task {
         if (!drawing || asked.width <= 0 || asked.height <= 0) co_return;
@@ -899,12 +1010,30 @@ void Surface(const VideoPlayerState& state, const Modifier& modifier, ContentSca
 void VideoPlayerSurface(const VideoPlayerState& playerState, const Modifier& modifier, ContentScale contentScale, const Content& overlay,
                         CallSite site) {
     KompozableScope scope(site);
+    auto data = playerState.data_;
+    // Out of picture-in-picture: no longer filling the window for it (the library's).
+    bool pipActive = playerState.isPipActive();
+    LaunchedEffect(pipActive, [data, pipActive]() -> Task {
+        if (!pipActive && data->pipFullscreen.peek()) data->pipFullscreen.set(false);
+        co_return;
+    });
+    // Into it as the app goes to the background, when it is enabled (the library's AutoPipEffect).
+    std::shared_ptr<LifecycleOwner> lifecycle = currentLifecycleOwner();  // (a navigation entry's, else the app's)
+    DisposableEffect(lifecycle, [lifecycle, data]() -> std::function<void()> {
+        std::shared_ptr<void> observer = lifecycle->lifecycle().addObserver([data](LifecycleEvent event) {
+            if (event == LifecycleEvent::ON_PAUSE) enterPipNow(data);
+        });
+        return [observer] {};
+    });
     Surface(playerState, modifier, contentScale, overlay, false);
-    if (!playerState.isFullscreen()) return;
-    // Fullscreen: the picture and the controls on black, filling the screen; Escape (or the
-    // window's closing, the dialog's dismissal) leaves it.
+    if (!playerState.isFullscreen() && !data->pipFullscreen.get()) return;
+    // Fullscreen (asked for, or for picture-in-picture): the picture and the controls on black,
+    // filling the screen; Escape (or the window's closing, the dialog's dismissal) leaves it.
     VideoPlayerState state = playerState;
-    auto leave = [state] { state.setIsFullscreen(false); };
+    auto leave = [state, data] {
+        state.setIsFullscreen(false);
+        data->pipFullscreen.set(false);
+    };
     auto content = [state, contentScale, overlay, leave] {
         auto& focus = remember([] { return FocusRequester(); });
         FocusRequester requester = focus;

@@ -42,6 +42,8 @@ android {
     }
 
     sourceSets["main"].java.srcDir(File(kompozRoot, "platform/android/java"))
+    // The video player's engine (Media3's ExoPlayer; its libraries below): an app without videos leaves it out.
+    sourceSets["main"].java.srcDir(File(kompozRoot, "platform/android/java-media3"))
     sourceSets["main"].assets.srcDir(File(kompozRoot, "assets"))  // the library's fonts
     sourceSets["main"].assets.srcDir(File(exampleDir, "assets"))  // the showcase's images
 
@@ -49,4 +51,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // The video player (VideoPlayerSurface): ExoPlayer, the network's media kept on disk (CacheConfig).
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-datasource:1.11.1")
+    implementation("androidx.media3:media3-database:1.11.1")
 }

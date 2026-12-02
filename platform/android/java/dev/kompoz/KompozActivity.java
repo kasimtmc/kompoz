@@ -1,16 +1,19 @@
 package dev.kompoz;
 
 import android.app.Activity;
+import android.app.PictureInPictureParams;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Rational;
 import android.view.Display;
 import android.view.WindowManager;
 
@@ -268,6 +271,45 @@ public class KompozActivity extends Activity {
         else lifecycle(EVENT_BACK);
     }
 
+    // Picture-in-picture (a video player's, videoplayer.hpp): whether the device has it (the app's
+    // manifest says supportsPictureInPicture on this activity), and the window into it shaped as the
+    // picture (within what Android lets a window be: 1:2.39 to 2.39:1), going in by itself as the app
+    // leaves from now on (Android 12+, the library's); false if it can't now.
+    boolean pipSupported() {
+        return Build.VERSION.SDK_INT >= 26 && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    boolean enterPip(float aspectRatio) {
+        if (!pipSupported()) return false;
+        try {
+            return enterPictureInPictureMode(pipParams(true, aspectRatio));
+        } catch (RuntimeException e) {  // (not resumed, or not declared in the manifest)
+            return false;
+        }
+    }
+
+    // Going in by itself as the user leaves the app (Android 12+, the system's own), or no longer.
+    void setPipAuto(boolean enabled, float aspectRatio) {
+        if (Build.VERSION.SDK_INT < 31 || !pipSupported()) return;
+        try {
+            setPictureInPictureParams(pipParams(enabled, aspectRatio));
+        } catch (RuntimeException ignored) {  // (not declared in the manifest)
+        }
+    }
+
+    private PictureInPictureParams pipParams(boolean autoEnter, float aspectRatio) {
+        float shape = Math.max(0.42f, Math.min(2.39f, aspectRatio > 0 ? aspectRatio : 16f / 9f));
+        PictureInPictureParams.Builder params = new PictureInPictureParams.Builder().setAspectRatio(new Rational(Math.round(shape * 1000), 1000));
+        if (Build.VERSION.SDK_INT >= 31) params.setAutoEnterEnabled(autoEnter);
+        return params.build();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPictureInPicture, Configuration configuration) {
+        super.onPictureInPictureModeChanged(inPictureInPicture, configuration);
+        if (current == this) nativePip(inPictureInPicture);
+    }
+
     // What happens to it, to the app's native side while it is the app's.
     private void lifecycle(int event) {
         if (current == this) nativeLifecycle(event);
@@ -277,4 +319,5 @@ public class KompozActivity extends Activity {
                                             String externalFiles, String cache);
     private static native void nativeDestroy();
     static native void nativeLifecycle(int event);
+    private static native void nativePip(boolean active);
 }

@@ -4783,7 +4783,7 @@ struct MovieEngine final : detail::VideoEngine {
 TEST(video_player_as_compose_media_player_writes_it) {
     std::vector<std::string> log;
     MovieEngine* engine = nullptr;
-    detail::setVideoEngineFactory([&](detail::VideoEngine::Events events, std::function<void(std::function<void()>)>) {
+    detail::setVideoEngineFactory([&](detail::VideoEngine::Options, detail::VideoEngine::Events events, std::function<void(std::function<void()>)>) {
         auto e = std::make_unique<MovieEngine>(&log, std::move(events));
         engine = e.get();
         return e;

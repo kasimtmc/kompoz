@@ -13,6 +13,14 @@
   Linux'ta GStreamer oynatıyor (`KOMPOZ_WITH_GSTREAMER`, bulunduğunda açık): playbin'in kareleri yüzeyin boyutuna
   küçültülüp diğer içerik gibi çiziliyor, sesi scaletempo'dan (başka hızlarda perde korunur) masaüstünün ses
   sunucusuna gidiyor. Linux platform testlerinde GStreamer'a karşı sınandı.
+- **Android'de video oynatıcı**: Media3'ün ExoPlayer'ı (kütüphanenin Android'i gibi); kareleri bir SurfaceTexture'a
+  çözülüyor, kendi iş parçacığında (OpenGL ES; çözücü ne verirse sürücü çevirir) yüzeyin boyutunda RGBA'ya çiziliyor,
+  sonra diğer içerik gibi çiziliyor. Ses kipi (sesin odağı alınır ya da diğer uygulamalara bırakılır, kulaklık çıkınca
+  duraklar), ağdaki medyanın önbelleği (`CacheConfig`, `clearCache()`), ekran kilitliyken duraklama ve resim içinde
+  resim (`enterPip()`, artık bir suspend fonksiyonu: resim uygulamayı doldurur, sonra pencere onun biçiminde içeri
+  girer; `isPipEnabled` iken kullanıcı çıkarken kendiliğinden). Java kaynakları ayrı bir klasörde
+  (`platform/android/java-media3`): video oynatan bir uygulama onu ve Media3'ün kütüphanelerini ekler. Bir Xiaomi 14
+  Ultra'da denendi.
 - **Pencere yerleşimi** (Compose Desktop'un `WindowPlacement`'ı): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) Wayland'de bileşikleştiriciye, X11'de pencere yöneticisine
   (EWMH) soruluyor ve kullanıcı değiştirdikçe geri okunuyor.

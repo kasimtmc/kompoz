@@ -531,7 +531,7 @@ private:
 
 // The video player's engine: GStreamer, started with the first player (its plugins looked up then).
 void useGstVideoEngine() {
-    kompoz::detail::setVideoEngineFactory([](VideoEngine::Events events, std::function<void(std::function<void()>)> post)
+    kompoz::detail::setVideoEngineFactory([](VideoEngine::Options, VideoEngine::Events events, std::function<void(std::function<void()>)> post)
                                               -> std::unique_ptr<VideoEngine> {
         static bool ready = [] {
             GError* e = nullptr;

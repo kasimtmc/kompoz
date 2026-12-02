@@ -13,6 +13,14 @@
   on when found): playbin's frames scaled down to the surface's size and drawn as any other content, its sound
   through scaletempo (the pitch kept at other speeds) to the desktop's sound server. Tested against GStreamer in the
   Linux platform tests.
+- **Video player on Android**: Media3's ExoPlayer (as the library's Android), its frames decoded into a
+  SurfaceTexture and drawn on a thread of their own (OpenGL ES, the driver converting whatever the decoder gives) into
+  RGBA at the surface's size, then drawn as any other content. The audio mode (the sound's focus taken or left to other apps, paused as headphones come out),
+  the cache of the network's media (`CacheConfig`, `clearCache()`), paused while the screen is locked, and
+  picture-in-picture (`enterPip()`, now a suspend function: the picture filling the app, then the window in, shaped
+  as it; by itself as the user leaves once `isPipEnabled`). Its Java sources are a folder of their own
+  (`platform/android/java-media3`): an app that plays videos adds it and Media3's libraries. Tried on a Xiaomi 14
+  Ultra.
 - **Window placement** (Compose Desktop's `WindowPlacement`): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) asked of the compositor on Wayland and the window manager on
   X11 (EWMH), and read back as the user changes it.

@@ -547,10 +547,12 @@ fun WebViewSection() {
 // Video (ComposeMediaPlayer's VideoPlayerSurface): Sintel's trailer from the network, opened paused;
 // the app's controls laid over the picture and under it (play and pause, the slider seeking where
 // the finger leaves it, the times, the volume, the speed, looping, Turkish subtitles from the
-// app's assets), fullscreen in a window of its own; what the player found out, and its errors.
+// app's assets), fullscreen in a window of its own; picture-in-picture where the phone has it
+// (going in as the app leaves, once enabled); what the player found out, and its errors.
 @Kompozable
 fun VideoPlayerSection() {
     val playerState = rememberVideoPlayerState()
+    val scope = rememberCoroutineScope()
     val subtitles = remember { SubtitleTrack(label = "Türkçe", language = "tr", src = "subtitles/sintel.tr.srt") }
     LaunchedEffect(playerState) {
         playerState.availableSubtitleTracks.add(subtitles)
@@ -603,6 +605,15 @@ fun VideoPlayerSection() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = playerState.subtitlesEnabled, onCheckedChange = { if (it) playerState.selectSubtitleTrack(subtitles) else playerState.disableSubtitles() })
                 Text("Altyazı", modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+        if (playerState.isPipSupported) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = playerState.isPipEnabled, onCheckedChange = { playerState.isPipEnabled = it })
+                    Text("Resim içinde resim", modifier = Modifier.padding(start = 8.dp))
+                }
+                TextButton(onClick = { scope.launch { playerState.enterPip() } }, enabled = playerState.isPipEnabled) { Text("Şimdi gir") }
             }
         }
         val metadata = playerState.metadata

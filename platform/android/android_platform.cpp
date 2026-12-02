@@ -9,6 +9,7 @@
 #include "../app/app_core.hpp"
 #include "../common/system.hpp"
 #include "android_files.hpp"
+#include "android_video.hpp"
 #include "android_webview.hpp"
 #include "android_ime.hpp"
 #include "android_performance.hpp"
@@ -158,6 +159,7 @@ public:
         setCacheDirectory(cache);
         android_files::init(e);  // (content:// files: what FileKit's pickers give)
         android_webview::init(e, activity_);  // (WebView's pages: android.webkit.WebView)
+        android_video::init(e, activity_);    // (the video player: Media3's ExoPlayer, where the app has it; picture-in-picture)
 
         // Work from other threads (callbacks.wake) and a coroutine's delay wake the UI thread's looper.
         looper_ = ALooper_forThread();

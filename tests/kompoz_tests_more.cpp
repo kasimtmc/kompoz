@@ -17878,6 +17878,7 @@ struct FakeVideoEngine final : detail::VideoEngine {
         rgba = pixels, w = width, h = height;
         return true;
     }
+    void clearCache() override { log->push_back("clear cache"); }
 };
 detail::VideoEngine::Info movieInfo() {
     detail::VideoEngine::Info info;
@@ -17891,14 +17892,16 @@ detail::VideoEngine::Info movieInfo() {
 TEST(video_player_state_opens_plays_seeks_and_follows_its_player) {
     std::vector<std::string> log;
     FakeVideoEngine* engine = nullptr;
-    detail::setVideoEngineFactory([&](detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
+    detail::setVideoEngineFactory([&](detail::VideoEngine::Options, detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
         auto e = std::make_unique<FakeVideoEngine>(&log, std::move(events), std::move(post));
         engine = e.get();
         return e;
     });
     auto shown = mutableStateOf(true);
     std::optional<VideoPlayerState> state;
+    std::optional<CoroutineScope> scope;
     KompozTestRule rule([&] {
+        scope = rememberCoroutineScope();
         if (shown.get()) state = rememberVideoPlayerState();
     });
     VideoPlayerState& s = *state;
@@ -17956,8 +17959,11 @@ TEST(video_player_state_opens_plays_seeks_and_follows_its_player) {
     log.clear();
     engine->events.ended();
     CHECK(ended == 1 && !s.isPlaying() && s.sliderPos() == 1000 && s.positionText() == "02:05" && (log == std::vector<std::string>{"pause"}));
-    s.setLoop(true);
+    // Played again at its end: from the start.
+    log.clear();
     s.play();
+    CHECK(s.isPlaying() && (log == std::vector<std::string>{"seek 0", "play"}));
+    s.setLoop(true);
     log.clear();
     engine->events.ended();
     CHECK(restarted == 1 && s.isPlaying() && (log == std::vector<std::string>{"seek 0", "play"}));
@@ -18008,9 +18014,9 @@ TEST(video_player_state_opens_plays_seeks_and_follows_its_player) {
     CHECK(s.isFullscreen());
     s.toggleFullscreen();
     // Picture-in-picture: not here.
-    PipResult pip = PipResult::Success;
-    auto awaiter = s.enterPip();
-    if (awaiter.await_ready()) pip = awaiter.await_resume();
+    std::optional<PipResult> pip;
+    scope->launch([&]() -> Task { pip = co_await s.enterPip(); });
+    rule.waitForIdle();
     CHECK(pip == PipResult::NotSupported);
     // Gone from the composition: its player let go.
     log.clear();
@@ -18023,7 +18029,7 @@ TEST(video_player_state_opens_plays_seeks_and_follows_its_player) {
 TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_and_overlay) {
     std::vector<std::string> log;
     FakeVideoEngine* engine = nullptr;
-    detail::setVideoEngineFactory([&](detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
+    detail::setVideoEngineFactory([&](detail::VideoEngine::Options, detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
         auto e = std::make_unique<FakeVideoEngine>(&log, std::move(events), std::move(post));
         engine = e.get();
         return e;
@@ -18085,6 +18091,102 @@ TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_and_overlay) {
     rule.host().windowRequests()[0]->onCloseRequest();  // (closed: fullscreen no more)
     rule.waitForIdle();
     CHECK(!s.isFullscreen() && rule.host().windowRequests().empty());
+    detail::setVideoEngineFactory({});
+}
+
+TEST(video_player_takes_its_options_follows_its_player_and_goes_into_picture_in_picture) {
+    std::vector<std::string> log;
+    FakeVideoEngine* engine = nullptr;
+    std::optional<detail::VideoEngine::Options> given;
+    detail::setVideoEngineFactory([&](detail::VideoEngine::Options options, detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
+        given = options;
+        auto e = std::make_unique<FakeVideoEngine>(&log, std::move(events), std::move(post));
+        engine = e.get();
+        return e;
+    });
+    std::vector<float> entered;  // (the shapes the window was asked to go in with)
+    bool canEnter = true;
+    std::vector<std::pair<bool, float>> automatic;  // (the window going in by itself as the user leaves, or not)
+    detail::setPictureInPicture({.supported = [] { return true; },
+                                 .enter =
+                                     [&](float aspect) {
+                                         entered.push_back(aspect);
+                                         return canEnter;
+                                     },
+                                 .autoEnter = [&](bool enabled, float aspect) { automatic.push_back({enabled, aspect}); }});
+    std::optional<VideoPlayerState> state;
+    std::optional<CoroutineScope> scope;
+    KompozTestRule rule([&] {
+        scope = rememberCoroutineScope();
+        state = rememberVideoPlayerState(AudioMode{InterruptionMode::DuckOthers, false}, CacheConfig{true, 5'000'000});
+        VideoPlayerSurface(*state, Modifier().size(100, 50));
+    });
+    VideoPlayerState& s = *state;
+    // The audio mode and the cache as the player's: its cache cleared by it.
+    CHECK(given && given->audioMode == (AudioMode{InterruptionMode::DuckOthers, false}) && given->cacheConfig == (CacheConfig{true, 5'000'000}));
+    s.clearCache();
+    CHECK((log == std::vector<std::string>{"clear cache"}));
+    // Stopped by the player itself (another app took the sound), and going on again.
+    s.openUri("https://x/v.mp4");
+    engine->events.info(movieInfo());
+    rule.waitForIdle();
+    CHECK(s.isPlaying());
+    engine->events.playing(false);
+    CHECK(!s.isPlaying());
+    engine->events.playing(true);
+    CHECK(s.isPlaying());
+    // Picture-in-picture: there, but not enabled.
+    CHECK(s.isPipSupported() && !s.isPipActive());
+    std::optional<PipResult> pip;
+    scope->launch([&]() -> Task { pip = co_await s.enterPip(); });
+    rule.waitForIdle();
+    CHECK(pip == PipResult::NotEnabled && entered.empty() && rule.host().windowRequests().empty());
+    // Enabled: the window to go in by itself as the user leaves (Android 12+'s), shaped as the picture;
+    // asked to, the picture filling the screen first (two frames), then the window in.
+    s.setIsPipEnabled(true);
+    CHECK(automatic.size() == 1 && automatic[0].first && near(automatic[0].second, 640.f / 360.f, 0.001f));
+    pip.reset();
+    scope->launch([&]() -> Task { pip = co_await s.enterPip(); });
+    rule.advanceFrame();
+    CHECK(!pip && entered.empty() && rule.host().windowRequests().size() == 1);
+    rule.waitForIdle();
+    CHECK(pip == PipResult::Success && entered.size() == 1 && near(entered[0], 640.f / 360.f, 0.001f) && s.isPipActive());
+    // Asked again while it is there (the app pausing as its window goes in): nothing changes.
+    canEnter = false;
+    rule.host().setLifecycleState(LifecycleState::Started);
+    rule.waitForIdle();
+    CHECK(entered.size() == 1 && s.isPipActive() && rule.host().windowRequests().size() == 1);
+    rule.host().setLifecycleState(LifecycleState::Resumed);
+    canEnter = true;
+    // The window out of it: no longer filling the screen.
+    detail::pictureInPictureChanged(false);
+    rule.waitForIdle();
+    CHECK(!s.isPipActive() && rule.host().windowRequests().empty() && !s.isFullscreen());
+    // As the app goes to the background, into it by itself (the library's AutoPipEffect); the
+    // platform saying it can't now: NotPossible.
+    entered.clear();
+    rule.host().setLifecycleState(LifecycleState::Started);
+    rule.waitForIdle();
+    CHECK(entered.size() == 1 && s.isPipActive());
+    detail::pictureInPictureChanged(false);
+    rule.host().setLifecycleState(LifecycleState::Resumed);
+    rule.waitForIdle();
+    canEnter = false;
+    pip.reset();
+    scope->launch([&]() -> Task { pip = co_await s.enterPip(); });
+    rule.waitForIdle();
+    CHECK(pip == PipResult::NotPossible && !s.isPipActive() && rule.host().windowRequests().empty());
+    // The system taking the window in itself (as the user left): the enabled player shown filling it.
+    detail::pictureInPictureChanged(true);
+    rule.waitForIdle();
+    CHECK(s.isPipActive() && rule.host().windowRequests().size() == 1 && entered.size() == 2);  // (not asked again)
+    detail::pictureInPictureChanged(false);
+    rule.waitForIdle();
+    CHECK(!s.isPipActive() && rule.host().windowRequests().empty());
+    // Disabled: no longer by itself.
+    s.setIsPipEnabled(false);
+    CHECK(automatic.size() == 2 && !automatic[1].first);
+    detail::setPictureInPicture({});
     detail::setVideoEngineFactory({});
 }
 

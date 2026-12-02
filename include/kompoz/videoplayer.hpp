@@ -168,14 +168,6 @@ inline const PipResult PipResult::Success{PipResult::SuccessResult{}}, PipResult
 
 namespace detail {
 struct VideoPlayerData;
-// What a call gives at once, awaited in a coroutine (co_await): a suspend fun's that doesn't wait.
-template <class T>
-struct ReadyAwaiter {
-    T value;
-    bool await_ready() const noexcept { return true; }
-    void await_suspend(std::coroutine_handle<>) const noexcept {}
-    T await_resume() { return std::move(value); }
-};
 } // namespace detail
 
 // A player's state (ComposeMediaPlayer's VideoPlayerState): what it plays and how, and the calls
@@ -221,7 +213,8 @@ public:
     void setIsPipActive(bool value) const;
     bool isPipEnabled() const;
     void setIsPipEnabled(bool value) const;
-    detail::ReadyAwaiter<PipResult> enterPip() const;
+    // The app's window into picture-in-picture, the picture filling it (a suspend fun: co_await it).
+    TaskOf<PipResult> enterPip() const;
 
     void play() const;
     void pause() const;
@@ -447,6 +440,11 @@ struct VideoEngine {
         int64_t bitrate = 0;
         int audioChannels = 0, audioSampleRate = 0;
     };
+    // How the state was made (rememberVideoPlayerState's): the sound with other apps', the cache.
+    struct Options {
+        AudioMode audioMode;
+        CacheConfig cacheConfig;
+    };
     struct Events {
         std::function<void()> frame;           // a new frame (read it with lastFrame)
         std::function<void(Info)> info;        // opened (ready to play), or more known of it
@@ -455,6 +453,9 @@ struct VideoEngine {
         std::function<void()> ended;           // played to the end
         std::function<void(VideoPlayerError)> error;
         std::function<void()> tick;            // time going on while it plays (some ten times a second)
+        // It stopped or went on by itself: another app took the sound, the headphones came out,
+        // the screen was locked (and unlocked).
+        std::function<void(bool)> playing;
     };
     virtual ~VideoEngine() = default;
     // Opens a media (a URI: file://, http(s)://, ...; an asset: its relative path), paused on its
@@ -473,14 +474,28 @@ struct VideoEngine {
     virtual void setOutputSize(int width, int height) { (void)width, (void)height; }
     // The latest frame: RGBA rows of width * 4 bytes; false when there is none yet.
     virtual bool lastFrame(std::vector<uint8_t>& rgba, int& width, int& height) = 0;
+    virtual void clearCache() {}  // what CacheConfig kept on disk
 };
 // The platform's player maker (set by the platform layer as it starts: Linux's GStreamer when built
 // with it; a test's own): none set, a surface says video can't be played. `post` runs a call on the
 // UI thread (the player's events go through it).
-using VideoEngineFactory =
-    std::function<std::unique_ptr<VideoEngine>(VideoEngine::Events events, std::function<void(std::function<void()>)> post)>;
+using VideoEngineFactory = std::function<std::unique_ptr<VideoEngine>(VideoEngine::Options options, VideoEngine::Events events,
+                                                                      std::function<void(std::function<void()>)> post)>;
 void setVideoEngineFactory(VideoEngineFactory factory);
-std::unique_ptr<VideoEngine> makeVideoEngine(VideoEngine::Events events, std::function<void(std::function<void()>)> post);
+std::unique_ptr<VideoEngine> makeVideoEngine(VideoEngine::Options options, VideoEngine::Events events,
+                                             std::function<void(std::function<void()>)> post);
+// The platform's picture-in-picture (set by the platform layer as it starts: Android's), none set
+// where there is none: whether it has one, and the app's window into it, shaped as the picture
+// (width / height); false if it can't now. `autoEnter`: the window going in by itself as the user
+// leaves the app, or no longer (Android 12+'s, where the system does it). The platform tells as the
+// window goes in and comes out (pictureInPictureChanged), whoever put it there.
+struct PictureInPicture {
+    std::function<bool()> supported;
+    std::function<bool(float aspectRatio)> enter;
+    std::function<void(bool enabled, float aspectRatio)> autoEnter;
+};
+void setPictureInPicture(PictureInPicture pip);
+void pictureInPictureChanged(bool active);
 // The platform's http(s) GET (set by the platform layer as it starts): the body, empty if it failed.
 // Subtitles' files are downloaded with it.
 void setHttpGet(std::function<std::vector<uint8_t>(const std::string& url)> get);
