@@ -37,7 +37,10 @@ inline constexpr float StiffnessHigh = 10000.f, StiffnessMedium = 1500.f, Stiffn
                        StiffnessLow = 200.f, StiffnessVeryLow = 50.f;
 } // namespace Spring
 
-enum class RepeatMode { Restart, Reverse };
+// How a repeated animation goes again (Restart, Reverse), and what a media player does at the end of
+// an item (Nucleus's RepeatMode: OFF, ONE, ALL; media_playback.hpp): one enum, Compose's and the
+// player's packages having one name each.
+enum class RepeatMode { Restart, Reverse, OFF, ONE, ALL };
 
 // keyframes(): the value at a time and the easing of the stretch that starts there. For float
 // animations (Animatable<float>, animateFloatAsState) the value is the value itself, as in

@@ -1,24 +1,30 @@
-// The video player's engine on Linux (videoplayer.hpp): GStreamer's playbin, as ComposeMediaPlayer
-// plays on Linux. Its pictures come out of an appsink as RGBA frames (scaled down to the surface's
-// size: VideoEngine::setOutputSize), its sound goes through scaletempo (the pitch kept at other
-// speeds) to the system's sound server. No GLib main loop: the bus's messages are queued as they
-// are posted (on whichever thread posts them), a thread of the engine's takes them and tells the
-// UI thread what happened (VideoEngine::Events, through `post`); controls are GStreamer's calls
-// made on the UI thread.
+// The media player's engine on Linux (media_playback.hpp): GStreamer's playbin, one pipeline per
+// session (as Nucleus's Linux engine). Its pictures come out of an appsink as RGBA frames (scaled
+// down to the surface's size: PlaybackSession::setOutputSize), its sound goes through scaletempo
+// (the pitch kept at other speeds; unlinked when it shouldn't be) to the system's sound server, a
+// selected subtitle track's text into an appsink of its own. No GLib main loop: the bus's messages
+// are queued as they are posted (on whichever thread posts them) and a thread of the session's
+// takes them and tells its listener (which posts to the UI thread); controls are GStreamer's
+// calls made on the UI thread.
 
 #include "../common/system.hpp"
 
-#include <kompoz/videoplayer.hpp>
+#include <kompoz/media_playback.hpp>
 
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
+#include <sys/stat.h>
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -26,28 +32,78 @@ namespace kompoz::platform {
 
 namespace {
 
-using kompoz::detail::VideoEngine;
+using detail::MediaInfo;
+using detail::PlaybackSession;
+using detail::SessionErrorKind;
+using detail::SessionListener;
 
-// What the bus thread and the streaming threads share with the engine: the latest frame, the
-// events (told on the UI thread while the engine is there: `alive`).
+constexpr guint kFlagVideo = 1u << 0, kFlagText = 1u << 2;  // (GstPlayFlags': playbin's own header isn't public)
+
+int64_t toMs(gint64 ns) { return ns <= 0 ? 0 : int64_t((ns + GST_MSECOND - 1) / GST_MSECOND); }  // (rounded up: the frame containing it)
+
+bool isNetwork(const std::string& uri) {
+    return uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0 || uri.rfind("rtsp://", 0) == 0 || uri.rfind("rtmp://", 0) == 0;
+}
+
+// GStreamer's error as the player's kind: a missing plugin or an undecodable stream the coding's, a
+// resource the source's (the network's for a connection that failed), else not known.
+SessionErrorKind kindOf(const GError* e, const std::string& uri) {
+    if (!e) return SessionErrorKind::Unknown;
+    if (e->domain == GST_STREAM_ERROR) {
+        switch (e->code) {
+        case GST_STREAM_ERROR_CODEC_NOT_FOUND:
+        case GST_STREAM_ERROR_DECODE:
+        case GST_STREAM_ERROR_TYPE_NOT_FOUND:
+        case GST_STREAM_ERROR_WRONG_TYPE:
+        case GST_STREAM_ERROR_FORMAT:
+        case GST_STREAM_ERROR_DEMUX: return SessionErrorKind::Codec;
+        default: return SessionErrorKind::Unknown;
+        }
+    }
+    if (e->domain == GST_CORE_ERROR && e->code == GST_CORE_ERROR_MISSING_PLUGIN) return SessionErrorKind::Codec;
+    if (e->domain == GST_RESOURCE_ERROR) {
+        bool connection = e->code == GST_RESOURCE_ERROR_OPEN_READ || e->code == GST_RESOURCE_ERROR_READ || e->code == GST_RESOURCE_ERROR_BUSY;
+        return isNetwork(uri) && connection && !std::strstr(e->message ? e->message : "", "Not Found") ? SessionErrorKind::Network
+                                                                                                    : SessionErrorKind::Source;
+    }
+    return SessionErrorKind::Unknown;
+}
+
+// A local file's path (a path, or a file:// URI's); empty for any other source.
+std::string localPath(const std::string& uri) {
+    if (uri.find("://") == std::string::npos) return uri;
+    if (uri.rfind("file://", 0) != 0) return {};
+    gchar* path = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
+    std::string out = path ? path : "";
+    g_free(path);
+    return out;
+}
+
+// What the bus thread, the streaming threads and the session share: the listener (told while the
+// session is there: `alive`), the latest frame, the bus's queued messages, the subtitles' cues.
+// GStreamer hands its streaming threads their work (and reuses them from pipeline to pipeline) through
+// GLib's own synchronization, which ThreadSanitizer doesn't see: what the session's thread sets up for
+// the callbacks is handed over (released) before they can run, and each callback takes it (acquires).
+std::atomic<unsigned> handedOver{0};
+void handOver() { handedOver.fetch_add(1, std::memory_order_release); }
+void received() { (void)handedOver.load(std::memory_order_acquire); }
+
 struct Shared {
-    VideoEngine::Events events;
-    std::function<void(std::function<void()>)> post;
+    std::shared_ptr<SessionListener> listener;
+    std::atomic<bool> alive{true};
     std::mutex frameLock;
     std::vector<uint8_t> frame;  // RGBA, width * 4 a row
     int frameWidth = 0, frameHeight = 0;
-    std::atomic<bool> framePosted{false}, tickPosted{false};
-    std::atomic<bool> alive{true};
-    // What the pipeline is doing, for the bus thread's messages: opening (its first preroll),
-    // seeking (a seek's preroll), playing (as the app asked), a network's buffering.
-    std::atomic<bool> opening{false}, seeking{false}, wantPlaying{false}, buffering{false};
-    std::atomic<bool> failed{false};  // an error told since it was opened (what follows from it isn't)
+    std::atomic<int64_t> frameMs{-1};  // the start of the frame last given, in the stream's time
+    std::atomic<int64_t> rendered{0}, dropped{0};  // frames given while playing; dropped late (QoS)
+    std::atomic<bool> opening{true}, seeking{false}, wantPlaying{false}, buffering{false}, failed{false}, textOn{false};
+    std::atomic<bool> tracksChanged{false};
+    // The tracks chosen (-1: the engine's own): reported selected at once (playbin's own reading of a
+    // switch made while paused follows only once data flows).
+    std::atomic<int> chosenAudio{-1}, chosenVideo{-1};
     // The last seek's number, and that of the last flush the sinks were sent (a seek's flush has its
     // seek's): a preroll done after the seek's flush is the seek's, one before it a pause's.
     std::atomic<guint32> seekSeqnum{GST_SEQNUM_INVALID}, flushSeqnum{GST_SEQNUM_INVALID};
-    // The bus's messages as they are posted, for the bus thread (through a lock of ours: what
-    // GStreamer's own queue syncs with, ThreadSanitizer doesn't see); whether the last seek's
-    // flush had come when each was posted.
     struct Posted {
         GstMessage* message;
         bool sought;
@@ -56,35 +112,95 @@ struct Shared {
     std::condition_variable busWake;
     std::deque<Posted> messages;
     bool busRunning = true;
-    // Held by the bus thread while it handles messages, and by open() while it opens: what was
-    // posted before it isn't taken for the new media's.
-    std::mutex handling;
-    std::string uri;  // what was opened (its scheme says whether a failure is the network's; `handling`'s)
+    std::string uri;
+    struct Cue {
+        int64_t startMs, endMs;
+        std::string text;
+    };
+    std::mutex cueLock;
+    std::vector<Cue> cues;
+    std::vector<std::string> shown;
 
+    template <class F>
+    void say(F&& f) {
+        if (alive) f(*listener);
+    }
     ~Shared() {
         for (Posted& p : messages) gst_message_unref(p.message);
     }
-
-    // A call on the UI thread, while the engine is there.
-    void tell(std::function<void(Shared&)> f, std::shared_ptr<Shared> self) {
-        std::weak_ptr<Shared> weak = self;
-        post([weak, f = std::move(f)] {
-            auto s = weak.lock();
-            if (s && s->alive) f(*s);
-        });
-    }
 };
 
-// The appsink's frames: copied (row by row: GStreamer's rows may be padded) and the UI thread told
-// once (until it reads one, the next frames just take this one's place). A preroll's too: the
-// frame a paused pipeline shows (opened, sought).
-void take(std::shared_ptr<Shared> s, GstSample* sample);
+// The appsink's frames: copied (row by row: GStreamer's rows may be padded), the start of each kept
+// (the frame shown while paused), the listener told.
+void take(Shared& s, GstSample* sample) {
+    GstVideoInfo info;
+    GstCaps* caps = gst_sample_get_caps(sample);
+    GstBuffer* buffer = gst_sample_get_buffer(sample);
+    GstVideoFrame frame;
+    if (caps && buffer && gst_video_info_from_caps(&info, caps) && gst_video_frame_map(&frame, &info, buffer, GST_MAP_READ)) {
+        int w = GST_VIDEO_FRAME_WIDTH(&frame), h = GST_VIDEO_FRAME_HEIGHT(&frame);
+        int stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+        const auto* pixels = static_cast<const uint8_t*>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
+        {
+            std::lock_guard lock(s.frameLock);
+            s.frame.resize(size_t(w) * size_t(h) * 4);
+            for (int y = 0; y < h; ++y) std::memcpy(s.frame.data() + size_t(y) * size_t(w) * 4, pixels + size_t(y) * size_t(stride), size_t(w) * 4);
+            s.frameWidth = w, s.frameHeight = h;
+        }
+        gst_video_frame_unmap(&frame);
+        if (const GstSegment* segment = gst_sample_get_segment(sample); segment && GST_BUFFER_PTS_IS_VALID(buffer)) {
+            guint64 at = 0;
+            if (gst_segment_to_stream_time_full(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer), &at) > 0) s.frameMs = toMs(gint64(at));
+        }
+        s.say([](SessionListener& l) { l.onFrame(); });
+    }
+    gst_sample_unref(sample);
+}
 GstFlowReturn onSample(GstAppSink* sink, gpointer data) {
-    if (GstSample* sample = gst_app_sink_pull_sample(sink)) take(*static_cast<std::shared_ptr<Shared>*>(data), sample);
+    received();
+    Shared& s = **static_cast<std::shared_ptr<Shared>*>(data);
+    if (GstSample* sample = gst_app_sink_pull_sample(sink)) ++s.rendered, take(s, sample);
+    return GST_FLOW_OK;
+}
+GstFlowReturn onPreroll(GstAppSink* sink, gpointer data) {
+    received();
+    if (GstSample* sample = gst_app_sink_pull_preroll(sink)) take(**static_cast<std::shared_ptr<Shared>*>(data), sample);
+    return GST_FLOW_OK;
+}
+// A subtitle's text (its markup left out) and when it shows, kept for the bus thread's clock.
+GstFlowReturn onText(GstAppSink* sink, gpointer data) {
+    received();
+    Shared& s = **static_cast<std::shared_ptr<Shared>*>(data);
+    GstSample* sample = gst_app_sink_pull_sample(sink);
+    if (!sample) return GST_FLOW_OK;
+    GstBuffer* buffer = gst_sample_get_buffer(sample);
+    const GstSegment* segment = gst_sample_get_segment(sample);
+    GstMapInfo map;
+    if (buffer && segment && GST_BUFFER_PTS_IS_VALID(buffer) && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+        std::string text(reinterpret_cast<const char*>(map.data), map.size);
+        gst_buffer_unmap(buffer, &map);
+        std::string plain;
+        bool tag = false;
+        for (char c : text) {
+            if (c == '<') tag = true;
+            else if (c == '>') tag = false;
+            else if (!tag) plain += c;
+        }
+        while (!plain.empty() && (plain.back() == '\n' || plain.back() == '\0')) plain.pop_back();
+        guint64 start = 0;
+        gst_segment_to_stream_time_full(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer), &start);
+        guint64 length = GST_BUFFER_DURATION_IS_VALID(buffer) ? GST_BUFFER_DURATION(buffer) : 2 * GST_SECOND;
+        std::lock_guard lock(s.cueLock);
+        int64_t from = int64_t(start / GST_MSECOND), to = int64_t((start + length) / GST_MSECOND);
+        bool known = std::any_of(s.cues.begin(), s.cues.end(), [&](const Shared::Cue& c) { return c.startMs == from && c.text == plain; });
+        if (!known && !plain.empty()) s.cues.push_back({from, to, plain});
+    }
+    gst_sample_unref(sample);
     return GST_FLOW_OK;
 }
 // The bus's sync handler, on the thread that posts: the message queued for the bus thread.
 GstBusSyncReply onMessage(GstBus*, GstMessage* m, gpointer data) {
+    received();
     Shared& s = **static_cast<std::shared_ptr<Shared>*>(data);
     guint32 seek = s.seekSeqnum;
     bool sought = seek != GST_SEQNUM_INVALID && s.flushSeqnum == seek;
@@ -97,147 +213,131 @@ GstBusSyncReply onMessage(GstBus*, GstMessage* m, gpointer data) {
 }
 // A flush a sink was sent (on the thread that seeks): its number.
 GstPadProbeReturn onFlush(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    received();
     GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
     if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP) static_cast<Shared*>(data)->flushSeqnum = gst_event_get_seqnum(event);
     return GST_PAD_PROBE_OK;
 }
-GstFlowReturn onPreroll(GstAppSink* sink, gpointer data) {
-    if (GstSample* sample = gst_app_sink_pull_preroll(sink)) take(*static_cast<std::shared_ptr<Shared>*>(data), sample);
-    return GST_FLOW_OK;
-}
-void take(std::shared_ptr<Shared> s, GstSample* sample) {
-    GstVideoInfo info;
-    GstCaps* caps = gst_sample_get_caps(sample);
-    GstBuffer* buffer = gst_sample_get_buffer(sample);
-    GstVideoFrame frame;
-    if (caps && buffer && gst_video_info_from_caps(&info, caps) && gst_video_frame_map(&frame, &info, buffer, GST_MAP_READ)) {
-        int w = GST_VIDEO_FRAME_WIDTH(&frame), h = GST_VIDEO_FRAME_HEIGHT(&frame);
-        int stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
-        const auto* pixels = static_cast<const uint8_t*>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
-        {
-            std::lock_guard lock(s->frameLock);
-            s->frame.resize(size_t(w) * size_t(h) * 4);
-            for (int y = 0; y < h; ++y) std::memcpy(s->frame.data() + size_t(y) * size_t(w) * 4, pixels + size_t(y) * size_t(stride), size_t(w) * 4);
-            s->frameWidth = w, s->frameHeight = h;
-        }
-        gst_video_frame_unmap(&frame);
-        if (!s->framePosted.exchange(true))
-            s->tell(
-                [](Shared& s) {
-                    s.framePosted = false;
-                    if (s.events.frame) s.events.frame();
-                },
-                s);
+// The request headers, given to the source as it is made (souphttpsrc's extra-headers, its user-agent).
+void onSourceSetup(GstElement*, GstElement* source, gpointer data) {
+    received();
+    const auto& headers = *static_cast<const std::map<std::string, std::string>*>(data);
+    GObjectClass* type = G_OBJECT_GET_CLASS(source);
+    GstStructure* extra = gst_structure_new_empty("extra-headers");
+    for (const auto& [name, value] : headers) {
+        if (g_ascii_strcasecmp(name.c_str(), "User-Agent") == 0 && g_object_class_find_property(type, "user-agent"))
+            g_object_set(source, "user-agent", value.c_str(), nullptr);
+        else gst_structure_set(extra, name.c_str(), G_TYPE_STRING, value.c_str(), nullptr);
     }
-    gst_sample_unref(sample);
+    if (g_object_class_find_property(type, "extra-headers")) g_object_set(source, "extra-headers", extra, nullptr);
+    gst_structure_free(extra);
+}
+void onStreamsChanged(GstElement*, gpointer data) {
+    received();
+    static_cast<Shared*>(data)->tracksChanged = true;
 }
 
-bool isNetwork(const std::string& uri) {
-    return uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0 || uri.rfind("rtsp://", 0) == 0 || uri.rfind("rtmp://", 0) == 0;
-}
-
-// GStreamer's error as the player's kind of error.
-VideoPlayerError errorOf(const GError* e, const std::string& uri) {
-    std::string message = e && e->message ? e->message : "playback failed";
-    if (!e) return VideoPlayerError::UnknownError{message};
-    if (e->domain == GST_STREAM_ERROR) {
-        switch (e->code) {
-        case GST_STREAM_ERROR_CODEC_NOT_FOUND:
-        case GST_STREAM_ERROR_DECODE:
-        case GST_STREAM_ERROR_TYPE_NOT_FOUND:
-        case GST_STREAM_ERROR_WRONG_TYPE:
-        case GST_STREAM_ERROR_FORMAT:
-        case GST_STREAM_ERROR_DEMUX: return VideoPlayerError::CodecError{message};
-        default: return VideoPlayerError::UnknownError{message};
-        }
-    }
-    if (e->domain == GST_CORE_ERROR && e->code == GST_CORE_ERROR_MISSING_PLUGIN) return VideoPlayerError::CodecError{message};
-    if (e->domain == GST_RESOURCE_ERROR)
-        return isNetwork(uri) ? VideoPlayerError(VideoPlayerError::NetworkError{message}) : VideoPlayerError(VideoPlayerError::SourceError{message});
-    return VideoPlayerError::UnknownError{message};
-}
-
-class GstEngine final : public VideoEngine {
+class GstSession final : public PlaybackSession {
 public:
-    GstEngine(Events events, std::function<void(std::function<void()>)> post) : shared_(std::make_shared<Shared>()) {
-        shared_->events = std::move(events);
-        shared_->post = std::move(post);
+    GstSession(const std::string& uri, std::shared_ptr<SessionListener> listener, const std::map<std::string, std::string>& headers, bool audioOnly)
+        : shared_(std::make_shared<Shared>()), headers_(headers) {
+        shared_->listener = std::move(listener);
+        // A local file that isn't there: said before GStreamer sees it (it would say less).
+        if (std::string path = localPath(uri); !path.empty()) {
+            struct stat info{};
+            if (stat(path.c_str(), &info) != 0) {
+                fail(SessionErrorKind::Source, "No such file: " + path);
+                return;
+            }
+        }
+        std::string resolved = uri;
+        if (!gst_uri_is_valid(uri.c_str())) {  // (a path: a file:// URI)
+            GError* e = nullptr;
+            gchar* made = gst_filename_to_uri(uri.c_str(), &e);
+            if (!made) {
+                fail(SessionErrorKind::Source, e ? e->message : "not a path: " + uri);
+                if (e) g_error_free(e);
+                return;
+            }
+            resolved = made;
+            g_free(made);
+        }
+        shared_->uri = resolved;
         playbin_ = gst_element_factory_make("playbin", nullptr);
-        sink_ = gst_element_factory_make("appsink", nullptr);
-        if (!playbin_ || !sink_) {
-            platform::log("kompoz: video: GStreamer's playbin or appsink is missing (gst-plugins-base)");
+        sink_ = audioOnly ? nullptr : gst_element_factory_make("appsink", nullptr);
+        if (!playbin_ || (!audioOnly && !sink_)) {
+            fail(SessionErrorKind::Unknown, "GStreamer's playbin or appsink is missing (gst-plugins-base)");
             return;
         }
         gst_object_ref_sink(playbin_);
-        gst_object_ref_sink(sink_);
-        setCaps(0, 0);
-        gst_app_sink_set_drop(GST_APP_SINK(sink_), TRUE);  // (a slow UI thread skips frames, not the sound)
-        gst_app_sink_set_max_buffers(GST_APP_SINK(sink_), 2);
-        holder_ = new std::shared_ptr<Shared>(shared_);
-        GstAppSinkCallbacks callbacks{};
-        callbacks.new_sample = onSample;
-        callbacks.new_preroll = onPreroll;
-        gst_app_sink_set_callbacks(GST_APP_SINK(sink_), &callbacks, holder_, [](gpointer h) { delete static_cast<std::shared_ptr<Shared>*>(h); });
-        // (a queue before it: the frames' copying doesn't hold the decoder up)
-        GstElement* queue = gst_element_factory_make("queue", nullptr);
-        if (queue) {
-            g_object_set(queue, "max-size-buffers", guint(3), "max-size-bytes", guint(0), "max-size-time", guint64(0), nullptr);
+        // (subtitles decoded into the text sink, not drawn over the picture: their text told once a
+        // track is chosen; playbin applies a flag changed while it plays only at its next start)
+        guint flags = 0;
+        g_object_get(playbin_, "flags", &flags, nullptr);
+        flags |= kFlagText;
+        if (audioOnly) flags &= ~kFlagVideo;
+        g_object_set(playbin_, "flags", flags, nullptr);
+        if (sink_) {
+            gst_object_ref_sink(sink_);
+            setCaps(0, 0);
+            gst_app_sink_set_drop(GST_APP_SINK(sink_), TRUE);  // (a slow UI thread skips frames, not the sound)
+            gst_app_sink_set_max_buffers(GST_APP_SINK(sink_), 2);
+            g_object_set(sink_, "qos", TRUE, nullptr);  // (late frames dropped upstream and counted: QoS messages)
+            GstAppSinkCallbacks callbacks{};
+            callbacks.new_sample = onSample;
+            callbacks.new_preroll = onPreroll;
+            gst_app_sink_set_callbacks(GST_APP_SINK(sink_), &callbacks, new std::shared_ptr<Shared>(shared_),
+                                       [](gpointer h) { delete static_cast<std::shared_ptr<Shared>*>(h); });
+            // (a queue before it: the frames' copying doesn't hold the decoder up)
+            GstElement* queue = gst_element_factory_make("queue", nullptr);
             GstElement* bin = gst_bin_new("kompoz-video");
+            g_object_set(queue, "max-size-buffers", guint(3), "max-size-bytes", guint(0), "max-size-time", guint64(0), nullptr);
             gst_bin_add_many(GST_BIN(bin), queue, sink_, nullptr);
             gst_element_link(queue, sink_);
             GstPad* pad = gst_element_get_static_pad(queue, "sink");
             gst_element_add_pad(bin, gst_ghost_pad_new("sink", pad));
             gst_object_unref(pad);
             g_object_set(playbin_, "video-sink", bin, nullptr);
-        } else {
-            g_object_set(playbin_, "video-sink", sink_, nullptr);
         }
-        // The sound at other speeds keeps its pitch (scaletempo), then the system's output (both
-        // gst-plugins-good's). Without autoaudiosink, playbin's own choice of an output hangs a
-        // pipeline where there is none (its state changes wait on each other): the sound dropped in
-        // time instead (a fakesink that syncs), the picture played at its speed.
-        GstElement* out = gst_element_factory_make("autoaudiosink", nullptr);
-        if (!out) {
-            platform::log("kompoz: video: no sound (GStreamer's autoaudiosink is missing: gst-plugins-good)");
-            out = gst_element_factory_make("fakesink", nullptr);
-            if (out) g_object_set(out, "sync", TRUE, nullptr);
+        // A selected subtitle track's text: an appsink of its own (not drawn over the picture by GStreamer).
+        if (GstElement* text = gst_element_factory_make("appsink", nullptr)) {
+            g_object_set(text, "sync", FALSE, "async", FALSE, nullptr);
+            GstAppSinkCallbacks callbacks{};
+            callbacks.new_sample = onText;
+            gst_app_sink_set_callbacks(GST_APP_SINK(text), &callbacks, new std::shared_ptr<Shared>(shared_),
+                                       [](gpointer h) { delete static_cast<std::shared_ptr<Shared>*>(h); });
+            g_object_set(playbin_, "text-sink", text, nullptr);
         }
-        GstElement* tempo = gst_element_factory_make("scaletempo", nullptr);
-        GstElement* audioOut = out;
-        if (out) {
-            audio_ = gst_bin_new("kompoz-audio");
-            gst_bin_add(GST_BIN(audio_), out);
-            GstElement* first = out;
-            if (tempo) {
-                gst_bin_add(GST_BIN(audio_), tempo);
-                gst_element_link(tempo, out);
-                first = tempo;
-            }
-            GstPad* pad = gst_element_get_static_pad(first, "sink");
-            gst_element_add_pad(audio_, gst_ghost_pad_new("sink", pad));
-            gst_object_unref(pad);
-            gst_object_ref(audio_);
-            g_object_set(playbin_, "audio-sink", audio_, nullptr);
-        } else if (tempo) {
-            gst_object_unref(tempo);
-        }
+        buildAudio();
         // (the flushes the sinks are sent: the picture's, the sound's)
-        for (GstElement* e : {sink_, audioOut}) {
+        for (GstElement* e : {sink_, out_}) {
             if (GstPad* pad = e ? gst_element_get_static_pad(e, "sink") : nullptr) {
                 gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_FLUSH, onFlush, shared_.get(), nullptr);
                 gst_object_unref(pad);
             }
         }
+        if (!headers_.empty()) g_signal_connect(playbin_, "source-setup", G_CALLBACK(onSourceSetup), &headers_);
+        for (const char* signal : {"audio-changed", "text-changed", "video-changed"})
+            g_signal_connect(playbin_, signal, G_CALLBACK(onStreamsChanged), shared_.get());
         GstBus* bus = gst_element_get_bus(playbin_);
-        gst_bus_set_sync_handler(bus, onMessage, new std::shared_ptr<Shared>(shared_),
-                                 [](gpointer h) { delete static_cast<std::shared_ptr<Shared>*>(h); });
+        gst_bus_set_sync_handler(bus, onMessage, new std::shared_ptr<Shared>(shared_), [](gpointer h) { delete static_cast<std::shared_ptr<Shared>*>(h); });
         gst_object_unref(bus);
         bus_ = std::thread([s = shared_, this] { watch(s); });
+        g_object_set(playbin_, "uri", resolved.c_str(), nullptr);
+        handOver();
+        // (failing, the bus has the error that says why: told as it comes)
+        gst_element_set_state(playbin_, GST_STATE_PAUSED);
     }
+    ~GstSession() override { release(); }
 
-    ~GstEngine() override {
+    void release() override {
+        if (released_) return;
+        released_ = true;
         shared_->alive = false;
-        if (playbin_) gst_element_set_state(playbin_, GST_STATE_NULL);  // (the streaming threads stopped)
+        if (playbin_) {
+            g_signal_handlers_disconnect_by_data(playbin_, shared_.get());
+            gst_element_set_state(playbin_, GST_STATE_NULL);  // (the streaming threads stopped)
+        }
         {
             std::lock_guard lock(shared_->busLock);
             shared_->busRunning = false;
@@ -250,6 +350,7 @@ public:
             GstBus* bus = gst_element_get_bus(playbin_);
             gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
             gst_object_unref(bus);
+            g_signal_handlers_disconnect_by_data(playbin_, &headers_);
         }
         {
             std::lock_guard lock(shared_->busLock);
@@ -259,32 +360,8 @@ public:
         if (playbin_) gst_object_unref(playbin_);
         if (sink_) gst_object_unref(sink_);
         if (audio_) gst_object_unref(audio_);
+        playbin_ = sink_ = audio_ = nullptr;
     }
-
-    void open(const std::string& uri) override {
-        if (!playbin_) return fail(VideoPlayerError::UnknownError{"GStreamer's playbin is missing"});
-        std::lock_guard handling(shared_->handling);  // (the bus thread between messages)
-        stop();
-        std::string resolved = uri;
-        if (!gst_uri_is_valid(uri.c_str())) {  // (a path: a file:// URI)
-            GError* e = nullptr;
-            gchar* made = gst_filename_to_uri(uri.c_str(), &e);
-            if (!made) {
-                VideoPlayerError error = VideoPlayerError::SourceError{e ? e->message : "not a path: " + uri};
-                if (e) g_error_free(e);
-                return fail(error);
-            }
-            resolved = made;
-            g_free(made);
-        }
-        shared_->uri = resolved;
-        shared_->opening = true;
-        g_object_set(playbin_, "uri", resolved.c_str(), nullptr);
-        g_object_set(playbin_, "volume", gdouble(volume_), nullptr);
-        // (failing, the bus has the error that says why: told as it comes)
-        if (gst_element_set_state(playbin_, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) shared_->opening = false;
-    }
-    void openAsset(const std::string& fileName) override { open(programDirectory() + fileName); }
 
     void play() override {
         if (!playbin_) return;
@@ -296,33 +373,101 @@ public:
         shared_->wantPlaying = false;
         gst_element_set_state(playbin_, GST_STATE_PAUSED);
     }
-    void close() override {
-        if (!playbin_) return;
-        std::lock_guard handling(shared_->handling);
-        stop();
-    }
-    void seek(double seconds) override {
+    void seekTo(int64_t positionMs) override {
         if (!playbin_) return;
         shared_->seeking = true;
-        if (!seekAt(gint64(seconds * GST_SECOND))) {
+        if (!seekAt(gint64(positionMs) * GST_MSECOND)) {
             shared_->seeking = false;
-            shared_->tell([](Shared& s) { if (s.events.seeked) s.events.seeked(); }, shared_);
+            int64_t at = this->positionMs();
+            shared_->say([at](SessionListener& l) { l.onSeekCompleted(at); });
         }
     }
+    void setSeekMode(SeekMode mode) override { keyFrames_ = mode == SeekMode::CLOSEST_SYNC; }
+    bool seeksToKeyFrames() const override { return true; }
     void setVolume(float volume) override {
-        volume_ = volume;
         if (playbin_) g_object_set(playbin_, "volume", gdouble(volume), nullptr);
     }
-    // (a seek where it is, at the new rate)
+    // (a seek where it is, at the new rate: the rate is the segment's)
     void setRate(float rate) override {
         if (rate == rate_) return;
         rate_ = rate;
         gint64 at = 0;
-        if (playbin_ && gst_element_query_position(playbin_, GST_FORMAT_TIME, &at)) seekAt(at);
+        if (playbin_ && gst_element_query_position(playbin_, GST_FORMAT_TIME, &at)) seekAt(at, true);
     }
-    double position() override {
+    void setPreservesPitch(bool preserves) override {
+        if (!tempo_ || preserves == pitchKept_) return;
+        pitchKept_ = preserves;
+        relinkTempo();
+    }
+    void selectTrack(const std::string& id) override {
+        if (!playbin_) return;
+        size_t colon = id.find(':');
+        if (colon == std::string::npos) return;
+        std::string kind = id.substr(0, colon);
+        gint index = std::atoi(id.c_str() + colon + 1);
+        if (kind == "audio") {
+            g_object_set(playbin_, "current-audio", index, nullptr);
+            shared_->chosenAudio = index;
+        } else if (kind == "video") {
+            g_object_set(playbin_, "current-video", index, nullptr);
+            shared_->chosenVideo = index;
+        } else if (kind == "text") {
+            g_object_set(playbin_, "current-text", index, nullptr);
+            shared_->textOn = true;
+            std::lock_guard lock(shared_->cueLock);
+            shared_->cues.clear();
+        }
+        shared_->tracksChanged = true;
+    }
+    void clearTrackSelection(TrackType type) override {
+        if (!playbin_) return;
+        if (type == TrackType::TEXT) {
+            shared_->textOn = false;
+            std::lock_guard lock(shared_->cueLock);
+            shared_->cues.clear();
+            shared_->shown.clear();
+        } else {
+            g_object_set(playbin_, type == TrackType::AUDIO ? "current-audio" : "current-video", 0, nullptr);
+            (type == TrackType::AUDIO ? shared_->chosenAudio : shared_->chosenVideo) = -1;
+        }
+        shared_->tracksChanged = true;
+    }
+    int64_t positionMs() override {
         gint64 at = 0;
-        return playbin_ && gst_element_query_position(playbin_, GST_FORMAT_TIME, &at) && at >= 0 ? double(at) / GST_SECOND : 0;
+        return playbin_ && gst_element_query_position(playbin_, GST_FORMAT_TIME, &at) && at >= 0 ? int64_t(at / GST_MSECOND) : 0;
+    }
+    // A live stream's window: where the pipeline says it can seek.
+    std::optional<std::pair<int64_t, int64_t>> seekableMs() override {
+        if (!playbin_) return std::nullopt;
+        GstQuery* query = gst_query_new_seeking(GST_FORMAT_TIME);
+        std::optional<std::pair<int64_t, int64_t>> window;
+        if (gst_element_query(playbin_, query)) {
+            gboolean seekable = FALSE;
+            gint64 start = 0, end = 0;
+            gst_query_parse_seeking(query, nullptr, &seekable, &start, &end);
+            if (seekable && start >= 0 && end > start) window = std::make_pair(int64_t(start / GST_MSECOND), int64_t(end / GST_MSECOND));
+        }
+        gst_query_unref(query);
+        return window;
+    }
+    std::optional<int64_t> displayedFrameMs() override {
+        int64_t at = shared_->frameMs;
+        return at >= 0 ? std::optional<int64_t>(at) : std::nullopt;
+    }
+    PlaybackStats stats() override {
+        PlaybackStats out;
+        if (!playbin_) return out;
+        out.renderedFrames = shared_->rendered;
+        out.droppedFrames = shared_->dropped;
+        GstQuery* query = gst_query_new_buffering(GST_FORMAT_TIME);
+        if (gst_element_query(playbin_, query)) {
+            gint64 start = 0, stop = 0, total = 0;
+            gst_query_parse_buffering_range(query, nullptr, &start, &stop, &total);
+            int64_t position = positionMs();
+            if (stop > 0) out.bufferedAheadMs = std::max<int64_t>(0, int64_t(stop / GST_MSECOND) - position);
+        }
+        gst_query_unref(query);
+        return out;
     }
     // Scaled down to it by playbin's converter (the caps the appsink takes), the picture's pixels
     // square; told upstream, which takes them up with the next frame.
@@ -342,6 +487,60 @@ public:
     }
 
 private:
+    // The sound at other speeds keeps its pitch (scaletempo), then the system's output (both
+    // gst-plugins-good's). Without autoaudiosink, playbin's own choice of an output hangs a
+    // pipeline where there is none (its state changes wait on each other): the sound dropped in
+    // time instead (a fakesink that syncs), the picture played at its speed.
+    void buildAudio() {
+        out_ = gst_element_factory_make("autoaudiosink", nullptr);
+        if (!out_) {
+            platform::log("kompoz: video: no sound (GStreamer's autoaudiosink is missing: gst-plugins-good)");
+            out_ = gst_element_factory_make("fakesink", nullptr);
+            if (out_) g_object_set(out_, "sync", TRUE, nullptr);
+        }
+        if (!out_) return;
+        convert_ = gst_element_factory_make("audioconvert", nullptr);
+        tempo_ = gst_element_factory_make("scaletempo", nullptr);
+        audio_ = gst_bin_new("kompoz-audio");
+        gst_bin_add(GST_BIN(audio_), out_);
+        GstElement* first = out_;
+        if (convert_ && tempo_) {
+            gst_bin_add_many(GST_BIN(audio_), convert_, tempo_, nullptr);
+            gst_element_link_many(convert_, tempo_, out_, nullptr);
+            first = convert_;
+        } else {
+            if (convert_) gst_object_unref(convert_);
+            if (tempo_) gst_object_unref(tempo_);
+            convert_ = tempo_ = nullptr;
+        }
+        GstPad* pad = gst_element_get_static_pad(first, "sink");
+        gst_element_add_pad(audio_, gst_ghost_pad_new("sink", pad));
+        gst_object_unref(pad);
+        gst_object_ref(audio_);
+        g_object_set(playbin_, "audio-sink", audio_, nullptr);
+    }
+    // scaletempo in the sound's way or out of it, relinked once nothing flows through (an idle probe).
+    void relinkTempo() {
+        GstPad* src = gst_element_get_static_pad(convert_, "src");
+        handOver();
+        gst_pad_add_probe(
+            src, GST_PAD_PROBE_TYPE_IDLE,
+            [](GstPad*, GstPadProbeInfo*, gpointer data) -> GstPadProbeReturn {
+                received();
+                auto* self = static_cast<GstSession*>(data);
+                if (self->pitchKept_) {
+                    gst_element_unlink(self->convert_, self->out_);
+                    gst_element_link_many(self->convert_, self->tempo_, self->out_, nullptr);
+                    gst_element_sync_state_with_parent(self->tempo_);
+                } else {
+                    gst_element_unlink_many(self->convert_, self->tempo_, self->out_, nullptr);
+                    gst_element_link(self->convert_, self->out_);
+                }
+                return GST_PAD_PROBE_REMOVE;
+            },
+            this, nullptr);
+        gst_object_unref(src);
+    }
     void setCaps(int width, int height) {
         outW_ = width, outH_ = height;
         GstCaps* caps = width > 0 && height > 0
@@ -352,61 +551,43 @@ private:
         gst_app_sink_set_caps(GST_APP_SINK(sink_), caps);
         gst_caps_unref(caps);
     }
-    bool seekAt(gint64 at) {
-        GstEvent* seek = gst_event_new_seek(gdouble(rate_), GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
-                                            GST_SEEK_TYPE_SET, at, GST_SEEK_TYPE_NONE, GST_CLOCK_TIME_NONE);
+    // A flushing seek: to the frame containing the target (accurate), or to the nearest key frame;
+    // a rate change's where it is, exactly.
+    bool seekAt(gint64 at, bool exact = false) {
+        auto flags = GstSeekFlags(GST_SEEK_FLAG_FLUSH | (keyFrames_ && !exact ? GST_SEEK_FLAG_KEY_UNIT | GST_SEEK_FLAG_SNAP_NEAREST : GST_SEEK_FLAG_ACCURATE));
+        GstEvent* seek = gst_event_new_seek(gdouble(rate_), GST_FORMAT_TIME, flags, GST_SEEK_TYPE_SET, at, GST_SEEK_TYPE_NONE, GST_CLOCK_TIME_NONE);
         shared_->seekSeqnum = gst_event_get_seqnum(seek);
         return gst_element_send_event(playbin_, seek);
     }
-    // Stopped (its threads gone), with what it posted and what it was doing: what comes next is
-    // another media's (or none's). With `handling` held.
-    void stop() {
-        gst_element_set_state(playbin_, GST_STATE_NULL);
-        {
-            std::lock_guard lock(shared_->busLock);
-            for (Shared::Posted& p : shared_->messages) gst_message_unref(p.message);
-            shared_->messages.clear();
-        }
-        shared_->failed = false;
-        shared_->opening = shared_->seeking = shared_->wantPlaying = shared_->buffering = false;
-        clearFrame();
-    }
-    void clearFrame() {
-        std::lock_guard lock(shared_->frameLock);
-        shared_->frame.clear();
-        shared_->frameWidth = shared_->frameHeight = 0;
-    }
-    void fail(VideoPlayerError error) {
+    void fail(SessionErrorKind kind, std::string message) {
         if (shared_->failed.exchange(true)) return;
-        shared_->tell([error](Shared& s) { if (s.events.error) s.events.error(error); }, shared_);
+        platform::log("kompoz: video: " + message);
+        shared_->say([kind, message](SessionListener& l) { l.onError(kind, message); });
     }
 
-    // What is known of the media now (on the bus thread, as the pipeline says it found more).
-    static Info infoOf(GstElement* playbin, GstElement* sink, GstElement* audio, const Info& known) {
-        Info info = known;
+    // What is known of the media (on the bus thread, once it is ready).
+    static MediaInfo infoOf(GstElement* playbin, GstElement* audio, MediaInfo info) {
         gint64 duration = 0;
-        if (gst_element_query_duration(playbin, GST_FORMAT_TIME, &duration) && duration > 0) info.duration = double(duration) / GST_SECOND;
-        GstPad* pad = gst_element_get_static_pad(sink, "sink");
-        if (GstCaps* caps = pad ? gst_pad_get_current_caps(pad) : nullptr) {
+        info.durationMs = gst_element_query_duration(playbin, GST_FORMAT_TIME, &duration) && duration > 0 ? int64_t(duration / GST_MSECOND) : 0;
+        // (the decoded picture's own size, not the scaled one: the stream's caps)
+        GstPad* video = nullptr;
+        g_signal_emit_by_name(playbin, "get-video-pad", 0, &video);
+        if (GstCaps* caps = video ? gst_pad_get_current_caps(video) : nullptr) {
             GstStructure* s = gst_caps_get_structure(caps, 0);
             gint w = 0, h = 0, n = 0, d = 1;
-            // (the decoded picture's own size, not the scaled one: the stream's caps)
-            GstPad* video = nullptr;
-            g_signal_emit_by_name(playbin, "get-video-pad", 0, &video);
-            GstCaps* source = video ? gst_pad_get_current_caps(video) : nullptr;
-            GstStructure* own = source ? gst_caps_get_structure(source, 0) : s;
-            if (gst_structure_get_int(own, "width", &w) && gst_structure_get_int(own, "height", &h) && w > 0 && h > 0) {
+            if (gst_structure_get_int(s, "width", &w) && gst_structure_get_int(s, "height", &h) && w > 0 && h > 0) {
                 gint parN = 1, parD = 1;
-                gst_structure_get_fraction(own, "pixel-aspect-ratio", &parN, &parD);
+                gst_structure_get_fraction(s, "pixel-aspect-ratio", &parN, &parD);
                 info.width = parD > 0 ? int(int64_t(w) * parN / parD) : w;  // (square pixels: as it shows)
                 info.height = h;
             }
-            if (gst_structure_get_fraction(own, "framerate", &n, &d) && d > 0 && n > 0) info.frameRate = float(n) / float(d);
-            if (source) gst_caps_unref(source);
-            if (video) gst_object_unref(video);
+            if (gst_structure_get_fraction(s, "framerate", &n, &d) && d > 0 && n > 0) info.frameRate = float(n) / float(d);
             gst_caps_unref(caps);
         }
-        if (pad) gst_object_unref(pad);
+        if (video) gst_object_unref(video);
+        gint audios = 0;
+        g_object_get(playbin, "n-audio", &audios, nullptr);
+        info.hasAudio = audios > 0;
         if (audio) {
             GstPad* sound = gst_element_get_static_pad(audio, "sink");
             if (GstCaps* caps = sound ? gst_pad_get_current_caps(sound) : nullptr) {
@@ -420,26 +601,46 @@ private:
         }
         return info;
     }
-
-    // The bus thread: the pipeline's messages, told on the UI thread; time going on while playing.
-    void watch(std::shared_ptr<Shared> s) {
-        Info known;
-        auto tellInfo = [&] {
-            known = infoOf(playbin_, sink_, audio_, known);
-            Info info = known;
-            s->tell([info](Shared& s) { if (s.events.info) s.events.info(info); }, s);
+    // The media's tracks: its audio languages, its pictures, its subtitles, and which of them play.
+    static std::vector<MediaTrack> tracksOf(GstElement* playbin, const Shared& s) {
+        std::vector<MediaTrack> tracks;
+        auto add = [&](const char* kind, const char* count, const char* current, const char* tagsSignal, TrackType type, bool on, int asked) {
+            gint n = 0, chosen = -1;
+            g_object_get(playbin, count, &n, current, &chosen, nullptr);
+            if (asked >= 0) chosen = asked;
+            for (gint i = 0; i < n; ++i) {
+                MediaTrack t(std::string(kind) + ":" + std::to_string(i), type);
+                GstTagList* tags = nullptr;
+                g_signal_emit_by_name(playbin, tagsSignal, i, &tags);
+                if (tags) {
+                    gchar* text = nullptr;
+                    if (gst_tag_list_get_string(tags, GST_TAG_LANGUAGE_CODE, &text)) t.language = text, g_free(text);
+                    if (gst_tag_list_get_string(tags, GST_TAG_TITLE, &text)) t.label = text, g_free(text);
+                    else if (gst_tag_list_get_string(tags, GST_TAG_LANGUAGE_NAME, &text)) t.label = text, g_free(text);
+                    guint bitrate = 0;
+                    if (gst_tag_list_get_uint(tags, GST_TAG_BITRATE, &bitrate)) t.bitrate = int(bitrate);
+                    gst_tag_list_unref(tags);
+                }
+                t.selected = on && i == chosen;
+                tracks.push_back(std::move(t));
+            }
         };
-        gint64 lastTick = 0;
+        add("audio", "n-audio", "current-audio", "get-audio-tags", TrackType::AUDIO, true, s.chosenAudio);
+        add("video", "n-video", "current-video", "get-video-tags", TrackType::VIDEO, true, s.chosenVideo);
+        add("text", "n-text", "current-text", "get-text-tags", TrackType::TEXT, s.textOn, -1);
+        return tracks;
+    }
+
+    // The bus thread: the pipeline's messages, told to the listener; the subtitles' text as the position
+    // reaches it (every 40 ms).
+    void watch(std::shared_ptr<Shared> s) {
+        MediaInfo known;
         std::deque<Shared::Posted> taken;
         for (;;) {
             {
                 std::unique_lock lock(s->busLock);
-                s->busWake.wait_for(lock, std::chrono::milliseconds(50), [&] { return !s->messages.empty() || !s->busRunning; });
+                s->busWake.wait_for(lock, std::chrono::milliseconds(40), [&] { return !s->messages.empty() || !s->busRunning; });
                 if (!s->busRunning) break;
-            }
-            std::unique_lock handling(s->handling);  // (not while open() drops what was posted before it)
-            {
-                std::lock_guard lock(s->busLock);
                 taken.swap(s->messages);
             }
             for (auto [m, sought] : taken) {
@@ -448,14 +649,13 @@ private:
                     // A preroll done: the media opened (what is known of it), or a seek's frame shown
                     // (not a pause's that ends after a seek began: done before the seek's flush).
                     if (s->opening.exchange(false)) {
-                        known = {};
-                        tellInfo();
+                        MediaInfo info = infoOf(playbin_, audio_, known);
+                        s->say([info](SessionListener& l) { l.onReady(info); });
+                        s->tracksChanged = true;
                     } else if (sought && s->seeking.exchange(false)) {
-                        s->tell([](Shared& s) { if (s.events.seeked) s.events.seeked(); }, s);
+                        int64_t at = positionMs();
+                        s->say([at](SessionListener& l) { l.onSeekCompleted(at); });
                     }
-                    break;
-                case GST_MESSAGE_DURATION_CHANGED:
-                    if (!s->opening) tellInfo();
                     break;
                 case GST_MESSAGE_TAG: {
                     GstTagList* tags = nullptr;
@@ -469,7 +669,6 @@ private:
                         if (gst_tag_list_get_uint(tags, GST_TAG_BITRATE, &bitrate) || gst_tag_list_get_uint(tags, GST_TAG_NOMINAL_BITRATE, &bitrate))
                             known.bitrate = bitrate;
                         gst_tag_list_unref(tags);
-                        if (!s->opening) tellInfo();
                     }
                     break;
                 }
@@ -480,21 +679,28 @@ private:
                     bool held = percent < 100;
                     if (held != s->buffering.exchange(held)) {
                         if (s->wantPlaying) gst_element_set_state(playbin_, held ? GST_STATE_PAUSED : GST_STATE_PLAYING);
-                        s->tell([held](Shared& s) { if (s.events.buffering) s.events.buffering(held); }, s);
+                        s->say([held](SessionListener& l) { l.onBuffering(held); });
                     }
                     break;
                 }
-                case GST_MESSAGE_EOS: s->tell([](Shared& s) { if (s.events.ended) s.events.ended(); }, s); break;
+                case GST_MESSAGE_EOS: s->say([](SessionListener& l) { l.onEnded(); }); break;
+                case GST_MESSAGE_QOS: {
+                    guint64 processed = 0, dropped = 0;
+                    gst_message_parse_qos_stats(m, nullptr, &processed, &dropped);
+                    if (GST_MESSAGE_SRC(m) == GST_OBJECT(sink_) && dropped != guint64(-1)) s->dropped = int64_t(dropped);
+                    break;
+                }
                 case GST_MESSAGE_ERROR: {
                     GError* e = nullptr;
                     gchar* debug = nullptr;
                     gst_message_parse_error(m, &e, &debug);
-                    VideoPlayerError error = errorOf(e, s->uri);
-                    platform::log("kompoz: video: " + error.message() + (debug ? std::string(" (") + debug + ")" : ""));
+                    SessionErrorKind kind = kindOf(e, s->uri);
+                    std::string message = e && e->message ? e->message : "playback failed";
+                    if (debug) platform::log(std::string("kompoz: video: (") + debug + ")");
                     if (e) g_error_free(e);
                     g_free(debug);
                     s->opening = s->seeking = false;
-                    if (!s->failed.exchange(true)) s->tell([error](Shared& s) { if (s.events.error) s.events.error(error); }, s);
+                    fail(kind, message);
                     break;
                 }
                 default: break;
@@ -502,37 +708,58 @@ private:
                 gst_message_unref(m);
             }
             taken.clear();
-            handling.unlock();
-            // (ten times a second while it plays: the slider and the times move without frames too, a song's)
-            gint64 now = g_get_monotonic_time();
-            if (s->wantPlaying && !s->buffering && now - lastTick >= 100'000 && !s->tickPosted.exchange(true)) {
-                lastTick = now;
-                s->tell(
-                    [](Shared& s) {
-                        s.tickPosted = false;
-                        if (s.events.tick) s.events.tick();
-                    },
-                    s);
+            if (s->tracksChanged.exchange(false) && !s->opening && playbin_) {
+                std::vector<MediaTrack> tracks = tracksOf(playbin_, *s);
+                s->say([tracks](SessionListener& l) { l.onTracks(tracks); });
+            }
+            // The selected subtitles' text showing now.
+            if (s->textOn) {
+                int64_t at = positionMs();
+                std::vector<std::string> now;
+                {
+                    std::lock_guard lock(s->cueLock);
+                    for (const Shared::Cue& c : s->cues)
+                        if (at >= c.startMs && at < c.endMs) now.push_back(c.text);
+                    if (now == s->shown) continue;
+                    s->shown = now;
+                }
+                s->say([now](SessionListener& l) { l.onCues(now); });
             }
         }
     }
 
     std::shared_ptr<Shared> shared_;
-    std::shared_ptr<Shared>* holder_ = nullptr;  // (the appsink's callbacks' data, freed with them)
+    std::map<std::string, std::string> headers_;
     GstElement* playbin_ = nullptr;
     GstElement* sink_ = nullptr;
     GstElement* audio_ = nullptr;
+    GstElement* out_ = nullptr;      // (the sound's output, in audio_)
+    GstElement* convert_ = nullptr;  // (in audio_)
+    GstElement* tempo_ = nullptr;    // (in audio_)
     std::thread bus_;
-    float volume_ = 1, rate_ = 1;
+    float rate_ = 1;
+    bool keyFrames_ = false, pitchKept_ = true, released_ = false;
     int outW_ = -1, outH_ = -1;
+};
+
+class GstEngine final : public detail::PlaybackEngine {
+public:
+    explicit GstEngine(bool audioOnly) : audioOnly_(audioOnly) {}
+    std::unique_ptr<PlaybackSession> open(const std::string& uri, std::shared_ptr<SessionListener> listener,
+                                          const std::map<std::string, std::string>& headers) override {
+        return std::make_unique<GstSession>(uri, std::move(listener), headers, audioOnly_);
+    }
+    std::optional<std::string> assetUri(const std::string& fileName) override { return programDirectory() + fileName; }
+
+private:
+    bool audioOnly_;
 };
 
 } // namespace
 
-// The video player's engine: GStreamer, started with the first player (its plugins looked up then).
+// The media player's engine: GStreamer, started with the first player (its plugins looked up then).
 void useGstVideoEngine() {
-    kompoz::detail::setVideoEngineFactory([](VideoEngine::Options, VideoEngine::Events events, std::function<void(std::function<void()>)> post)
-                                              -> std::unique_ptr<VideoEngine> {
+    detail::setPlaybackEngineFactory([](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> {
         static bool ready = [] {
             GError* e = nullptr;
             if (gst_init_check(nullptr, nullptr, &e)) return true;
@@ -541,7 +768,7 @@ void useGstVideoEngine() {
             return false;
         }();
         if (!ready) return nullptr;
-        return std::make_unique<GstEngine>(std::move(events), std::move(post));
+        return std::make_unique<GstEngine>(options.audioOnly);
     });
 }
 

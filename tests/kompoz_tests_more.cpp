@@ -17840,200 +17840,398 @@ TEST(platform_file_reaches_content_uris_through_the_platform) {
 namespace vfs = std::filesystem;
 
 namespace {
-// A platform's media player of the test's: what it was asked, in a log; its events the test's to give.
-struct FakeVideoEngine final : detail::VideoEngine {
+// A player of the tests' own (the contract checked on the common code, as Nucleus's
+// PlayerContractTest): what it is told, in order; what it says, when the test says so.
+struct FakeSession final : detail::PlaybackSession {
     std::vector<std::string>* log;
-    Events events;
-    std::function<void(std::function<void()>)> post;
-    double at = 0;  // its position, s
+    std::shared_ptr<detail::SessionListener> listener;
+    std::string uri;
+    std::map<std::string, std::string> headers;
+    int64_t at = 0;
+    std::optional<int64_t> shown;  // the frame on screen's start (paused)
+    std::optional<std::pair<int64_t, int64_t>> window;
     std::vector<uint8_t> pixels;
     int width = 0, height = 0;
-    FakeVideoEngine(std::vector<std::string>* log, Events events, std::function<void(std::function<void()>)> post)
-        : log(log), events(std::move(events)), post(std::move(post)) {}
-    ~FakeVideoEngine() override { log->push_back("gone"); }
-    void open(const std::string& uri) override { log->push_back("open " + uri); }
-    void openAsset(const std::string& name) override { log->push_back("asset " + name); }
-    void play() override { log->push_back("play"); }
-    void pause() override { log->push_back("pause"); }
-    void close() override { log->push_back("close"); }
-    void seek(double seconds) override {
-        std::ostringstream text;
-        text << "seek " << seconds;
-        log->push_back(text.str());
-    }
-    void setVolume(float v) override {
-        std::ostringstream text;
-        text << "volume " << v;
-        log->push_back(text.str());
-    }
-    void setRate(float r) override {
-        std::ostringstream text;
-        text << "rate " << r;
-        log->push_back(text.str());
-    }
-    double position() override { return at; }
-    void setOutputSize(int w, int h) override { log->push_back("output " + std::to_string(w) + "x" + std::to_string(h)); }
+    bool released = false;
+    FakeSession(std::vector<std::string>* log, std::string uri, std::shared_ptr<detail::SessionListener> l, std::map<std::string, std::string> h)
+        : log(log), listener(std::move(l)), uri(std::move(uri)), headers(std::move(h)) {}
+    void say(std::string what) { log->push_back(std::move(what)); }
+    void play() override { say("play"); }
+    void pause() override { say("pause"); }
+    void seekTo(int64_t ms) override { say("seek " + std::to_string(ms)); }
+    void setSeekMode(SeekMode m) override { say(m == SeekMode::EXACT ? "exact" : "key frames"); }
+    bool seeksToKeyFrames() const override { return true; }
+    void setVolume(float v) override { say("volume " + std::to_string(int(std::lround(v * 100)))); }
+    void setRate(float r) override { say("rate " + std::to_string(int(std::lround(r * 100)))); }
+    void setPreservesPitch(bool p) override { say(p ? "pitch kept" : "pitch shifted"); }
+    void selectTrack(const std::string& id) override { say("track " + id); }
+    void clearTrackSelection(TrackType t) override { say(t == TrackType::TEXT ? "no subtitles" : "default track"); }
+    int64_t positionMs() override { return at; }
+    std::optional<std::pair<int64_t, int64_t>> seekableMs() override { return window; }
+    std::optional<int64_t> displayedFrameMs() override { return shown; }
+    PlaybackStats stats() override { return {42, 1, 900}; }
+    void setOutputSize(int w, int h) override { say("output " + std::to_string(w) + "x" + std::to_string(h)); }
     bool lastFrame(std::vector<uint8_t>& rgba, int& w, int& h) override {
         if (pixels.empty()) return false;
         rgba = pixels, w = width, h = height;
         return true;
     }
+    void release() override {
+        if (released) return;
+        released = true;
+        say("release " + uri);
+    }
+};
+struct FakeEngine final : detail::PlaybackEngine {
+    std::vector<std::string>* log;
+    std::vector<FakeSession*>* sessions;
+    std::unique_ptr<detail::PlaybackSession> open(const std::string& uri, std::shared_ptr<detail::SessionListener> listener,
+                                                  const std::map<std::string, std::string>& headers) override {
+        log->push_back("open " + uri);
+        auto s = std::make_unique<FakeSession>(log, uri, std::move(listener), headers);
+        sessions->push_back(s.get());
+        return s;
+    }
+    std::optional<std::string> assetUri(const std::string& name) override { return "asset:" + name; }
     void clearCache() override { log->push_back("clear cache"); }
 };
-detail::VideoEngine::Info movieInfo() {
-    detail::VideoEngine::Info info;
-    info.width = 640, info.height = 360, info.duration = 125.5, info.frameRate = 24;
-    info.title = "Sintel", info.mimeType = "Quicktime";
+// The engine every new state gets from now on, its sessions in `sessions` (the last the current one).
+void useFakeEngine(std::vector<std::string>& log, std::vector<FakeSession*>& sessions, std::optional<detail::PlaybackOptions>* given = nullptr) {
+    detail::setManualPlaybackTicks(true);
+    detail::setPlaybackEngineFactory([&log, &sessions, given](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> {
+        if (given) *given = options;
+        auto e = std::make_unique<FakeEngine>();
+        e->log = &log, e->sessions = &sessions;
+        return e;
+    });
+}
+detail::MediaInfo movieInfo(int64_t durationMs = 125500) {
+    detail::MediaInfo info;
+    info.durationMs = durationMs;
+    info.width = 640, info.height = 360, info.frameRate = 24.f;
+    info.title = "Sintel", info.mimeType = "video/mp4";
     info.bitrate = 800000, info.audioChannels = 2, info.audioSampleRate = 48000;
     return info;
 }
 } // namespace
 
-TEST(video_player_state_opens_plays_seeks_and_follows_its_player) {
+TEST(media_playback_opens_plays_seeks_pauses_and_ends_as_nucleus_contract_says) {
     std::vector<std::string> log;
-    FakeVideoEngine* engine = nullptr;
-    detail::setVideoEngineFactory([&](detail::VideoEngine::Options, detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
-        auto e = std::make_unique<FakeVideoEngine>(&log, std::move(events), std::move(post));
-        engine = e.get();
-        return e;
-    });
-    auto shown = mutableStateOf(true);
-    std::optional<VideoPlayerState> state;
-    std::optional<CoroutineScope> scope;
-    KompozTestRule rule([&] {
-        scope = rememberCoroutineScope();
-        if (shown.get()) state = rememberVideoPlayerState();
-    });
-    VideoPlayerState& s = *state;
-    CHECK(engine && !s.hasMedia() && !s.isPlaying() && !s.isLoading() && s.volume() == 1 && s.positionText() == "00:00");
-    CHECK(s.aspectRatio() == 16.f / 9.f && !s.isPipSupported() && s.metadata().isAllNull());
-    // Opened: loading until the player says it is ready, then playing (InitialPlayerState.PLAY),
-    // at the volume and speed set; what is known of the media in the metadata.
+    std::vector<FakeSession*> sessions;
+    useFakeEngine(log, sessions);
+    std::optional<MediaPlaybackState> state;
+    KompozTestRule rule([&] {});
+    state = createMediaPlaybackState();
+    MediaPlaybackState& s = *state;
+    CHECK(!s.hasMedia() && !s.isPlaying() && !s.isLoading() && s.volume() == 1 && s.positionText() == "00:00" && s.playlist().empty());
+    // Open: loading at once, no media, the position 0; the session opened on the UI thread after.
+    s.setVolume(0.5f);
+    s.setPlaybackSpeed(1.5f);
     s.openUri("https://media.w3.org/2010/05/sintel/trailer.mp4");
-    CHECK((log == std::vector<std::string>{"open https://media.w3.org/2010/05/sintel/trailer.mp4"}));
-    CHECK(s.isLoading() && !s.hasMedia());
-    log.clear();
-    engine->events.info(movieInfo());
+    CHECK(s.isLoading() && !s.hasMedia() && !s.isPlaying() && s.currentIndex() == 0 && s.playlist().size() == 1);
     rule.waitForIdle();
-    CHECK((log == std::vector<std::string>{"volume 1", "rate 1", "play"}));
-    CHECK(s.hasMedia() && s.isPlaying() && !s.isLoading() && s.duration() == 125.5 && s.durationText() == "02:05");
-    VideoMetadata m = s.metadata();
-    CHECK(m.width() == 640 && m.height() == 360 && m.duration() == int64_t(125500) && m.frameRate() == 24.f && m.title() == "Sintel");
-    CHECK(m.mimeType() == "Quicktime" && m.bitrate() == int64_t(800000) && m.audioChannels() == 2 && m.audioSampleRate() == 48000);
-    CHECK(near(s.aspectRatio(), 640.f / 360.f, 0.001f));
-    // Time going on: the position's text and the slider (0..1000) follow the player's.
-    engine->at = 62.75;
-    engine->events.tick();
-    CHECK(s.positionText() == "01:02" && near(s.sliderPos(), 500, 0.5f) && s.currentTime() == 62.75);
-    // Paused and played again.
+    CHECK((log == std::vector<std::string>{"open https://media.w3.org/2010/05/sintel/trailer.mp4", "output 0x0"}));
+    FakeSession& m = *sessions.back();
+    // Ready: the media there, what it is known as, the settings applied, then playing (PLAY).
     log.clear();
-    s.pause();
-    CHECK(!s.isPlaying());
-    s.play();
-    CHECK(s.isPlaying() && (log == std::vector<std::string>{"pause", "play"}));
-    // A drag along the slider: its position the finger's (the player's not taking it back), then a
-    // seek there, loading until the player has it.
+    m.listener->onReady(movieInfo());
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"volume 50", "rate 150", "pitch kept", "exact", "play"}));
+    CHECK(s.hasMedia() && s.isPlaying() && !s.isLoading() && s.duration() == 125.5 && s.durationText() == "02:05" && s.durationMs() == 125500);
+    VideoMetadata meta = s.metadata();
+    CHECK(meta.width() == 640 && meta.height() == 360 && meta.duration() == int64_t(125500) && meta.frameRate() == 24.f && meta.title() == "Sintel");
+    CHECK(meta.mimeType() == "video/mp4" && meta.bitrate() == int64_t(800000) && meta.audioChannels() == 2 && meta.audioSampleRate() == 48000);
+    CHECK(s.videoWidth() == 640 && s.videoHeight() == 360);
+    // The position: read every tick while it plays.
+    m.at = 62750;
+    detail::tickPlayback();
+    CHECK(s.positionMs() == 62750 && s.positionText() == "01:02" && near(s.sliderPos(), 500, 0.5f));
+    // A drag: the slider the finger's, the player's position not taking it back; then a seek there,
+    // the position its target exactly from the call on, held until the seek lands (and after: the
+    // target, not where the engine says it landed).
     log.clear();
     s.seekStart(250);
-    engine->at = 70;
-    engine->events.tick();
-    CHECK(s.userDragging() && s.sliderPos() == 250 && s.positionText() == "01:02");
+    m.at = 70000;
+    detail::tickPlayback();
+    CHECK(s.userDragging() && s.sliderPos() == 250 && s.positionMs() == 62750);
     s.seekFinished();
-    CHECK(!s.userDragging() && s.isLoading() && (log == std::vector<std::string>{"seek 31.375"}) && s.positionText() == "00:31");
-    engine->at = 31.375;
-    engine->events.seeked();
-    CHECK(!s.isLoading() && near(s.sliderPos(), 250, 0.5f));
-    // The volume (0..1) and the speed (0.25..2), kept in their ranges.
+    CHECK(!s.userDragging() && s.positionMs() == 31375 && s.positionText() == "00:31");
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"seek 31375"}));
+    m.at = 99999;
+    detail::tickPlayback();
+    CHECK(s.positionMs() == 31375);  // (held: the seek hasn't landed)
+    m.at = 31380;
+    m.listener->onSeekCompleted(31380);
+    rule.waitForIdle();
+    CHECK(s.positionMs() == 31375 && near(s.sliderPos(), 250, 0.01f));
+    // seekToMillis: clamped to the duration.
     log.clear();
-    s.setVolume(0.5f);
+    s.seekToMillis(200000);
+    CHECK(s.positionMs() == 125500 && s.sliderPos() == 1000);
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"seek 125500"}));
+    m.listener->onSeekCompleted(125500);
+    rule.waitForIdle();
+    // Paused: the position the frame on screen's (read for a while after the pause, then frozen).
+    log.clear();
+    s.seekToMillis(60000);
+    m.listener->onSeekCompleted(60000);
+    s.pause();
+    CHECK(!s.isPlaying());
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"pause", "seek 60000"}));
+    m.at = 60010, m.shown = 60000;
+    detail::tickPlayback();
+    detail::tickPlayback();
+    CHECK(s.positionMs() == 60000);
+    m.shown = 61000;
+    detail::tickPlayback();  // (settled: nothing moves until play)
+    CHECK(s.positionMs() == 60000);
+    // Volume and speed clamped; kept across opens.
     s.setVolume(3);
-    s.setPlaybackSpeed(1.5f);
     s.setPlaybackSpeed(5);
     s.setPlaybackSpeed(0.1f);
-    CHECK(s.volume() == 1 && s.playbackSpeed() == VideoPlayerState::MIN_PLAYBACK_SPEED);
-    CHECK((log == std::vector<std::string>{"volume 0.5", "volume 1", "rate 1.5", "rate 2", "rate 0.25"}));
-    // The end: paused at the end, onPlaybackEnded told; looping, from the start again, onRestart told.
+    CHECK(s.volume() == 1 && s.playbackSpeed() == MIN_PLAYBACK_SPEED);
+    // The end: paused at the end, slider 1000, the position the duration exactly, onPlaybackEnded once;
+    // play afterwards from the start.
     int ended = 0, restarted = 0;
     s.setOnPlaybackEnded([&] { ++ended; });
     s.setOnRestart([&] { ++restarted; });
+    s.play();
+    rule.waitForIdle();
     log.clear();
-    engine->events.ended();
-    CHECK(ended == 1 && !s.isPlaying() && s.sliderPos() == 1000 && s.positionText() == "02:05" && (log == std::vector<std::string>{"pause"}));
-    // Played again at its end: from the start.
+    m.listener->onEnded();
+    rule.waitForIdle();
+    CHECK(ended == 1 && !s.isPlaying() && s.sliderPos() == 1000 && s.positionMs() == 125500 && (log == std::vector<std::string>{"pause"}));
     log.clear();
     s.play();
-    CHECK(s.isPlaying() && (log == std::vector<std::string>{"seek 0", "play"}));
+    rule.waitForIdle();
+    CHECK(s.isPlaying() && (log == std::vector<std::string>{"seek 0", "play"}) && s.positionMs() == 0);
+    // Looping: from the start again, onRestart, never onPlaybackEnded.
     s.setLoop(true);
+    CHECK(s.repeatMode() == RepeatMode::ONE);
     log.clear();
-    engine->events.ended();
-    CHECK(restarted == 1 && s.isPlaying() && (log == std::vector<std::string>{"seek 0", "play"}));
-    // The network holding it up: loading meanwhile.
-    engine->events.buffering(true);
-    CHECK(s.isLoading());
-    engine->events.buffering(false);
-    CHECK(!s.isLoading());
-    // An error: in the state until cleared.
-    engine->events.error(VideoPlayerError::CodecError{"no decoder"});
-    CHECK(s.error() && std::holds_alternative<VideoPlayerError::CodecError>(s.error()->kompoz_value) && s.error()->message() == "no decoder");
-    CHECK(!s.isPlaying() && !s.isLoading());
-    s.clearError();
-    CHECK(!s.error());
-    // A file that isn't there: said at once, the player not asked.
-    log.clear();
-    s.openUri("/no/such/video.mp4");
-    CHECK(log.empty() && s.error() == VideoPlayerError(VideoPlayerError::SourceError{"File not found: /no/such/video.mp4"}));
-    // Opened paused (InitialPlayerState.PAUSE): the last one let go first, the speed back to 1.
-    vfs::path file = vfs::temp_directory_path() / "kompoz-video-test.mp4";
-    { std::ofstream(file) << "x"; }
-    log.clear();
-    s.openFile(PlatformFile(file.string()), InitialPlayerState::PAUSE);
-    CHECK((log == std::vector<std::string>{"rate 1", "close", "open " + file.string()}) && !s.error() && s.playbackSpeed() == 1);
-    log.clear();
-    engine->events.info(movieInfo());
-    CHECK(s.hasMedia() && !s.isPlaying() && (log == std::vector<std::string>{"volume 1", "rate 1"}));
-    // Stopped: the media let go, the texts back to none; played again, opened again.
+    m.listener->onEnded();
+    rule.waitForIdle();
+    CHECK(restarted == 1 && ended == 1 && s.isPlaying() && (log == std::vector<std::string>{"seek 0", "play"}));
+    s.setLoop(false);
+    // Stop: paused at exactly 0, the media kept.
     log.clear();
     s.stop();
-    CHECK(!s.hasMedia() && s.positionText() == "00:00" && s.durationText() == "00:00" && s.sliderPos() == 0 && (log == std::vector<std::string>{"close"}));
-    log.clear();
+    CHECK(!s.isPlaying() && s.positionMs() == 0 && s.sliderPos() == 0 && s.hasMedia());
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"pause", "seek 0"}));
+    // Paused by the engine (another app took the sound): not playing until play().
     s.play();
-    CHECK((log == std::vector<std::string>{"open " + file.string()}) && s.isLoading());
-    vfs::remove(file);
-    // An asset: the platform's to find.
-    log.clear();
-    s.openAsset("videos/intro.mp4", InitialPlayerState::PAUSE);
-    CHECK((log == std::vector<std::string>{"asset videos/intro.mp4"}));
-    // Subtitles chosen and left off; fullscreen toggled.
-    SubtitleTrack track{"Türkçe", "tr", "/subs/tr.srt"};
-    s.availableSubtitleTracks().push_back(track);
-    s.selectSubtitleTrack(track);
-    CHECK(s.subtitlesEnabled() && s.currentSubtitleTrack() == track && s.availableSubtitleTracks().size() == 1);
-    s.disableSubtitles();
-    CHECK(!s.subtitlesEnabled() && !s.currentSubtitleTrack());
-    s.toggleFullscreen();
-    CHECK(s.isFullscreen());
-    s.toggleFullscreen();
-    // Picture-in-picture: not here.
-    std::optional<PipResult> pip;
-    scope->launch([&]() -> Task { pip = co_await s.enterPip(); });
     rule.waitForIdle();
-    CHECK(pip == PipResult::NotSupported);
-    // Gone from the composition: its player let go.
-    log.clear();
-    shown.set(false);
+    m.listener->onPausedByEngine();
     rule.waitForIdle();
-    CHECK((log == std::vector<std::string>{"close", "gone"}));
-    detail::setVideoEngineFactory({});
+    CHECK(!s.isPlaying() && s.hasMedia());
+    // The network holding it up: loading meanwhile, not paused.
+    s.play();
+    rule.waitForIdle();
+    m.listener->onBuffering(true);
+    rule.waitForIdle();
+    CHECK(s.isLoading() && s.isPlaying());
+    m.listener->onBuffering(false);
+    rule.waitForIdle();
+    CHECK(!s.isLoading());
+    // An error: everything else false first, the session let go, onError; the next open plays normally.
+    std::optional<VideoPlayerError> told;
+    s.setOnError([&](VideoPlayerError e) { told = e; });
+    log.clear();
+    m.listener->onError(detail::SessionErrorKind::Codec, "no decoder");
+    rule.waitForIdle();
+    CHECK(s.error() && std::holds_alternative<VideoPlayerError::CodecError>(s.error()->kompoz_value) && s.error()->message() == "no decoder");
+    CHECK(told == s.error() && !s.hasMedia() && !s.isLoading() && !s.isPlaying());
+    CHECK((log == std::vector<std::string>{"release https://media.w3.org/2010/05/sintel/trailer.mp4"}));
+    s.play();  // (no session: nothing)
+    s.clearError();
+    CHECK(!s.error());
+    s.openUri("/videos/b.mp4", InitialPlayerState::PAUSE);
+    rule.waitForIdle();
+    log.clear();
+    sessions.back()->listener->onReady(movieInfo(10000));
+    rule.waitForIdle();
+    CHECK(s.hasMedia() && !s.isPlaying() && s.duration() == 10 && (log == std::vector<std::string>{"volume 100", "rate 25", "pitch kept", "exact"}));
+    // The events of a replaced session aren't heard.
+    std::shared_ptr<detail::SessionListener> old = sessions.back()->listener;  // (its session let go with the next open)
+    s.openUri("/videos/c.mp4");
+    rule.waitForIdle();
+    old->onEnded();
+    old->onError(detail::SessionErrorKind::Source, "late");
+    rule.waitForIdle();
+    CHECK(!s.error() && s.isLoading() && ended == 1);
+    // Dispose: the session let go, every call nothing afterwards.
+    log.clear();
+    s.dispose();
+    s.play();
+    s.openUri("/videos/d.mp4");
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"release /videos/c.mp4"}));
+    detail::setPlaybackEngineFactory({});
 }
 
-TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_and_overlay) {
+TEST(media_playback_plays_a_playlist_with_headers_repeat_and_shuffle) {
     std::vector<std::string> log;
-    FakeVideoEngine* engine = nullptr;
-    detail::setVideoEngineFactory([&](detail::VideoEngine::Options, detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
-        auto e = std::make_unique<FakeVideoEngine>(&log, std::move(events), std::move(post));
-        engine = e.get();
-        return e;
-    });
+    std::vector<FakeSession*> sessions;
+    useFakeEngine(log, sessions);
+    KompozTestRule rule([&] {});
+    MediaPlaybackState s = createMediaPlaybackState();
+    std::vector<int> changed;
+    s.setOnItemChanged([&](int i) { changed.push_back(i); });
+    s.setPlaylist({MediaItem("a.mp4", "A"), MediaItem(kompoz::arg::uri = "b.mp4", kompoz::arg::title = "B",
+                                                      kompoz::arg::headers = std::map<std::string, std::string>{{"Authorization", "Bearer x"}}),
+                   MediaItem("c.mp4")});
+    CHECK(s.currentIndex() == 0 && s.playlist().size() == 3 && s.playlist()[1].title == "B" && s.hasNext());
+    rule.waitForIdle();
+    sessions.back()->listener->onReady(movieInfo(10000));
+    rule.waitForIdle();
+    CHECK(s.isPlaying());
+    // 3 s before the end the next item is opened ahead (its headers with it), paused; at the end it
+    // is swapped in, no loading in between, onItemChanged.
+    log.clear();
+    sessions.back()->at = 7500;
+    detail::tickPlayback();
+    rule.waitForIdle();
+    CHECK(sessions.size() == 2 && sessions[1]->uri == "b.mp4" && sessions[1]->headers.at("Authorization") == "Bearer x");
+    sessions[1]->listener->onReady(movieInfo(20000));
+    rule.waitForIdle();
+    CHECK(s.currentIndex() == 0 && s.isPlaying());  // (still the first)
+    log.clear();
+    sessions[0]->listener->onEnded();
+    rule.waitForIdle();
+    CHECK(s.currentIndex() == 1 && (changed == std::vector<int>{1}) && s.hasMedia() && !s.isLoading() && s.duration() == 20);
+    CHECK((log == std::vector<std::string>{"release a.mp4", "volume 100", "rate 100", "pitch kept", "exact", "play"}));
+    // next(): opened at once; previous() within its first 3 s: the item before; after: this one's start.
+    s.next();
+    CHECK(s.currentIndex() == 2 && s.isLoading() && !s.hasNext());
+    rule.waitForIdle();
+    sessions.back()->listener->onReady(movieInfo(30000));
+    rule.waitForIdle();
+    sessions.back()->at = 5000;
+    detail::tickPlayback();
+    log.clear();
+    s.previous();
+    rule.waitForIdle();
+    CHECK(s.currentIndex() == 2 && (log == std::vector<std::string>{"seek 0"}));
+    sessions.back()->listener->onSeekCompleted(0);
+    rule.waitForIdle();
+    s.previous();
+    CHECK(s.currentIndex() == 1);
+    rule.waitForIdle();
+    sessions.back()->listener->onReady(movieInfo(20000));
+    rule.waitForIdle();
+    // The end of the last item: onPlaybackEnded only then; ALL: the first after the last.
+    s.skipTo(2);
+    rule.waitForIdle();
+    sessions.back()->listener->onReady(movieInfo(30000));
+    rule.waitForIdle();
+    int ended = 0;
+    s.setOnPlaybackEnded([&] { ++ended; });
+    sessions.back()->listener->onEnded();
+    rule.waitForIdle();
+    CHECK(ended == 1 && s.currentIndex() == 2 && !s.isPlaying());
+    s.setRepeatMode(RepeatMode::ALL);
+    CHECK(s.hasNext());
+    s.play();
+    rule.waitForIdle();
+    sessions.back()->listener->onEnded();
+    rule.waitForIdle();
+    CHECK(s.currentIndex() == 0 && ended == 1);
+    // Shuffle: each once per pass, the current one first.
+    s.setShuffle(true);
+    std::set<int> seen{s.currentIndex()};
+    for (int i = 0; i < 2; ++i) {
+        s.next();
+        seen.insert(s.currentIndex());
+    }
+    CHECK(seen.size() == 3);
+    // openUri with headers: a one-item playlist; an asset: the engine's URI for it.
+    s.openUri("https://x/y.mp4", std::map<std::string, std::string>{{"Cookie", "a=1"}}, InitialPlayerState::PAUSE);
+    rule.waitForIdle();
+    CHECK(sessions.back()->headers.at("Cookie") == "a=1" && s.playlist().size() == 1);
+    s.openAsset("videos/intro.mp4");
+    rule.waitForIdle();
+    CHECK(sessions.back()->uri == "asset:videos/intro.mp4");
+    s.dispose();
+    detail::setPlaybackEngineFactory({});
+}
+
+TEST(media_playback_tracks_live_windows_seek_modes_and_stats) {
+    std::vector<std::string> log;
+    std::vector<FakeSession*> sessions;
+    std::optional<detail::PlaybackOptions> given;
+    useFakeEngine(log, sessions, &given);
+    KompozTestRule rule([&] {});
+    MediaPlaybackState s = createMediaPlaybackState(AudioMode{InterruptionMode::DuckOthers, false}, CacheConfig{true, 5'000'000}, true);
+    CHECK(given && given->audioOnly && given->audioMode.interruptionMode == InterruptionMode::DuckOthers && given->cacheConfig.enabled);
+    s.clearCache();
+    CHECK((log == std::vector<std::string>{"clear cache"}));
+    // A live stream: no duration, its window the slider's span; a seek in it lands exactly.
+    s.openUri("https://live/stream.m3u8");
+    rule.waitForIdle();
+    FakeSession& m = *sessions.back();
+    m.window = std::make_pair(int64_t(10000), int64_t(70000));
+    m.listener->onReady(movieInfo(0));
+    rule.waitForIdle();
+    CHECK(s.isLive() && s.duration() == 0 && s.seekableStartMs() == 10000 && s.seekableEndMs() == 70000);
+    log.clear();
+    s.seekTo(500);
+    CHECK(s.positionMs() == 40000 && near(s.sliderPos(), 500, 0.5f));
+    s.seekToMillis(90000);  // (the live edge at most)
+    CHECK(s.positionMs() == 70000);
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"seek 70000"}));
+    // Tracks: as the engine says; chosen through it; the subtitles' text as cues.
+    std::vector<MediaTrack> tracks{MediaTrack("audio:0", TrackType::AUDIO, "English", "en", 0, 0, 0, true),
+                                   MediaTrack(kompoz::arg::id = "audio:1", kompoz::arg::type = TrackType::AUDIO, kompoz::arg::language = "tr"),
+                                   MediaTrack("text:0", TrackType::TEXT, std::nullopt, "tr")};
+    m.listener->onTracks(tracks);
+    rule.waitForIdle();
+    CHECK(s.tracks() == tracks && s.tracks()[1].language == "tr" && !s.tracks()[1].selected);
+    log.clear();
+    s.selectTrack(tracks[2]);
+    rule.waitForIdle();
+    m.listener->onCues({"Merhaba"});
+    rule.waitForIdle();
+    CHECK((s.cues() == std::vector<std::string>{"Merhaba"}));
+    s.clearTrackSelection(TrackType::TEXT);
+    CHECK(s.cues().empty());
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"track text:0", "no subtitles"}));
+    // Key-frame seeks: the position where the key frame was, once it landed.
+    s.openUri("/videos/long.mp4", InitialPlayerState::PAUSE);
+    rule.waitForIdle();
+    sessions.back()->listener->onReady(movieInfo(60000));
+    rule.waitForIdle();
+    log.clear();
+    s.setSeekMode(SeekMode::CLOSEST_SYNC);
+    s.seekToMillis(4000);
+    CHECK(s.positionMs() == 4000);
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"key frames", "seek 4000"}));
+    sessions.back()->listener->onSeekCompleted(3000);
+    rule.waitForIdle();
+    CHECK(s.positionMs() == 3000 && s.seekMode() == SeekMode::CLOSEST_SYNC);
+    // Pitch, effects (kept, clamped), stats: the engine's.
+    s.setPreservesPitch(false);
+    s.setLoudnessGainDb(40);
+    s.setEqualizer({EqualizerBand{440, 30}, EqualizerBand{5000, -3}});
+    CHECK(s.loudnessGainDb() == MAX_LOUDNESS_GAIN_DB && s.equalizer()[0].gainDb == MAX_EQUALIZER_GAIN_DB && s.equalizer()[1].gainDb == -3);
+    log.clear();
+    rule.waitForIdle();
+    CHECK((log == std::vector<std::string>{"pitch shifted"}));
+    CHECK((s.stats() == PlaybackStats{42, 1, 900}));
+    s.dispose();
+    detail::setPlaybackEngineFactory({});
+}
+
+TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_cues_and_overlay) {
+    std::vector<std::string> log;
+    std::vector<FakeSession*> sessions;
+    useFakeEngine(log, sessions);
     auto scale = mutableStateOf(ContentScale::Fit);
     std::optional<VideoPlayerState> state;
     KompozTestRule rule([&] {
@@ -18043,17 +18241,21 @@ TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_and_overlay) {
         });
     });
     VideoPlayerState& s = *state;
+    CHECK(s.playback() == s.playback() && !s.playback().hasMedia() && s.aspectRatio() == 16.f / 9.f);
     // The overlay over it from the start; the picture once there is one.
     rule.onNodeWithText("Kontroller").assertIsDisplayed();
     s.openUri("https://x/v.mp4");
-    engine->events.info(movieInfo());
-    engine->width = 64, engine->height = 36;
-    engine->pixels.assign(64 * 36 * 4, 255);
-    engine->events.frame();
+    rule.waitForIdle();
+    FakeSession& m = *sessions.back();
+    m.listener->onReady(movieInfo());
+    m.width = 64, m.height = 36;
+    m.pixels.assign(64 * 36 * 4, 255);
+    m.listener->onFrame();
     rule.waitForIdle();
     rule.mainClock().advanceTimeBy(200);
     // The player told the surface's size in px (200x100), the picture's shape kept: 177x100.
     CHECK(std::find(log.begin(), log.end(), "output 177x100") != log.end());
+    CHECK(near(s.aspectRatio(), 640.f / 360.f, 0.001f));
     testing::RecordingCanvas canvas;
     rule.host().draw(canvas);
     CHECK(canvas.drawnImages.size() == 1 && canvas.drawnImages[0].width() == 64);
@@ -18065,20 +18267,25 @@ TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_and_overlay) {
     testing::RecordingCanvas cropped;
     rule.host().draw(cropped);
     CHECK(cropped.drawnImages.size() == 1 && sameRect(cropped.imageSources[0], {0, 2, 64, 32}) && sameRect(cropped.imageDestinations[0], {0, 0, 100, 50}));
-    // Subtitles: an SRT file's, at the slider's time.
+    // The app's subtitles: an SRT file's, at the playback's time.
     vfs::path srt = vfs::temp_directory_path() / "kompoz-video-test.srt";
     { std::ofstream(srt) << "1\n00:00:10,000 --> 00:00:20,000\nMerhaba\ndünya\n\n2\n00:01:00,000 --> 00:01:05,000\nSon\n"; }
     s.selectSubtitleTrack(SubtitleTrack{"Türkçe", "tr", srt.string()});
     s.pause();
-    engine->at = 15;
-    engine->events.tick();
+    s.playback().seekToMillis(15000);
     rule.waitForIdle();
     rule.onNodeWithText("Merhaba\ndünya").assertIsDisplayed();
-    engine->at = 30;
-    engine->events.tick();
+    s.playback().seekToMillis(30000);
     rule.waitForIdle();
     rule.onAllNodesWithText("Merhaba\ndünya").assertCountEquals(0);
     vfs::remove(srt);
+    s.disableSubtitles();
+    // The media's own subtitles (cues), drawn in the same style.
+    m.listener->onCues({"Gömülü", "altyazı"});
+    rule.waitForIdle();
+    rule.onNodeWithText("Gömülü\naltyazı").assertIsDisplayed();
+    m.listener->onCues({});
+    rule.waitForIdle();
     // Fullscreen: a window of its own filling the screen, the picture there (not here).
     CHECK(rule.host().windowRequests().empty());
     s.toggleFullscreen();
@@ -18091,19 +18298,13 @@ TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_and_overlay) {
     rule.host().windowRequests()[0]->onCloseRequest();  // (closed: fullscreen no more)
     rule.waitForIdle();
     CHECK(!s.isFullscreen() && rule.host().windowRequests().empty());
-    detail::setVideoEngineFactory({});
+    detail::setPlaybackEngineFactory({});
 }
 
-TEST(video_player_takes_its_options_follows_its_player_and_goes_into_picture_in_picture) {
+TEST(video_player_goes_into_picture_in_picture) {
     std::vector<std::string> log;
-    FakeVideoEngine* engine = nullptr;
-    std::optional<detail::VideoEngine::Options> given;
-    detail::setVideoEngineFactory([&](detail::VideoEngine::Options options, detail::VideoEngine::Events events, std::function<void(std::function<void()>)> post) {
-        given = options;
-        auto e = std::make_unique<FakeVideoEngine>(&log, std::move(events), std::move(post));
-        engine = e.get();
-        return e;
-    });
+    std::vector<FakeSession*> sessions;
+    useFakeEngine(log, sessions);
     std::vector<float> entered;  // (the shapes the window was asked to go in with)
     bool canEnter = true;
     std::vector<std::pair<bool, float>> automatic;  // (the window going in by itself as the user leaves, or not)
@@ -18118,24 +18319,15 @@ TEST(video_player_takes_its_options_follows_its_player_and_goes_into_picture_in_
     std::optional<CoroutineScope> scope;
     KompozTestRule rule([&] {
         scope = rememberCoroutineScope();
-        state = rememberVideoPlayerState(AudioMode{InterruptionMode::DuckOthers, false}, CacheConfig{true, 5'000'000});
+        state = rememberVideoPlayerState();
         VideoPlayerSurface(*state, Modifier().size(100, 50));
     });
     VideoPlayerState& s = *state;
-    // The audio mode and the cache as the player's: its cache cleared by it.
-    CHECK(given && given->audioMode == (AudioMode{InterruptionMode::DuckOthers, false}) && given->cacheConfig == (CacheConfig{true, 5'000'000}));
-    s.clearCache();
-    CHECK((log == std::vector<std::string>{"clear cache"}));
-    // Stopped by the player itself (another app took the sound), and going on again.
     s.openUri("https://x/v.mp4");
-    engine->events.info(movieInfo());
     rule.waitForIdle();
-    CHECK(s.isPlaying());
-    engine->events.playing(false);
-    CHECK(!s.isPlaying());
-    engine->events.playing(true);
-    CHECK(s.isPlaying());
-    // Picture-in-picture: there, but not enabled.
+    sessions.back()->listener->onReady(movieInfo());
+    rule.waitForIdle();
+    // There, but not enabled.
     CHECK(s.isPipSupported() && !s.isPipActive());
     std::optional<PipResult> pip;
     scope->launch([&]() -> Task { pip = co_await s.enterPip(); });
@@ -18162,8 +18354,7 @@ TEST(video_player_takes_its_options_follows_its_player_and_goes_into_picture_in_
     detail::pictureInPictureChanged(false);
     rule.waitForIdle();
     CHECK(!s.isPipActive() && rule.host().windowRequests().empty() && !s.isFullscreen());
-    // As the app goes to the background, into it by itself (the library's AutoPipEffect); the
-    // platform saying it can't now: NotPossible.
+    // As the app goes to the background, into it by itself; the platform saying it can't now: NotPossible.
     entered.clear();
     rule.host().setLifecycleState(LifecycleState::Started);
     rule.waitForIdle();
@@ -18179,18 +18370,18 @@ TEST(video_player_takes_its_options_follows_its_player_and_goes_into_picture_in_
     // The system taking the window in itself (as the user left): the enabled player shown filling it.
     detail::pictureInPictureChanged(true);
     rule.waitForIdle();
-    CHECK(s.isPipActive() && rule.host().windowRequests().size() == 1 && entered.size() == 2);  // (not asked again)
+    CHECK(s.isPipActive() && rule.host().windowRequests().size() == 1 && entered.size() == 2);
     detail::pictureInPictureChanged(false);
     rule.waitForIdle();
     CHECK(!s.isPipActive() && rule.host().windowRequests().empty());
-    // Disabled: no longer by itself.
     s.setIsPipEnabled(false);
     CHECK(automatic.size() == 2 && !automatic[1].first);
     detail::setPictureInPicture({});
-    detail::setVideoEngineFactory({});
+    detail::setPlaybackEngineFactory({});
 }
 
 TEST(video_player_without_a_player_says_video_cant_be_played) {
+    detail::setPlaybackEngineFactory({});
     detail::setVideoEngineFactory({});
     std::optional<VideoPlayerState> state;
     KompozTestRule rule([&] {
@@ -18199,8 +18390,10 @@ TEST(video_player_without_a_player_says_video_cant_be_played) {
     });
     rule.onNodeWithText("Video can't be played here").assertIsDisplayed();
     state->openUri("https://x/v.mp4");
+    rule.waitForIdle();
     CHECK(state->error() && std::holds_alternative<VideoPlayerError::UnknownError>(state->error()->kompoz_value) && !state->isLoading());
 }
+
 
 TEST(video_player_previewable_state_says_what_it_is_given) {
     detail::setVideoEngineFactory({});

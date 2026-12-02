@@ -4795,7 +4795,7 @@ TEST(video_player_as_compose_media_player_writes_it) {
     engine->events.info(info);
     rule.waitForIdle();
     // Opened paused: its size and times told; played and paused by the button.
-    CHECK(rule.onNodeWithTag("boyut").text() == "1280x544" && rule.onNodeWithTag("süre").text() == "00:30 / 00:52");
+    CHECK(rule.onNodeWithTag("boyut").text() == "1280x544" && rule.onNodeWithTag("süre").text() == "00:00 / 00:52");
     CHECK((log == std::vector<std::string>{"https://media.w3.org/2010/05/sintel/trailer.mp4"}));
     rule.onNodeWithText("Oynat").performClick();
     rule.onNodeWithText("Duraklat").performClick();

@@ -89,6 +89,7 @@ add_library(kompoz_core STATIC
     src/color_picker.cpp
     src/webview.cpp
     src/videoplayer.cpp
+    src/media_playback.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp

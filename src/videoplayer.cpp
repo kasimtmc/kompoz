@@ -1,4 +1,5 @@
 #include <kompoz/videoplayer.hpp>
+#include "media_playback_data.hpp"
 
 #include <kompoz/display_list.hpp>
 #include <kompoz/draw.hpp>
@@ -80,27 +81,18 @@ struct VideoMetadataData {
 
 // ---- The player's state ----
 
-struct VideoPlayerData {
-    AudioMode audioMode;
-    CacheConfig cacheConfig;
-    std::unique_ptr<VideoEngine> engine;
-    bool preview = false;   // (a PreviewableVideoPlayerState's: what it was given, its calls doing nothing)
-    bool disposed = false;
-    MutableState<bool> hasMedia{false}, isPlaying{false}, isLoading{false};
-    MutableState<float> volume{1}, sliderPos{0};
-    MutableState<bool> userDragging{false}, loop{false};
-    MutableState<float> playbackSpeed{1};
-    std::function<void()> onPlaybackEnded, onRestart;
-    MutableState<std::string> positionText{"00:00"}, durationText{"00:00"};
-    MutableState<double> duration{0};
-    double previewCurrentTime = 0;
+// A video player (Nucleus's DefaultVideoPlayerState): its playback (every behaviour) plus what only a
+// video has: its picture, its shape, fullscreen, subtitles, picture-in-picture.
+struct VideoPlayerData : std::enable_shared_from_this<VideoPlayerData> {
+    MediaPlaybackState playback;
+    bool preview = false;
+    // (a preview's texts and shape, as it was given them)
+    std::optional<std::string> previewPosition, previewDuration;
+    std::optional<float> previewAspect;
     MutableState<bool> isFullscreen{false};
-    MutableState<float> aspectRatio{16.f / 9.f};
     MutableState<bool> isPipActive{false}, isPipEnabled{false};
     bool pipSupported = false;
     MutableState<bool> pipFullscreen{false};  // (shown filling the window as it goes into picture-in-picture)
-    MutableState<std::optional<VideoPlayerError>> error{std::nullopt};
-    VideoMetadata metadata;
     MutableState<bool> subtitlesEnabled{false};
     MutableState<std::optional<SubtitleTrack>> currentSubtitleTrack{std::nullopt};
     std::vector<SubtitleTrack> availableSubtitleTracks;
@@ -110,216 +102,35 @@ struct VideoPlayerData {
     ImageBitmap frame;
     MutableState<uint64_t> frameTick{0};
     std::vector<uint8_t> scratch;
-    // What it was asked to open, how, and a seek under way.
-    std::optional<std::string> lastUri;
-    bool lastIsAsset = false;
-    bool opening = false;          // opened, its info not come yet
-    bool playWhenOpen = false;
-    std::optional<double> seekTarget;
-    bool ended = false;  // played to its end (not looping): played again from the start
-    int outputWidth = 0, outputHeight = 0;  // what the surface showing it asked for (px)
 
-    void makeEngine(const std::shared_ptr<VideoPlayerData>& self);
-    void open(const std::string& source, bool asset, InitialPlayerState initial);
-    void resetState();
-    void updatePosition();
-    void applyOutputSize();
-    void setError(VideoPlayerError e) {
-        isLoading.set(false);
-        error.set(std::move(e));
+    explicit VideoPlayerData(MediaPlaybackState p) : playback(std::move(p)) {}
+    MediaPlaybackData& pd() const { return *playback.data_; }
+    float aspectRatio() const {
+        if (previewAspect) return *previewAspect;
+        int w = playback.videoWidth(), h = playback.videoHeight();
+        return w > 0 && h > 0 ? float(w) / float(h) : 16.f / 9.f;
+    }
+    // The playback's new picture into the image the surface draws.
+    void takeFrame() {
+        auto& p = pd();
+        int w = 0, h = 0;
+        if (!p.session || !p.session->lastFrame(scratch, w, h) || w <= 0 || h <= 0) return;
+        if (frame.empty() || frame.width() != w || frame.height() != h) frame = ImageBitmap(w, h);
+        bitmaps::store(frame, scratch, true);
+        frameTick.set(frameTick.peek() + 1);
+    }
+    // The frames scaled down to the surface's size (px), the picture's shape kept.
+    void setOutputSize(int width, int height) {
+        auto& p = pd();
+        if (width <= 0 || height <= 0) return;
+        float ratio = aspectRatio(), surface = float(width) / float(height);
+        int w = width, h = height;
+        if (ratio > surface) h = std::max(1, int(width / ratio));
+        else w = std::max(1, int(height * ratio));
+        p.outputWidth = w, p.outputHeight = h;
+        p.applyOutputSize();
     }
 };
-
-namespace {
-// A local file that isn't there (a path or a file:// URL; any other source the player reads).
-bool missingLocalFile(const std::string& uri) {
-    size_t scheme = uri.find("://");
-    std::string kind = scheme == std::string::npos ? "" : uri.substr(0, scheme);
-    if (!kind.empty() && kind != "file") return false;
-    std::string path = kind == "file" ? uri.substr(7) : uri;
-    std::ifstream in(path, std::ios::binary);
-    return !in.good();
-}
-} // namespace
-
-namespace {
-PictureInPicture& pictureInPicture();
-std::weak_ptr<VideoPlayerData>& pipCandidate();
-} // namespace
-
-void VideoPlayerData::makeEngine(const std::shared_ptr<VideoPlayerData>& self) {
-    std::weak_ptr<VideoPlayerData> weak = self;
-    VideoEngine::Events events{
-        .frame =
-            [weak] {
-                auto d = weak.lock();
-                if (!d || !d->engine) return;
-                int w = 0, h = 0;
-                if (!d->engine->lastFrame(d->scratch, w, h) || w <= 0 || h <= 0) return;
-                if (d->frame.empty() || d->frame.width() != w || d->frame.height() != h) d->frame = ImageBitmap(w, h);
-                bitmaps::store(d->frame, d->scratch, true);
-                d->frameTick.set(d->frameTick.peek() + 1);
-                if (d->isLoading.peek() && !d->seekTarget && !d->opening) d->isLoading.set(false);
-                d->updatePosition();
-            },
-        .info =
-            [weak](VideoEngine::Info info) {
-                auto d = weak.lock();
-                if (!d) return;
-                const VideoMetadata& m = d->metadata;
-                if (info.width > 0 && info.height > 0) {
-                    m.setWidth(info.width);
-                    m.setHeight(info.height);
-                    d->aspectRatio.set(float(info.width) / float(info.height));
-                    // (the window going in by itself shaped as this picture)
-                    if (pipCandidate().lock() == d && pictureInPicture().autoEnter) pictureInPicture().autoEnter(true, d->aspectRatio.peek());
-                }
-                if (info.duration > 0) {
-                    m.setDuration(int64_t(std::llround(info.duration * 1000)));
-                    d->duration.set(info.duration);
-                    d->durationText.set(formatTime(info.duration));
-                }
-                if (info.frameRate > 0) m.setFrameRate(info.frameRate);
-                if (info.title) m.setTitle(info.title);
-                if (info.mimeType) m.setMimeType(info.mimeType);
-                if (info.bitrate > 0) m.setBitrate(info.bitrate);
-                if (info.audioChannels > 0) m.setAudioChannels(info.audioChannels);
-                if (info.audioSampleRate > 0) m.setAudioSampleRate(info.audioSampleRate);
-                if (!d->opening) return;
-                // Opened: playing if it was asked to, at the volume and speed set.
-                d->opening = false;
-                d->hasMedia.set(true);
-                d->isLoading.set(false);
-                d->engine->setVolume(d->volume.peek());
-                d->engine->setRate(d->playbackSpeed.peek());
-                d->applyOutputSize();
-                d->isPlaying.set(d->playWhenOpen);
-                if (d->playWhenOpen) d->engine->play();
-                d->updatePosition();
-            },
-        .buffering =
-            [weak](bool held) {
-                if (auto d = weak.lock(); d && !d->opening) d->isLoading.set(held);
-            },
-        .seeked =
-            [weak] {
-                auto d = weak.lock();
-                if (!d || !d->seekTarget) return;
-                d->seekTarget.reset();
-                d->isLoading.set(false);
-                d->updatePosition();
-            },
-        .ended =
-            [weak] {
-                auto d = weak.lock();
-                if (!d || !d->engine) return;
-                if (d->loop.peek()) {
-                    d->engine->seek(0);
-                    d->engine->play();
-                    d->isPlaying.set(true);
-                    if (d->onRestart) d->onRestart();
-                } else {
-                    d->ended = true;
-                    d->engine->pause();
-                    d->isPlaying.set(false);
-                    d->isLoading.set(false);
-                    if (!d->userDragging.peek()) {
-                        d->sliderPos.set(1000);
-                        d->positionText.set(formatTime(d->duration.peek()));
-                    }
-                    if (d->onPlaybackEnded) d->onPlaybackEnded();
-                }
-            },
-        .error =
-            [weak](VideoPlayerError e) {
-                auto d = weak.lock();
-                if (!d) return;
-                d->opening = false;
-                d->isPlaying.set(false);
-                d->setError(std::move(e));
-            },
-        .tick =
-            [weak] {
-                if (auto d = weak.lock()) d->updatePosition();
-            },
-        .playing =
-            [weak](bool playing) {
-                auto d = weak.lock();
-                if (!d || !d->hasMedia.peek()) return;
-                d->isPlaying.set(playing);
-                d->updatePosition();
-            },
-    };
-    engine = makeVideoEngine({audioMode, cacheConfig}, std::move(events), [](std::function<void()> f) { runOnUiThread(std::move(f)); });
-}
-
-void VideoPlayerData::open(const std::string& source, bool asset, InitialPlayerState initial) {
-    if (preview || disposed) return;
-    lastUri = source;
-    lastIsAsset = asset;
-    if (!asset && missingLocalFile(source)) return setError(VideoPlayerError::SourceError{"File not found: " + source});
-    isLoading.set(true);
-    error.set(std::nullopt);
-    if (playbackSpeed.peek() != 1) {
-        playbackSpeed.set(1);
-        if (engine) engine->setRate(1);
-    }
-    if (!engine) return setError(VideoPlayerError::UnknownError{"No media player on this platform"});
-    if (hasMedia.peek()) {
-        engine->close();
-        hasMedia.set(false);
-        isPlaying.set(false);
-    }
-    seekTarget.reset();
-    ended = false;
-    opening = true;
-    playWhenOpen = initial == InitialPlayerState::PLAY;
-    if (asset) engine->openAsset(source);
-    else engine->open(source);
-}
-
-void VideoPlayerData::resetState() {
-    hasMedia.set(false);
-    isPlaying.set(false);
-    isLoading.set(false);
-    positionText.set("00:00");
-    durationText.set("00:00");
-    aspectRatio.set(16.f / 9.f);
-    error.set(std::nullopt);
-    frame = ImageBitmap();
-    frameTick.set(frameTick.peek() + 1);
-}
-
-// The position as the player has it, to the slider and the texts (not while a finger drags it; a
-// seek's position once the player gets there).
-void VideoPlayerData::updatePosition() {
-    if (!engine || !hasMedia.peek() || userDragging.peek()) return;
-    double total = duration.peek();
-    if (total <= 0) return;
-    double current = engine->position();
-    positionText.set(formatTime(current));
-    durationText.set(formatTime(total));
-    if (seekTarget) {
-        if (std::abs(current - *seekTarget) < 0.3) {
-            seekTarget.reset();
-            isLoading.set(false);
-        } else {
-            return;
-        }
-    }
-    sliderPos.set(float(std::clamp(current / total * 1000, 0.0, 1000.0)));
-}
-
-// The frames scaled down to the surface's size, the picture's shape kept.
-void VideoPlayerData::applyOutputSize() {
-    if (!engine || outputWidth <= 0 || outputHeight <= 0) return;
-    float ratio = aspectRatio.peek();
-    float surface = float(outputWidth) / float(outputHeight);
-    int w = outputWidth, h = outputHeight;
-    if (ratio > surface) h = std::max(1, int(outputWidth / ratio));
-    else w = std::max(1, int(outputHeight * ratio));
-    engine->setOutputSize(w, h);
-}
 
 TextStyle defaultSubtitleTextStyle() {
     TextStyle s;
@@ -337,6 +148,7 @@ VideoEngineFactory& engineFactory() {
 }
 } // namespace
 void setVideoEngineFactory(VideoEngineFactory factory) { engineFactory() = std::move(factory); }
+bool hasVideoEngineFactory() { return bool(engineFactory()); }
 std::unique_ptr<VideoEngine> makeVideoEngine(VideoEngine::Options options, VideoEngine::Events events,
                                              std::function<void(std::function<void()>)> post) {
     return engineFactory() ? engineFactory()(std::move(options), std::move(events), std::move(post)) : nullptr;
@@ -369,7 +181,7 @@ void showInPip(const std::shared_ptr<VideoPlayerData>& d) {
 void enterPipNow(const std::shared_ptr<VideoPlayerData>& d) {
     if (!d->pipSupported || d->preview || !d->isPipEnabled.peek() || !pictureInPicture().enter) return;
     if (pipWindow || d->isPipActive.peek()) return;  // (there already: the system took it in itself)
-    if (pictureInPicture().enter(d->aspectRatio.peek())) showInPip(d);
+    if (pictureInPicture().enter(d->aspectRatio())) showInPip(d);
 }
 
 // As the library's: shown filling the window first (two frames for it to be drawn so), then the
@@ -388,7 +200,7 @@ TaskOf<PipResult> enterPip(std::shared_ptr<VideoPlayerData> d) {
         co_await awaitFrame();
         co_await awaitFrame();
     }
-    if (!pictureInPicture().enter(d->aspectRatio.peek())) {
+    if (!pictureInPicture().enter(d->aspectRatio())) {
         d->pipFullscreen.set(false);  // (not left filling the screen for nothing)
         co_return PipResult::NotPossible;
     }
@@ -480,51 +292,52 @@ bool operator==(const VideoMetadata& a, const VideoMetadata& b) {
 
 // ---- VideoPlayerState ----
 
-VideoPlayerState::VideoPlayerState(AudioMode audioMode, CacheConfig cacheConfig) : data_(std::make_shared<detail::VideoPlayerData>()) {
-    data_->audioMode = audioMode;
-    data_->cacheConfig = cacheConfig;
+VideoPlayerState::VideoPlayerState(AudioMode audioMode, CacheConfig cacheConfig)
+    : data_(std::make_shared<detail::VideoPlayerData>(MediaPlaybackState(audioMode, cacheConfig))) {
     auto& pip = detail::pictureInPicture();
     data_->pipSupported = pip.supported && pip.supported();
-    data_->makeEngine(data_);
+    std::weak_ptr<detail::VideoPlayerData> weak = data_;
+    data_->pd().frameListener = [weak] {
+        if (auto d = weak.lock()) d->takeFrame();
+    };
+    data_->pd().sizeListener = [weak] {
+        auto d = weak.lock();
+        // (the window going in by itself shaped as this picture)
+        if (d && detail::pipCandidate().lock() == d && detail::pictureInPicture().autoEnter) detail::pictureInPicture().autoEnter(true, d->aspectRatio());
+    };
 }
 
-bool VideoPlayerState::hasMedia() const { return data_->hasMedia.get(); }
-bool VideoPlayerState::isPlaying() const { return data_->isPlaying.get(); }
-bool VideoPlayerState::isLoading() const { return data_->isLoading.get(); }
-float VideoPlayerState::volume() const { return data_->volume.get(); }
-void VideoPlayerState::setVolume(float value) const {
-    float v = std::clamp(value, 0.f, 1.f);
-    if (data_->volume.peek() == v) return;
-    data_->volume.set(v);
-    if (data_->engine && !data_->preview) data_->engine->setVolume(v);
-}
-float VideoPlayerState::sliderPos() const { return data_->sliderPos.get(); }
-void VideoPlayerState::setSliderPos(float value) const { data_->sliderPos.set(value); }
-bool VideoPlayerState::userDragging() const { return data_->userDragging.get(); }
-void VideoPlayerState::setUserDragging(bool value) const { data_->userDragging.set(value); }
-bool VideoPlayerState::loop() const { return data_->loop.get(); }
-void VideoPlayerState::setLoop(bool value) const { data_->loop.set(value); }
-float VideoPlayerState::playbackSpeed() const { return data_->playbackSpeed.get(); }
-void VideoPlayerState::setPlaybackSpeed(float value) const {
-    float v = std::clamp(value, MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED);
-    if (data_->playbackSpeed.peek() == v) return;
-    data_->playbackSpeed.set(v);
-    if (data_->engine && !data_->preview) data_->engine->setRate(v);
-}
-std::function<void()> VideoPlayerState::onPlaybackEnded() const { return data_->onPlaybackEnded; }
-void VideoPlayerState::setOnPlaybackEnded(std::function<void()> callback) const { data_->onPlaybackEnded = std::move(callback); }
-std::function<void()> VideoPlayerState::onRestart() const { return data_->onRestart; }
-void VideoPlayerState::setOnRestart(std::function<void()> callback) const { data_->onRestart = std::move(callback); }
-std::string VideoPlayerState::positionText() const { return data_->positionText.get(); }
-std::string VideoPlayerState::durationText() const { return data_->durationText.get(); }
-double VideoPlayerState::currentTime() const {
-    if (data_->preview) return data_->previewCurrentTime;
-    return data_->engine && data_->hasMedia.peek() ? data_->engine->position() : 0;
-}
-double VideoPlayerState::duration() const { return data_->duration.get(); }
+MediaPlaybackState VideoPlayerState::playback() const { return data_->playback; }
+bool VideoPlayerState::hasMedia() const { return data_->playback.hasMedia(); }
+bool VideoPlayerState::isPlaying() const { return data_->playback.isPlaying(); }
+bool VideoPlayerState::isLoading() const { return data_->playback.isLoading(); }
+float VideoPlayerState::volume() const { return data_->playback.volume(); }
+void VideoPlayerState::setVolume(float value) const { data_->playback.setVolume(value); }
+float VideoPlayerState::sliderPos() const { return data_->playback.sliderPos(); }
+void VideoPlayerState::setSliderPos(float value) const { data_->playback.setSliderPos(value); }
+bool VideoPlayerState::userDragging() const { return data_->playback.userDragging(); }
+void VideoPlayerState::setUserDragging(bool value) const { data_->playback.setUserDragging(value); }
+bool VideoPlayerState::loop() const { return data_->playback.loop(); }
+void VideoPlayerState::setLoop(bool value) const { data_->playback.setLoop(value); }
+float VideoPlayerState::playbackSpeed() const { return data_->playback.playbackSpeed(); }
+void VideoPlayerState::setPlaybackSpeed(float value) const { data_->playback.setPlaybackSpeed(value); }
+PlaybackStats VideoPlayerState::stats() const { return data_->playback.stats(); }
+SeekMode VideoPlayerState::seekMode() const { return data_->playback.seekMode(); }
+void VideoPlayerState::setSeekMode(SeekMode mode) const { data_->playback.setSeekMode(mode); }
+std::function<void()> VideoPlayerState::onPlaybackEnded() const { return data_->playback.onPlaybackEnded(); }
+void VideoPlayerState::setOnPlaybackEnded(std::function<void()> callback) const { data_->playback.setOnPlaybackEnded(std::move(callback)); }
+std::function<void()> VideoPlayerState::onRestart() const { return data_->playback.onRestart(); }
+void VideoPlayerState::setOnRestart(std::function<void()> callback) const { data_->playback.setOnRestart(std::move(callback)); }
+std::string VideoPlayerState::positionText() const { return data_->previewPosition ? *data_->previewPosition : data_->playback.positionText(); }
+std::string VideoPlayerState::durationText() const { return data_->previewDuration ? *data_->previewDuration : data_->playback.durationText(); }
+double VideoPlayerState::currentTime() const { return data_->playback.currentTime(); }
+double VideoPlayerState::duration() const { return data_->playback.duration(); }
 bool VideoPlayerState::isFullscreen() const { return data_->isFullscreen.get(); }
 void VideoPlayerState::setIsFullscreen(bool value) const { data_->isFullscreen.set(value); }
-float VideoPlayerState::aspectRatio() const { return data_->aspectRatio.get(); }
+float VideoPlayerState::aspectRatio() const {
+    data_->playback.videoWidth(), data_->playback.videoHeight();  // (observed with them)
+    return data_->aspectRatio();
+}
 bool VideoPlayerState::isPipSupported() const { return data_->pipSupported; }
 bool VideoPlayerState::isPipActive() const { return data_->isPipActive.get(); }
 void VideoPlayerState::setIsPipActive(bool value) const {
@@ -540,89 +353,57 @@ void VideoPlayerState::setIsPipEnabled(bool value) const {
     if (value) candidate = data_;
     else if (candidate.lock() == data_) candidate.reset();
     else return;
-    if (auto& autoEnter = detail::pictureInPicture().autoEnter) autoEnter(value, data_->aspectRatio.peek());
+    if (auto& autoEnter = detail::pictureInPicture().autoEnter) autoEnter(value, data_->aspectRatio());
 }
-TaskOf<PipResult> VideoPlayerState::enterPip() const {
-    return detail::enterPip(data_);
-}
+TaskOf<PipResult> VideoPlayerState::enterPip() const { return detail::enterPip(data_); }
 
-void VideoPlayerState::play() const {
-    auto& d = *data_;
-    if (d.preview) return;
-    if (!d.hasMedia.peek() && d.lastUri && !d.opening) {
-        d.open(*d.lastUri, d.lastIsAsset, InitialPlayerState::PLAY);
-    } else if (d.hasMedia.peek() && d.engine) {
-        if (d.ended) {  // (at its end: from the start, as the library's)
-            d.ended = false;
-            d.seekTarget = 0;
-            d.engine->seek(0);
-        }
-        d.engine->play();
-        d.isPlaying.set(true);
-    } else if (d.opening) {
-        d.playWhenOpen = true;
-    } else {
-        d.isPlaying.set(false);
-        d.isLoading.set(false);
-    }
-}
-void VideoPlayerState::pause() const {
-    auto& d = *data_;
-    if (d.preview) return;
-    if (d.opening) d.playWhenOpen = false;
-    if (!d.engine || !d.hasMedia.peek()) return;
-    d.engine->pause();
-    d.isPlaying.set(false);
-    d.isLoading.set(false);
-    d.updatePosition();
-}
-void VideoPlayerState::stop() const {
-    auto& d = *data_;
-    if (d.preview) return;
-    if (d.engine && (d.hasMedia.peek() || d.opening)) d.engine->close();
-    d.opening = false;
-    d.seekTarget.reset();
-    d.sliderPos.set(0);
-    d.resetState();
-}
-void VideoPlayerState::seekTo(float value) const {
-    auto& d = *data_;
-    if (d.preview || !d.engine || !d.hasMedia.peek()) return;
-    double total = d.duration.peek();
-    if (total <= 0) return;
-    double at = std::clamp(double(value) / 1000 * total, 0.0, total);
-    d.isLoading.set(true);
-    d.ended = false;
-    d.seekTarget = at;
-    d.sliderPos.set(value);
-    d.positionText.set(detail::formatTime(at));
-    d.engine->seek(at);
-}
-void VideoPlayerState::seekStart(float value) const {
-    setUserDragging(true);
-    setSliderPos(value);
-}
-void VideoPlayerState::seekFinished() const {
-    seekTo(data_->sliderPos.peek());
-    setUserDragging(false);
-}
-void VideoPlayerState::restart() const {
-    seekTo(0);
-    play();
-}
+void VideoPlayerState::play() const { data_->playback.play(); }
+void VideoPlayerState::pause() const { data_->playback.pause(); }
+void VideoPlayerState::stop() const { data_->playback.stop(); }
+void VideoPlayerState::seekTo(float value) const { data_->playback.seekTo(value); }
+void VideoPlayerState::seekStart(float value) const { data_->playback.seekStart(value); }
+void VideoPlayerState::seekFinished() const { data_->playback.seekFinished(); }
+void VideoPlayerState::restart() const { data_->playback.restart(); }
 void VideoPlayerState::toggleFullscreen() const { data_->isFullscreen.set(!data_->isFullscreen.peek()); }
+
+std::vector<MediaItem> VideoPlayerState::playlist() const { return data_->playback.playlist(); }
+int VideoPlayerState::currentIndex() const { return data_->playback.currentIndex(); }
+RepeatMode VideoPlayerState::repeatMode() const { return data_->playback.repeatMode(); }
+void VideoPlayerState::setRepeatMode(RepeatMode mode) const { data_->playback.setRepeatMode(mode); }
+bool VideoPlayerState::shuffle() const { return data_->playback.shuffle(); }
+void VideoPlayerState::setShuffle(bool value) const { data_->playback.setShuffle(value); }
+std::function<void(int)> VideoPlayerState::onItemChanged() const { return data_->playback.onItemChanged(); }
+void VideoPlayerState::setOnItemChanged(std::function<void(int)> callback) const { data_->playback.setOnItemChanged(std::move(callback)); }
+void VideoPlayerState::setPlaylist(std::vector<MediaItem> items, int startIndex, InitialPlayerState initializeplayerState) const {
+    data_->playback.setPlaylist(std::move(items), startIndex, initializeplayerState);
+}
+void VideoPlayerState::next() const { data_->playback.next(); }
+void VideoPlayerState::previous() const { data_->playback.previous(); }
+void VideoPlayerState::skipTo(int index) const { data_->playback.skipTo(index); }
+bool VideoPlayerState::isLive() const { return data_->playback.isLive(); }
+int64_t VideoPlayerState::seekableStartMs() const { return data_->playback.seekableStartMs(); }
+int64_t VideoPlayerState::seekableEndMs() const { return data_->playback.seekableEndMs(); }
+std::vector<MediaTrack> VideoPlayerState::tracks() const { return data_->playback.tracks(); }
+std::vector<std::string> VideoPlayerState::cues() const { return data_->playback.cues(); }
+void VideoPlayerState::selectTrack(const MediaTrack& track) const { data_->playback.selectTrack(track); }
+void VideoPlayerState::clearTrackSelection(TrackType type) const { data_->playback.clearTrackSelection(type); }
+
 void VideoPlayerState::openUri(std::string uri, InitialPlayerState initializeplayerState) const {
-    data_->open(uri, false, initializeplayerState);
+    data_->playback.openUri(std::move(uri), initializeplayerState);
+}
+void VideoPlayerState::openUri(std::string uri, std::map<std::string, std::string> headers, InitialPlayerState initializeplayerState) const {
+    data_->playback.openUri(std::move(uri), std::move(headers), initializeplayerState);
 }
 void VideoPlayerState::openFile(const PlatformFile& file, InitialPlayerState initializeplayerState) const {
-    data_->open(file.path(), false, initializeplayerState);
+    data_->playback.openFile(file, initializeplayerState);
 }
 void VideoPlayerState::openAsset(std::string fileName, InitialPlayerState initializeplayerState) const {
-    data_->open(fileName, true, initializeplayerState);
+    data_->playback.openAsset(std::move(fileName), initializeplayerState);
 }
-std::optional<VideoPlayerError> VideoPlayerState::error() const { return data_->error.get(); }
-void VideoPlayerState::clearError() const { data_->error.set(std::nullopt); }
-VideoMetadata VideoPlayerState::metadata() const { return data_->metadata; }
+std::optional<VideoPlayerError> VideoPlayerState::error() const { return data_->playback.error(); }
+void VideoPlayerState::clearError() const { data_->playback.clearError(); }
+VideoMetadata VideoPlayerState::metadata() const { return data_->playback.metadata(); }
+
 bool VideoPlayerState::subtitlesEnabled() const { return data_->subtitlesEnabled.get(); }
 void VideoPlayerState::setSubtitlesEnabled(bool value) const { data_->subtitlesEnabled.set(value); }
 std::optional<SubtitleTrack> VideoPlayerState::currentSubtitleTrack() const { return data_->currentSubtitleTrack.get(); }
@@ -640,15 +421,8 @@ void VideoPlayerState::disableSubtitles() const {
     data_->subtitlesEnabled.set(false);
     data_->currentSubtitleTrack.set(std::nullopt);
 }
-void VideoPlayerState::clearCache() const {
-    if (data_->cacheConfig.enabled && data_->engine && !data_->preview) data_->engine->clearCache();
-}
-void VideoPlayerState::dispose() const {
-    auto& d = *data_;
-    d.disposed = true;
-    if (d.engine) d.engine->close();
-    d.engine.reset();
-}
+void VideoPlayerState::clearCache() const { data_->playback.clearCache(); }
+void VideoPlayerState::dispose() const { data_->playback.dispose(); }
 ImageBitmap VideoPlayerState::currentFrame() const {
     data_->frameTick.get();
     return data_->frame;
@@ -671,24 +445,27 @@ VideoPlayerState rememberVideoPlayerState(AudioMode audioMode, CacheConfig cache
 PreviewableVideoPlayerState::operator VideoPlayerState() const {
     VideoPlayerState state;
     auto& d = *state.data_;
-    d.engine.reset();
-    d.preview = true;
-    d.hasMedia.set(hasMedia);
-    d.isPlaying.set(isPlaying);
-    d.isLoading.set(isLoading);
-    d.volume.set(volume);
-    d.sliderPos.set(sliderPos);
-    d.userDragging.set(userDragging);
-    d.loop.set(loop);
-    d.playbackSpeed.set(playbackSpeed);
-    d.positionText.set(positionText);
-    d.durationText.set(durationText);
-    d.previewCurrentTime = currentTime;
-    d.duration.set(duration);
+    auto& p = d.pd();
+    p.engine.reset();
+    p.preview = d.preview = true;
+    p.hasMedia.set(hasMedia);
+    p.isPlaying.set(isPlaying);
+    p.isLoading.set(isLoading);
+    p.volume.set(volume);
+    p.sliderPos.set(sliderPos);
+    p.userDragging.set(userDragging);
+    p.repeat.set(loop ? RepeatMode::ONE : RepeatMode::OFF);
+    p.speed.set(playbackSpeed);
+    p.currentTime.set(currentTime);
+    p.duration.set(duration);
+    p.error.set(error);
+    p.metadata = metadata;
+    p.onPlaybackEnded = onPlaybackEnded;
+    p.onRestart = onRestart;
+    d.previewPosition = positionText;
+    d.previewDuration = durationText;
+    d.previewAspect = aspectRatio;
     d.isFullscreen.set(isFullscreen);
-    d.aspectRatio.set(aspectRatio);
-    d.error.set(error);
-    d.metadata = metadata;
     d.subtitlesEnabled.set(subtitlesEnabled);
     d.currentSubtitleTrack.set(currentSubtitleTrack);
     d.availableSubtitleTracks = availableSubtitleTracks;
@@ -697,8 +474,6 @@ PreviewableVideoPlayerState::operator VideoPlayerState() const {
     d.pipSupported = isPipSupported;
     d.isPipActive.set(isPipActive);
     d.isPipEnabled.set(isPipEnabled);
-    d.onPlaybackEnded = onPlaybackEnded;
-    d.onRestart = onRestart;
     return state;
 }
 
@@ -972,15 +747,13 @@ void Surface(const VideoPlayerState& state, const Modifier& modifier, ContentSca
     LaunchedEffect(asked, drawing, [data, asked, drawing]() -> Task {
         if (!drawing || asked.width <= 0 || asked.height <= 0) co_return;
         co_await delay(std::chrono::milliseconds(120));
-        data->outputWidth = asked.width;
-        data->outputHeight = asked.height;
-        data->applyOutputSize();
+        data->setOutputSize(asked.width, asked.height);
     });
     Box(modifier.onSizeChanged([sizePx, density](Size size) {
         sizePx.set(IntSize{int(std::lround(size.width * density)), int(std::lround(size.height * density))});
     }),
         Alignment::Center, [state, data, contentScale, overlay, drawing] {
-            if (!data->engine && !data->preview) {
+            if (!data->pd().engine && !data->preview) {
                 Text(LocalStrings.current().videoPlayerUnavailable);
             } else if (state.hasMedia() && drawing) {
                 ImageBitmap frame = state.currentFrame();
@@ -990,12 +763,23 @@ void Surface(const VideoPlayerState& state, const Modifier& modifier, ContentSca
                         drawScaledFrame(d, frame, contentScale);
                     }));
                 }
+                // The app's subtitles at the playback's time (Nucleus's VideoSurfaceLayout).
                 std::optional<SubtitleTrack> track = state.currentSubtitleTrack();
                 if (state.subtitlesEnabled() && track) {
-                    int64_t durationMs = toTimeMs(state.durationText());
-                    int64_t currentTimeMs = int64_t(state.sliderPos() / 1000.f * float(durationMs));
-                    ComposeSubtitleLayer(currentTimeMs, durationMs, state.isPlaying(), track, state.subtitlesEnabled(), Modifier(),
-                                         state.subtitleTextStyle(), state.subtitleBackgroundColor());
+                    ComposeSubtitleLayer(int64_t(state.currentTime() * 1000), int64_t(state.duration() * 1000), state.isPlaying(), track,
+                                         state.subtitlesEnabled(), Modifier(), state.subtitleTextStyle(), state.subtitleBackgroundColor());
+                }
+                // Subtitles carried by the media itself (a selected text track): the same style.
+                std::vector<std::string> cues = state.cues();
+                if (!cues.empty()) {
+                    std::string text;
+                    for (const std::string& c : cues) text += (text.empty() ? "" : "\n") + c;
+                    TextStyle style = state.subtitleTextStyle();
+                    style.textAlign = TextAlign::Center;
+                    Color background = state.subtitleBackgroundColor();
+                    Box(Modifier().fillMaxSize().padding(0, 0, 0, 24), Alignment::BottomCenter, [text, style, background] {
+                        Text(text, Modifier().background(background).padding(6), style);
+                    });
                 }
             }
             // The app's controls over it.

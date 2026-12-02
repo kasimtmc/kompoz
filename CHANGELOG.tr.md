@@ -31,6 +31,16 @@
   girer; `isPipEnabled` iken kullanıcı çıkarken kendiliğinden). Java kaynakları ayrı bir klasörde
   (`platform/android/java-media3`): video oynatan bir uygulama onu ve Media3'ün kütüphanelerini ekler. Bir Xiaomi 14
   Ultra'da denendi.
+- **Video oynatıcı: Nucleus'un medya oynatıcısı** (ComposeMediaPlayer Nucleus'a taşındı, `nucleus.media-player`):
+  `MediaPlaybackState`'i (durumun `playback`'i ya da yüzeysiz `createMediaPlaybackState()`, yalnız ses için
+  `audioOnly`), Nucleus'unki gibi her platform için tek bir durum makinesi (oynatıcının motoru yalnızca bir oturum açar
+  ve olanı söyler). Çalma listeleri (`MediaItem`'lardan `setPlaylist`; `next`, `previous`, `skipTo`, `repeatMode`
+  OFF/ONE/ALL, `shuffle`, `onItemChanged`; sıradaki öğe bu bitmeden açılır), istek başlıkları, medyanın parçaları
+  (`tracks`, `selectTrack`, `clearTrackSelection`; kendi metin parçalarının altyazıları dosyalarınki gibi çizilir,
+  metinleri `cues`'da), `seekMode` (`EXACT`, `CLOSEST_SYNC`), canlı yayınlar (`isLive`, sarılabilen pencere),
+  `preservesPitch`, `stats` ve `onError`. Linux'ta hepsini GStreamer'ın oturumu yapar; Linux platform testleri onu iki
+  ses ve bir altyazı parçalı bir filme karşı dener; diğer platformların oynatıcıları, kendi aşamaları gerisini
+  getirene dek eskisi gibi onun üzerinden oynar. `Icons.Filled.SkipNext` ve `SkipPrevious`.
 - **Pencere yerleşimi** (Compose Desktop'un `WindowPlacement`'ı): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) Wayland'de bileşikleştiriciye, X11'de pencere yöneticisine
   (EWMH) soruluyor ve kullanıcı değiştirdikçe geri okunuyor.

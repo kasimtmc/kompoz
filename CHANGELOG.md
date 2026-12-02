@@ -31,6 +31,16 @@
   as it; by itself as the user leaves once `isPipEnabled`). Its Java sources are a folder of their own
   (`platform/android/java-media3`): an app that plays videos adds it and Media3's libraries. Tried on a Xiaomi 14
   Ultra.
+- **Video player: Nucleus's media player** (ComposeMediaPlayer moved into Nucleus, `nucleus.media-player`): its
+  `MediaPlaybackState` (the state's `playback`, or `createMediaPlaybackState()` without a surface, `audioOnly` for
+  sound alone), one state machine for every platform as Nucleus's (the player's engine only opens a session and says
+  what happens). Playlists (`setPlaylist` of `MediaItem`s; `next`, `previous`, `skipTo`, `repeatMode` OFF/ONE/ALL,
+  `shuffle`, `onItemChanged`; the next item opened before this one ends), request headers, the media's tracks
+  (`tracks`, `selectTrack`, `clearTrackSelection`; the subtitles of its own text tracks drawn as the files' are, their
+  text in `cues`), `seekMode` (`EXACT`, `CLOSEST_SYNC`), live streams (`isLive`, the seekable window),
+  `preservesPitch`, `stats` and `onError`. On Linux GStreamer's session does it all and the Linux platform tests check
+  it against a movie with two sound tracks and a subtitle track; the other platforms' players play through it as they
+  did until their stages bring the rest. `Icons.Filled.SkipNext` and `SkipPrevious`.
 - **Window placement** (Compose Desktop's `WindowPlacement`): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) asked of the compositor on Wayland and the window manager on
   X11 (EWMH), and read back as the user changes it.

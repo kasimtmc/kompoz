@@ -544,11 +544,12 @@ fun WebViewSection() {
     }
 }
 
-// Video (ComposeMediaPlayer's VideoPlayerSurface): Sintel's trailer from the network, opened paused;
-// the app's controls laid over the picture and under it (play and pause, the slider seeking where
-// the finger leaves it, the times, the volume, the speed, looping, Turkish subtitles from the
-// app's assets), fullscreen in a window of its own; picture-in-picture where the phone has it
-// (going in as the app leaves, once enabled); what the player found out, and its errors.
+// Video (Nucleus's VideoPlayerSurface): a playlist of Sintel's and Big Buck Bunny's trailers from the
+// network, opened paused; the app's controls laid over the picture and under it (play and pause, the
+// item before and after, the slider seeking where the finger leaves it, the times, the volume, the
+// speed, repeating, the sound tracks the media has, Turkish subtitles from the app's assets),
+// fullscreen in a window of its own; picture-in-picture where the phone has it (going in as the app
+// leaves, once enabled); what the player found out, and its errors.
 @Kompozable
 fun VideoPlayerSection() {
     val playerState = rememberVideoPlayerState()
@@ -558,9 +559,12 @@ fun VideoPlayerSection() {
         playerState.availableSubtitleTracks.add(subtitles)
         // (in the browser Wikimedia Commons' copy, whose server lets other sites read its pictures; WebM, which
         // macOS' AVPlayer doesn't play: elsewhere the W3C's MP4)
-        val trailer = if (kOnWeb) "https://upload.wikimedia.org/wikipedia/commons/transcoded/0/06/Sintel_trailer-1080p.ogv/Sintel_trailer-1080p.ogv.480p.vp9.webm"
-                      else "https://media.w3.org/2010/05/sintel/trailer.mp4"
-        playerState.openUri(trailer, initializeplayerState = InitialPlayerState.PAUSE)
+        val sintel = if (kOnWeb) "https://upload.wikimedia.org/wikipedia/commons/transcoded/0/06/Sintel_trailer-1080p.ogv/Sintel_trailer-1080p.ogv.480p.vp9.webm"
+                     else "https://media.w3.org/2010/05/sintel/trailer.mp4"
+        val bunny = if (kOnWeb) "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm"
+                    else "https://media.w3.org/2010/05/bunny/trailer.mp4"
+        playerState.setPlaylist(listOf(MediaItem(uri = sintel, title = "Sintel"), MediaItem(uri = bunny, title = "Big Buck Bunny")),
+                                initializeplayerState = InitialPlayerState.PAUSE)
     }
     Section("VideoPlayerSurface · rememberVideoPlayerState") {
         VideoPlayerSurface(
@@ -589,10 +593,15 @@ fun VideoPlayerSection() {
             modifier = Modifier.width(400.dp),
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(onClick = { playerState.previous() }) { Icon(Icons.Default.SkipPrevious, contentDescription = "Önceki") }
             IconButton(onClick = { if (playerState.isPlaying) playerState.pause() else playerState.play() }) {
                 Icon(if (playerState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (playerState.isPlaying) "Duraklat" else "Oynat")
             }
+            IconButton(onClick = { playerState.next() }) { Icon(Icons.Default.SkipNext, contentDescription = "Sonraki") }
             Text("${playerState.positionText} / ${playerState.durationText}", style = MaterialTheme.typography.labelLarge)
+            if (playerState.currentIndex >= 0) Text(playerState.playlist[playerState.currentIndex].title ?: "", style = MaterialTheme.typography.labelLarge)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Ses", style = MaterialTheme.typography.labelMedium)
             Slider(value = playerState.volume, onValueChange = { playerState.volume = it }, modifier = Modifier.width(120.dp))
         }
@@ -602,13 +611,22 @@ fun VideoPlayerSection() {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(checked = playerState.loop, onCheckedChange = { playerState.loop = it })
-                Text("Döngü", modifier = Modifier.padding(start = 8.dp))
-            }
+            FilterChip(selected = playerState.repeatMode == RepeatMode.OFF, onClick = { playerState.repeatMode = RepeatMode.OFF }, label = { Text("Tekrar yok") })
+            FilterChip(selected = playerState.repeatMode == RepeatMode.ONE, onClick = { playerState.repeatMode = RepeatMode.ONE }, label = { Text("Bunu tekrarla") })
+            FilterChip(selected = playerState.repeatMode == RepeatMode.ALL, onClick = { playerState.repeatMode = RepeatMode.ALL }, label = { Text("Hepsini tekrarla") })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = playerState.subtitlesEnabled, onCheckedChange = { if (it) playerState.selectSubtitleTrack(subtitles) else playerState.disableSubtitles() })
                 Text("Altyazı", modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (track in playerState.tracks) {
+                if (track.type == TrackType.AUDIO) {
+                    FilterChip(selected = track.selected, onClick = { playerState.selectTrack(track) },
+                               label = { Text(track.language ?: track.id) })
+                }
             }
         }
         if (playerState.isPipSupported) {

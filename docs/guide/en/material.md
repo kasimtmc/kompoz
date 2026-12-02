@@ -511,7 +511,7 @@ A WebView that goes and comes back (a tab, a screen of the back stack) shows its
 
 ### Video
 
-Compose has no video player; Kompoz has kdroidFilter's ComposeMediaPlayer, the one Compose Multiplatform apps use. A state plays the media and says how playback goes, a surface shows the picture with your controls over it:
+Compose has no video player; Kompoz has Nucleus's (`nucleus.media-player`, which kdroidFilter's ComposeMediaPlayer, the one Compose Multiplatform apps use, became). A state plays the media and says how playback goes, a surface shows the picture with your controls over it:
 
 ```kotlin
 @Kompozable
@@ -539,6 +539,21 @@ fun Player() {
 ```
 
 `openUri` takes a path or a URL (`file://`, `http(s)://` and whatever else the platform's player reads), `openFile` a file the [file dialogs](resources.md#files) gave, `openAsset` one of your assets; `InitialPlayerState.PAUSE` opens it paused on its first frame. The state has `hasMedia`, `isPlaying`, `isLoading` (while it opens, seeks or waits for the network), `currentTime` and `duration` in seconds, `positionText` and `durationText` ("01:05", "1:02:03" past an hour), `aspectRatio`, the `metadata` (the size, the duration, the frame rate, the bitrate, the container's type, the title, the sound's channels and rate, filled in as the player finds them out) and the `error` (`CodecError`, `NetworkError`, `SourceError` or `UnknownError`, each with its `message`; `clearError()`). `play`, `pause`, `stop`, `restart`, `seekTo(0..1000)`; `volume` (0 to 1), `playbackSpeed` (0.25 to 2, the sound's pitch kept) and `loop` are set as properties, `onPlaybackEnded` and `onRestart` heard. The slider's position is `sliderPos`, 0 to 1000: `seekStart` moves it while a finger drags it (`userDragging`, the player's position not taking it back) and `seekFinished` seeks there. `rememberVideoPlayerState` lets the player go as it leaves the composition; one made with `createVideoPlayerState` is let go with `dispose()`. `PreviewableVideoPlayerState(isPlaying = false, …)` only says what it is given, for previews and tests of your controls.
+
+A playlist plays its items one after another, the next one opened a few seconds before this one ends so that it goes on without a gap:
+
+```kotlin
+playerState.setPlaylist(listOf(
+    MediaItem(uri = "https://example.com/one.mp4", title = "One"),
+    MediaItem(uri = "https://example.com/two.mp4", title = "Two", headers = mapOf("Authorization" to "Bearer …")),
+))
+```
+
+`setPlaylist` takes a `startIndex` and `initializeplayerState` too. `next()` and `skipTo(index)` move in it, `previous()` goes to the item before within an item's first 3 seconds and to this one's start after them; `playlist` and `currentIndex` say where it is, `onItemChanged` hears it move. `repeatMode` is `RepeatMode.OFF` (the default: it stops after the last), `ONE` (this item again, what `loop = true` sets) or `ALL` (the first after the last); `shuffle = true` plays them in an order of its own. A `MediaItem`'s `headers`, and `openUri(uri, headers = …)`'s, are sent with each request over HTTP, `User-Agent` among them; `artist` and `artworkUri` describe it.
+
+`tracks` lists the media's sound, picture and subtitle tracks, each a `MediaTrack` (`id`, `type`: `TrackType.AUDIO`, `VIDEO` or `TEXT`, `label`, `language`, the picture's `width` and `height`, `bitrate`, and whether it is `selected`). `selectTrack(track)` chooses one; `clearTrackSelection(TrackType.TEXT)` turns the media's subtitles off, and for the other two gives the choice back to the player. The subtitles of a track the media has are drawn over the picture as subtitle files are, their text in `cues`.
+
+`seekMode` says how a seek lands: `SeekMode.EXACT` (the default) on that very moment, `CLOSEST_SYNC` on the nearest key frame, quicker for scrubbing. `seekToMillis` seeks to a time. A live stream has `isLive`, no `duration`, and the window it can be sought in from `seekableStartMs` to `seekableEndMs`, which `seekTo` and the slider then move in. `stats` (`renderedFrames`, `droppedFrames`, `bufferedAheadMs`) says how playback goes since the media opened, read when asked, not observed. The state's `playback`, a `MediaPlaybackState`, plays it all and has the rest: `hasNext`, `positionMs` and `durationMs`, `videoWidth` and `videoHeight`, `preservesPitch` (`false` lets the speed change the pitch too), `onError` hearing each error as it comes. `createMediaPlaybackState()` makes one without a surface (`audioOnly = true`: only the sound of whatever it plays), let go with `dispose()`.
 
 `contentScale` says how the picture fits the surface (`Fit` by default, `Crop`, `FillWidth`, `FillHeight`, `FillBounds`, `None`); the frames are scaled down to the surface's size before they are drawn. `toggleFullscreen()` (or `isFullscreen = true`) shows the picture and the overlay in a window of their own filling the screen on the desktops (a dialog filling the app on the phones and the web); Escape, or closing it, ends it.
 

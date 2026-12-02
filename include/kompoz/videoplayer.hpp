@@ -19,6 +19,7 @@
 // turned, drawn over); without a player the surface says so where the picture would be.
 
 #include "coroutines.hpp"
+#include "media_playback.hpp"
 #include "filekit.hpp"
 #include "graphics.hpp"
 #include "layout.hpp"
@@ -36,109 +37,11 @@
 
 namespace kompoz {
 
-// How the app's sound goes with other apps' (ComposeMediaPlayer's AudioMode; the phones' audio
-// session): alone, mixed with theirs, or theirs made quieter; and played with the ringer silenced.
-enum class InterruptionMode { DoNotMix, MixWithOthers, DuckOthers };
-struct AudioMode {
-    InterruptionMode interruptionMode = InterruptionMode::DoNotMix;
-    bool playsInSilentMode = true;
-    friend bool operator==(const AudioMode&, const AudioMode&) = default;
-};
-
-// Media read from the network kept on disk for the next time (ComposeMediaPlayer's CacheConfig):
-// where the platform's player can (Android, iOS).
-struct CacheConfig {
-    bool enabled = false;
-    int64_t maxCacheSizeBytes = int64_t(100) * 1024 * 1024;
-    friend bool operator==(const CacheConfig&, const CacheConfig&) = default;
-};
-
-// What a player does once its media is open (ComposeMediaPlayer's InitialPlayerState).
-enum class InitialPlayerState { PLAY, PAUSE };
-
 // A subtitles file to show over the picture (ComposeMediaPlayer's SubtitleTrack): SRT or WebVTT,
 // a path or an http(s) URL.
 struct SubtitleTrack {
     std::string label, language, src;
     friend bool operator==(const SubtitleTrack&, const SubtitleTrack&) = default;
-};
-
-namespace detail {
-struct VideoMetadataData;
-}
-
-// What is known of the media playing (ComposeMediaPlayer's VideoMetadata), filled as the player
-// finds it out; none known: null. Duration in ms, bitrate in bits per second. Its fields are
-// observed (as mutableStateOf's); copies share them, copy() makes another.
-class VideoMetadata {
-public:
-    VideoMetadata(std::optional<std::string> title = {}, std::optional<int64_t> duration = {}, std::optional<int> width = {},
-                  std::optional<int> height = {}, std::optional<int64_t> bitrate = {}, std::optional<float> frameRate = {},
-                  std::optional<std::string> mimeType = {}, std::optional<int> audioChannels = {},
-                  std::optional<int> audioSampleRate = {});
-    // VideoMetadata(title = "…", width = 1920)
-    template <class... A>
-        requires(sizeof...(A) > 0 && detail::anyNamedArgument<A...>)
-    explicit VideoMetadata(A&&... args);
-
-    std::optional<std::string> title() const;
-    void setTitle(std::optional<std::string> value) const;
-    std::optional<int64_t> duration() const;
-    void setDuration(std::optional<int64_t> value) const;
-    std::optional<int> width() const;
-    void setWidth(std::optional<int> value) const;
-    std::optional<int> height() const;
-    void setHeight(std::optional<int> value) const;
-    std::optional<int64_t> bitrate() const;
-    void setBitrate(std::optional<int64_t> value) const;
-    std::optional<float> frameRate() const;
-    void setFrameRate(std::optional<float> value) const;
-    std::optional<std::string> mimeType() const;
-    void setMimeType(std::optional<std::string> value) const;
-    std::optional<int> audioChannels() const;
-    void setAudioChannels(std::optional<int> value) const;
-    std::optional<int> audioSampleRate() const;
-    void setAudioSampleRate(std::optional<int> value) const;
-    bool isAllNull() const;
-    // Another with these fields changed (the rest this one's).
-    VideoMetadata copy() const;
-    template <class... A>
-        requires(sizeof...(A) > 0 && detail::anyNamedArgument<A...>)
-    VideoMetadata copy(A&&... args) const;
-    std::string toString() const;
-    friend bool operator==(const VideoMetadata& a, const VideoMetadata& b);
-
-    std::shared_ptr<detail::VideoMetadataData> data_;
-};
-
-// What went wrong (ComposeMediaPlayer's VideoPlayerError): the media's coding can't be decoded,
-// the network failed, the source can't be read, or else.
-struct VideoPlayerError {
-    struct CodecError {
-        std::string message;
-        friend bool operator==(const CodecError&, const CodecError&) = default;
-    };
-    struct NetworkError {
-        std::string message;
-        friend bool operator==(const NetworkError&, const NetworkError&) = default;
-    };
-    struct SourceError {
-        std::string message;
-        friend bool operator==(const SourceError&, const SourceError&) = default;
-    };
-    struct UnknownError {
-        std::string message;
-        friend bool operator==(const UnknownError&, const UnknownError&) = default;
-    };
-    std::variant<CodecError, NetworkError, SourceError, UnknownError> kompoz_value;  // (a sealed class's: `is VideoPlayerError.CodecError`)
-    VideoPlayerError(CodecError e) : kompoz_value(std::move(e)) {}
-    VideoPlayerError(NetworkError e) : kompoz_value(std::move(e)) {}
-    VideoPlayerError(SourceError e) : kompoz_value(std::move(e)) {}
-    VideoPlayerError(UnknownError e) : kompoz_value(std::move(e)) {}
-    const std::string& message() const {
-        return std::visit([](const auto& e) -> const std::string& { return e.message; }, kompoz_value);
-    }
-    friend bool operator==(const VideoPlayerError&, const VideoPlayerError&) = default;
 };
 
 // How asking for picture-in-picture went (ComposeMediaPlayer's PipResult).
@@ -179,9 +82,13 @@ struct VideoPlayerData;
 // leaves the composition) lets the player go.
 class VideoPlayerState {
 public:
-    static constexpr float MIN_PLAYBACK_SPEED = 0.25f, MAX_PLAYBACK_SPEED = 2.0f;
+    static constexpr float MIN_PLAYBACK_SPEED = kompoz::MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED = kompoz::MAX_PLAYBACK_SPEED;
 
     explicit VideoPlayerState(AudioMode audioMode = {}, CacheConfig cacheConfig = {});
+
+    // The playback it shows (Nucleus's): every behaviour, and the settings this API doesn't mirror
+    // (the pitch, silences, loudness, the equalizer, timed metadata).
+    MediaPlaybackState playback() const;
 
     bool hasMedia() const;
     bool isPlaying() const;
@@ -196,6 +103,9 @@ public:
     void setLoop(bool value) const;
     float playbackSpeed() const;  // MIN_PLAYBACK_SPEED..MAX_PLAYBACK_SPEED
     void setPlaybackSpeed(float value) const;
+    PlaybackStats stats() const;  // frames shown and dropped, buffered ahead (a snapshot: poll it)
+    SeekMode seekMode() const;    // EXACT (the frame containing the target) or CLOSEST_SYNC (the nearest key frame)
+    void setSeekMode(SeekMode mode) const;
     // Called as playback reaches the end (not looping), or starts again from the start (looping).
     std::function<void()> onPlaybackEnded() const;
     void setOnPlaybackEnded(std::function<void()> callback) const;
@@ -224,17 +134,49 @@ public:
     void seekFinished() const;
     void restart() const;
     void toggleFullscreen() const;
+
+    // A playlist (Nucleus's): the items setPlaylist gave (one after openUri), the one playing,
+    // what follows the end of one, a random order, told as another starts.
+    std::vector<MediaItem> playlist() const;
+    int currentIndex() const;
+    RepeatMode repeatMode() const;  // ONE is loop
+    void setRepeatMode(RepeatMode mode) const;
+    bool shuffle() const;
+    void setShuffle(bool value) const;
+    std::function<void(int)> onItemChanged() const;
+    void setOnItemChanged(std::function<void(int)> callback) const;
+    void setPlaylist(std::vector<MediaItem> items, int startIndex = 0, InitialPlayerState initializeplayerState = InitialPlayerState::PLAY) const;
+    template <class... A>
+        requires(detail::anyNamedArgument<A...>)
+    void setPlaylist(A&&... args) const {
+        playback().setPlaylist(std::forward<A>(args)...);
+    }
+    void next() const;
+    void previous() const;  // the item before within its first 3 s, else this one's start
+    void skipTo(int index) const;
+    // A live stream (no end, duration 0) and its window (DVR) the slider spans, ms.
+    bool isLive() const;
+    int64_t seekableStartMs() const;
+    int64_t seekableEndMs() const;
+    // The media's own tracks: audio languages, video variants, subtitles (whose text showing now
+    // is cues, drawn by the surface).
+    std::vector<MediaTrack> tracks() const;
+    std::vector<std::string> cues() const;
+    void selectTrack(const MediaTrack& track) const;
+    void clearTrackSelection(TrackType type) const;
     // The media to play: a path, a file:// or http(s) URL (or any the player reads); a file the
     // file dialogs gave; one of the app's assets (a relative path: next to the program, Android's
     // assets/).
     void openUri(std::string uri, InitialPlayerState initializeplayerState = InitialPlayerState::PLAY) const;
+    // (headers sent with its every request: Authorization, Cookie, User-Agent, ...)
+    void openUri(std::string uri, std::map<std::string, std::string> headers, InitialPlayerState initializeplayerState = InitialPlayerState::PLAY) const;
     void openFile(const PlatformFile& file, InitialPlayerState initializeplayerState = InitialPlayerState::PLAY) const;
     void openAsset(std::string fileName, InitialPlayerState initializeplayerState = InitialPlayerState::PLAY) const;
     // openUri(uri, initializeplayerState = InitialPlayerState.PAUSE), and the others so
     template <class... A>
         requires(detail::anyNamedArgument<A...>)
     void openUri(A&&... args) const {
-        open<detail::names::Uri>([this](auto&& uri, InitialPlayerState s) { openUri(std::string(uri), s); }, args...);
+        playback().openUri(std::forward<A>(args)...);
     }
     template <class... A>
         requires(detail::anyNamedArgument<A...>)
@@ -428,62 +370,6 @@ inline constexpr Composable<detail::VideoPlayerSurfaceImpl> VideoPlayerSurface;
 // ---- The platforms' players ----
 
 namespace detail {
-// A media player (one a platform has): it opens what it is told, plays its sound, gives its frames
-// (RGBA rows, opaque) and says how playback goes. Made on the UI thread; it calls back there
-// (through `post`).
-struct VideoEngine {
-    struct Info {  // what is known of the media once it is open, and as more is found out
-        int width = 0, height = 0;  // the picture's, px (0: none yet, or sound only)
-        double duration = 0;        // s (0: not known, a live stream)
-        float frameRate = 0;
-        std::optional<std::string> title, mimeType;
-        int64_t bitrate = 0;
-        int audioChannels = 0, audioSampleRate = 0;
-    };
-    // How the state was made (rememberVideoPlayerState's): the sound with other apps', the cache.
-    struct Options {
-        AudioMode audioMode;
-        CacheConfig cacheConfig;
-    };
-    struct Events {
-        std::function<void()> frame;           // a new frame (read it with lastFrame)
-        std::function<void(Info)> info;        // opened (ready to play), or more known of it
-        std::function<void(bool)> buffering;   // the network holds it up / it goes on
-        std::function<void()> seeked;          // a seek done (its frame shown)
-        std::function<void()> ended;           // played to the end
-        std::function<void(VideoPlayerError)> error;
-        std::function<void()> tick;            // time going on while it plays (some ten times a second)
-        // It stopped or went on by itself: another app took the sound, the headphones came out,
-        // the screen was locked (and unlocked).
-        std::function<void(bool)> playing;
-    };
-    virtual ~VideoEngine() = default;
-    // Opens a media (a URI: file://, http(s)://, ...; an asset: its relative path), paused on its
-    // first frame; Events::info says when it is ready, Events::error when it can't be.
-    virtual void open(const std::string& uri) = 0;
-    virtual void openAsset(const std::string& fileName) = 0;
-    virtual void play() = 0;
-    virtual void pause() = 0;
-    virtual void close() = 0;  // stops and lets the media go
-    virtual void seek(double seconds) = 0;
-    virtual void setVolume(float volume) = 0;  // 0..1
-    virtual void setRate(float rate) = 0;      // the speed, the sound's pitch kept
-    virtual double position() = 0;             // s
-    // The frames' largest size, px: the picture scaled down to it (aspect kept) before it is
-    // handed over (0: as it is).
-    virtual void setOutputSize(int width, int height) { (void)width, (void)height; }
-    // The latest frame: RGBA rows of width * 4 bytes; false when there is none yet.
-    virtual bool lastFrame(std::vector<uint8_t>& rgba, int& width, int& height) = 0;
-    virtual void clearCache() {}  // what CacheConfig kept on disk
-};
-// The platform's player maker (set by the platform layer as it starts: Linux's GStreamer when built
-// with it; a test's own): none set, a surface says video can't be played. `post` runs a call on the
-// UI thread (the player's events go through it).
-using VideoEngineFactory = std::function<std::unique_ptr<VideoEngine>(VideoEngine::Options options, VideoEngine::Events events,
-                                                                      std::function<void(std::function<void()>)> post)>;
-void setVideoEngineFactory(VideoEngineFactory factory);
-std::unique_ptr<VideoEngine> makeVideoEngine(VideoEngine::Options options, VideoEngine::Events events,
-                                             std::function<void(std::function<void()>)> post);
 // The platform's picture-in-picture (set by the platform layer as it starts: Android's), none set
 // where there is none: whether it has one, and the app's window into it, shaped as the picture
 // (width / height); false if it can't now. `autoEnter`: the window going in by itself as the user
@@ -506,42 +392,5 @@ void setFileReader(std::function<std::vector<uint8_t>(const std::string& path)> 
 std::string formatTime(double seconds);
 int64_t toTimeMs(const std::string& text);
 } // namespace detail
-
-template <class... A>
-    requires(sizeof...(A) > 0 && detail::anyNamedArgument<A...>)
-VideoMetadata::VideoMetadata(A&&... args) : VideoMetadata() {
-    namespace n = detail::names;
-    using P = detail::Params<n::Title, n::Duration, n::Width, n::Height, n::Bitrate, n::FrameRate, n::MimeType, n::AudioChannels,
-                             n::AudioSampleRate>;
-    static_assert(P::check<A...>());
-    if constexpr (P::template given<n::Title, A...>()) setTitle(P::template arg<n::Title>(args...));
-    if constexpr (P::template given<n::Duration, A...>()) setDuration(P::template arg<n::Duration>(args...));
-    if constexpr (P::template given<n::Width, A...>()) setWidth(P::template arg<n::Width>(args...));
-    if constexpr (P::template given<n::Height, A...>()) setHeight(P::template arg<n::Height>(args...));
-    if constexpr (P::template given<n::Bitrate, A...>()) setBitrate(P::template arg<n::Bitrate>(args...));
-    if constexpr (P::template given<n::FrameRate, A...>()) setFrameRate(P::template arg<n::FrameRate>(args...));
-    if constexpr (P::template given<n::MimeType, A...>()) setMimeType(P::template arg<n::MimeType>(args...));
-    if constexpr (P::template given<n::AudioChannels, A...>()) setAudioChannels(P::template arg<n::AudioChannels>(args...));
-    if constexpr (P::template given<n::AudioSampleRate, A...>()) setAudioSampleRate(P::template arg<n::AudioSampleRate>(args...));
-}
-template <class... A>
-    requires(sizeof...(A) > 0 && detail::anyNamedArgument<A...>)
-VideoMetadata VideoMetadata::copy(A&&... args) const {
-    VideoMetadata other = copy();
-    VideoMetadata given(std::forward<A>(args)...);
-    namespace n = detail::names;
-    using P = detail::Params<n::Title, n::Duration, n::Width, n::Height, n::Bitrate, n::FrameRate, n::MimeType, n::AudioChannels,
-                             n::AudioSampleRate>;
-    if constexpr (P::template given<n::Title, A...>()) other.setTitle(given.title());
-    if constexpr (P::template given<n::Duration, A...>()) other.setDuration(given.duration());
-    if constexpr (P::template given<n::Width, A...>()) other.setWidth(given.width());
-    if constexpr (P::template given<n::Height, A...>()) other.setHeight(given.height());
-    if constexpr (P::template given<n::Bitrate, A...>()) other.setBitrate(given.bitrate());
-    if constexpr (P::template given<n::FrameRate, A...>()) other.setFrameRate(given.frameRate());
-    if constexpr (P::template given<n::MimeType, A...>()) other.setMimeType(given.mimeType());
-    if constexpr (P::template given<n::AudioChannels, A...>()) other.setAudioChannels(given.audioChannels());
-    if constexpr (P::template given<n::AudioSampleRate, A...>()) other.setAudioSampleRate(given.audioSampleRate());
-    return other;
-}
 
 } // namespace kompoz

@@ -511,7 +511,7 @@ Gidip geri gelen bir WebView (bir sekme, geri yığınındaki bir ekran) sayfas�
 
 ### Video
 
-Compose'da video oynatıcı yok; Kompoz'da kdroidFilter'ın ComposeMediaPlayer'ı, Compose Multiplatform uygulamalarının kullandığı var. Bir durum medyayı oynatır ve oynatmanın nasıl gittiğini söyler, bir yüzey resmi üstünde sizin denetimlerinizle gösterir:
+Compose'da video oynatıcı yok; Kompoz'da Nucleus'unki var (`nucleus.media-player`; Compose Multiplatform uygulamalarının kullandığı kdroidFilter'ın ComposeMediaPlayer'ı buna dönüştü). Bir durum medyayı oynatır ve oynatmanın nasıl gittiğini söyler, bir yüzey resmi üstünde sizin denetimlerinizle gösterir:
 
 ```kotlin
 @Kompozable
@@ -539,6 +539,21 @@ fun Player() {
 ```
 
 `openUri` bir yol ya da adres alır (`file://`, `http(s)://` ve platformun oynatıcısının okuduğu başka ne varsa), `openFile` [dosya pencerelerinin](resources.md#dosyalar) verdiği bir dosyayı, `openAsset` varlıklarınızdan birini; `InitialPlayerState.PAUSE` onu ilk karesinde duraklatılmış açar. Durumda `hasMedia`, `isPlaying`, `isLoading` (açılırken, sarılırken ya da ağı beklerken), saniye olarak `currentTime` ve `duration`, `positionText` ve `durationText` ("01:05", bir saati geçince "1:02:03"), `aspectRatio`, `metadata` (boyut, süre, kare hızı, bit hızı, kabın türü, başlık, sesin kanalları ve örnekleme hızı; oynatıcı öğrendikçe doldurulur) ve `error` (`CodecError`, `NetworkError`, `SourceError` ya da `UnknownError`, her biri `message`'ıyla; `clearError()`) vardır. `play`, `pause`, `stop`, `restart`, `seekTo(0..1000)`; `volume` (0'dan 1'e), `playbackSpeed` (0.25'ten 2'ye, sesin perdesi korunur) ve `loop` özellik olarak ayarlanır, `onPlaybackEnded` ve `onRestart` dinlenir. Sürgünün konumu `sliderPos`'tur, 0'dan 1000'e: `seekStart` onu bir parmak sürüklerken taşır (`userDragging`, oynatıcının konumu onu geri almaz), `seekFinished` oraya sarar. `rememberVideoPlayerState` oynatıcıyı kompozisyondan çıkarken bırakır; `createVideoPlayerState` ile yapılanı `dispose()` bırakır. `PreviewableVideoPlayerState(isPlaying = false, …)` yalnızca kendisine verileni söyler; denetimlerinizin önizlemeleri ve testleri için.
+
+Bir çalma listesi öğelerini birbiri ardına oynatır; sıradaki, bu bitmeden birkaç saniye önce açılır ve oynatma ara vermeden sürer:
+
+```kotlin
+playerState.setPlaylist(listOf(
+    MediaItem(uri = "https://example.com/bir.mp4", title = "Bir"),
+    MediaItem(uri = "https://example.com/iki.mp4", title = "İki", headers = mapOf("Authorization" to "Bearer …")),
+))
+```
+
+`setPlaylist` bir `startIndex` ve `initializeplayerState` de alır. `next()` ve `skipTo(index)` listede ilerler; `previous()` bir öğenin ilk 3 saniyesinde öncekine, sonrasında bunun başına gider; `playlist` ve `currentIndex` nerede olduğunu söyler, `onItemChanged` ilerleyişini dinler. `repeatMode` `RepeatMode.OFF` (varsayılan: sonuncudan sonra durur), `ONE` (aynı öğe yeniden; `loop = true`'nun ayarladığı) ya da `ALL`'dır (sonuncudan sonra ilki); `shuffle = true` onları kendi sırasıyla oynatır. Bir `MediaItem`'ın `headers`'ı ve `openUri(uri, headers = …)`'ninki HTTP üzerinden her istekle gönderilir, `User-Agent` da; `artist` ve `artworkUri` öğeyi tanımlar.
+
+`tracks` medyanın ses, resim ve altyazı parçalarını sıralar; her biri bir `MediaTrack`'tir (`id`, `type`: `TrackType.AUDIO`, `VIDEO` ya da `TEXT`, `label`, `language`, resmin `width` ve `height`'ı, `bitrate` ve seçili olup olmadığı: `selected`). `selectTrack(track)` birini seçer; `clearTrackSelection(TrackType.TEXT)` medyanın altyazılarını kapatır, diğer ikisi içinse seçimi oynatıcıya geri bırakır. Medyanın kendi bir parçasının altyazıları resmin üstüne altyazı dosyalarınınki gibi çizilir, metinleri `cues`'dadır.
+
+`seekMode` bir sarmanın nereye düşeceğini söyler: `SeekMode.EXACT` (varsayılan) tam o âna, `CLOSEST_SYNC` en yakın anahtar kareye; ileri geri gezinmek için daha hızlıdır. `seekToMillis` bir zamana sarar. Canlı bir yayında `isLive` vardır, `duration` yoktur; içinde sarılabileceği pencere `seekableStartMs`'ten `seekableEndMs`'e kadardır, `seekTo` ve sürgü de o pencerede gezinir. `stats` (`renderedFrames`, `droppedFrames`, `bufferedAheadMs`) medya açıldığından beri oynatmanın nasıl gittiğini söyler; gözlenmez, sorulunca okunur. Durumun `playback`'i, bir `MediaPlaybackState`, hepsini oynatır ve geri kalanı ondadır: `hasNext`, `positionMs` ve `durationMs`, `videoWidth` ve `videoHeight`, `preservesPitch` (`false` hızın perdeyi de değiştirmesine izin verir), her hatayı geldikçe dinleyen `onError`. `createMediaPlaybackState()` yüzeysiz bir tane yapar (`audioOnly = true`: oynattığı her şeyin yalnızca sesi), `dispose()` ile bırakılır.
 
 `contentScale` resmin yüzeye nasıl sığacağını söyler (varsayılan `Fit`, `Crop`, `FillWidth`, `FillHeight`, `FillBounds`, `None`); kareler çizilmeden önce yüzeyin boyutuna küçültülür. `toggleFullscreen()` (ya da `isFullscreen = true`) resmi ve üstündekileri masaüstlerinde ekranı dolduran kendi penceresinde gösterir (telefonlarda ve web'de uygulamayı dolduran bir iletişim kutusunda); Escape ya da pencereyi kapatmak bunu bitirir.
 

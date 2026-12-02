@@ -1066,6 +1066,12 @@ struct AudioSampleRate {};
 struct Uri {};
 struct File {};
 struct InitializeplayerState {};
+struct Artist {};
+struct ArtworkUri {};
+struct Headers {};
+struct StartIndex {};
+struct AudioOnly {};
+struct Language {};
 } // namespace detail::names
 inline namespace args {
 inline constexpr Param<detail::names::Modifier> modifier;
@@ -1857,6 +1863,12 @@ inline constexpr Param<detail::names::AudioSampleRate> audioSampleRate;
 inline constexpr Param<detail::names::Uri> uri;
 inline constexpr Param<detail::names::File> file;
 inline constexpr Param<detail::names::InitializeplayerState> initializeplayerState;
+inline constexpr Param<detail::names::Artist> artist;
+inline constexpr Param<detail::names::ArtworkUri> artworkUri;
+inline constexpr Param<detail::names::Headers> headers;
+inline constexpr Param<detail::names::StartIndex> startIndex;
+inline constexpr Param<detail::names::AudioOnly> audioOnly;
+inline constexpr Param<detail::names::Language> language;
 } // namespace arg
 
 // KompozitionLocalProvider(LocalX provides x, content = content), with one to three values or a
