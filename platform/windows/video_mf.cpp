@@ -180,6 +180,7 @@ public:
             if (!engine_) return;
             playing_ = true;
             engine_->Play();
+            engine_->SetPlaybackRate(double(rate_));
         });
     }
     void pause() override {
@@ -212,7 +213,10 @@ public:
     }
     void setRate(float rate) override {
         command([this, rate] {
-            if (engine_) engine_->SetPlaybackRate(double(rate));
+            rate_ = rate;
+            if (!engine_) return;
+            engine_->SetDefaultPlaybackRate(double(rate));  // (what playing goes back to, as a <video>'s)
+            engine_->SetPlaybackRate(double(rate));
         });
     }
     double position() override { return position_.load(); }
@@ -259,7 +263,9 @@ private:
             position_ = engine_->GetCurrentTime();
             // A new picture (playing, or a seek's while paused), or the last one again at a new size.
             LONGLONG pts = 0;
-            if (engine_->OnVideoStreamTick(&pts) == S_OK || newSize_.exchange(false)) transfer();
+            bool fresh = engine_->OnVideoStreamTick(&pts) == S_OK;
+            hasFrame_ |= fresh;
+            if (fresh || (newSize_.exchange(false) && hasFrame_)) transfer();  // (none before the decoder gives one)
             // Ten times a second while it plays: the slider and the times move without frames too, a song's.
             auto time = std::chrono::steady_clock::now();
             if (playing_ && !buffering_ && time - lastTick >= std::chrono::milliseconds(100) && !shared_->tickPosted.exchange(true)) {
@@ -309,7 +315,7 @@ private:
         opening_ = true;
         loaded_ = true;
         seeking_ = playing_ = buffering_ = false;
-        failed_ = false;
+        failed_ = hasFrame_ = false;
         position_ = 0;
         std::wstring url = urlOf(uri);
         BSTR source = SysAllocString(url.c_str());
@@ -522,6 +528,8 @@ private:
     Notify* notify_ = nullptr;
     std::string uri_;
     bool loaded_ = false, opening_ = false, seeking_ = false, playing_ = false, buffering_ = false, failed_ = false;
+    bool hasFrame_ = false;  // (the decoder has given a picture since it was opened)
+    float rate_ = 1;
 };
 
 } // namespace
