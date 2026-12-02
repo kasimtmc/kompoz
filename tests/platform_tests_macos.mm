@@ -4,6 +4,9 @@
 // bridge's message, the console's, a navigation the interceptor stops, the saved state, cookies set,
 // read and removed, and its view gone with it.
 
+#include "test_http_server.hpp"
+#include "test_session_listener.hpp"
+
 #include "../platform/macos/video_av.hpp"
 #include "../platform/macos/webview_wk.hpp"
 #include "kompoz/videoplayer.hpp"
@@ -167,81 +170,135 @@ void webViewShowsPages() {
     [window close];
 }
 
-// The video player's engine on AVFoundation: a little H.264 and AAC movie (tests/data/red.mp4:
+// The media player's engine on AVFoundation: a little H.264 and AAC movie (tests/data/red.mp4:
 // red, 64x48, 24 fps, two seconds, stereo at 44.1 kHz) opened (what is known of it, its first frame
-// red), scaled, sought, played to its end at twice the speed; a file that isn't media, and one that
-// isn't there, said so.
+// red), scaled, sought (exactly, and to a key frame), looped by the player, played to its end at
+// twice the speed with the pitch shifted; over HTTP with request headers (through the proxy);
+// tests/data/tracks.mp4's two sound tracks and subtitles listed and chosen, the subtitles' text
+// told; a file that isn't media, and one that isn't there, said so.
 void videoIsPlayedByAVFoundation() {
     std::printf("video played by AVFoundation\n");
     namespace fs = std::filesystem;
     video_av::init();
-    auto post = [&](std::function<void()> f) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            f();
-        });
-    };
-    auto until = [&](const std::function<bool()>& done, double seconds) { return pump(int(seconds * 1000), done); };
-    std::optional<detail::VideoEngine::Info> info;
-    std::optional<VideoPlayerError> error;
-    int frames = 0, seeked = 0, ended = 0;
-    detail::VideoEngine::Events events{
-        .frame = [&] { ++frames; },
-        .info = [&](detail::VideoEngine::Info i) { info = i; },
-        .seeked = [&] { ++seeked; },
-        .ended = [&] { ++ended; },
-        .error = [&](VideoPlayerError e) { error = e; },
-    };
-    std::unique_ptr<detail::VideoEngine> engine = detail::makeVideoEngine({}, events, post);
+    std::unique_ptr<detail::PlaybackEngine> engine = detail::makePlaybackEngine({});
     CHECK(engine != nullptr);
     if (!engine) return;
+    // (the session's events come on the main thread: waited for with the app's events)
+    auto until = [&](SessionHeard& heard, const std::function<bool()>& done, double seconds) {
+        return pump(int(seconds * 1000), [&] {
+            std::lock_guard l(heard.lock);
+            return done();
+        });
+    };
+    auto heard = std::make_shared<SessionHeard>();
+    std::unique_ptr<detail::PlaybackSession> session = engine->open(KOMPOZ_TEST_DATA "red.mp4", heard, {});
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;
     // Opened: paused on its first frame, what it is told.
-    engine->open(KOMPOZ_TEST_DATA "red.mp4");
-    CHECK(until([&] { return info && frames > 0; }, 10));
-    if (info) {
-        std::printf("  %dx%d, %.2f s, %.1f fps, %d channels at %d Hz, %s\n", info->width, info->height, info->duration, info->frameRate,
-                    info->audioChannels, info->audioSampleRate, info->mimeType.value_or("?").c_str());
-        CHECK(info->width == 64 && info->height == 48 && std::abs(info->duration - 2.0) < 0.1);
-        CHECK(std::abs(info->frameRate - 24) < 0.01f && info->audioChannels == 2 && info->audioSampleRate == 44100);
+    CHECK(until(*heard, [&] { return heard->info && heard->frames > 0; }, 10));
+    if (heard->info) {
+        const detail::MediaInfo& i = *heard->info;
+        std::printf("  %dx%d, %lld ms, %.1f fps, %d channels at %d Hz, %s\n", i.width, i.height, (long long)i.durationMs, i.frameRate.value_or(0),
+                    i.audioChannels.value_or(0), i.audioSampleRate.value_or(0), i.mimeType.value_or("?").c_str());
+        CHECK(i.width == 64 && i.height == 48 && std::abs(i.durationMs - 2000) < 100 && i.hasAudio);
+        CHECK(i.frameRate && std::abs(*i.frameRate - 24) < 0.01f && i.audioChannels == 2 && i.audioSampleRate == 44100);
     }
-    CHECK(engine->lastFrame(rgba, w, h) && w == 64 && h == 48 && rgba.size() == 64u * 48 * 4);
+    CHECK(session->lastFrame(rgba, w, h) && w == 64 && h == 48 && rgba.size() == 64u * 48 * 4);
     if (rgba.size() >= 4) CHECK(rgba[0] > 200 && rgba[1] < 60 && rgba[2] < 60 && rgba[3] == 255);  // (red, opaque)
-    // Scaled down for a smaller surface, played: its frames that size.
-    engine->setOutputSize(32, 24);
-    engine->play();
-    CHECK(until([&] { return engine->lastFrame(rgba, w, h) && w == 32 && h == 24; }, 3));
-    // Sought: there once it says so.
-    engine->pause();
-    engine->seek(1.0);
-    CHECK(until([&] { return seeked > 0; }, 5));
-    CHECK(std::abs(engine->position() - 1.0) < 0.1);
-    // From the start at twice the speed: at its end in about a second.
-    engine->seek(0);
-    CHECK(until([&] { return seeked > 1; }, 5));
-    engine->setRate(2);
+    // Scaled down for a smaller surface, played: its frames that size, counted.
+    session->setOutputSize(32, 24);
+    session->play();
+    CHECK(until(*heard, [&] { return session->lastFrame(rgba, w, h) && w == 32 && h == 24; }, 3));
+    // Sought exactly while paused: there once it says so, the frame shown that one's.
+    session->pause();
+    session->seekTo(1000);
+    CHECK(until(*heard, [&] { return heard->seeks > 0; }, 5));
+    CHECK(std::abs(session->positionMs() - 1000) < 50 && heard->landed == 1000);
+    CHECK(until(*heard, [&] { auto at = session->displayedFrameMs(); return at && std::abs(*at - 1000) <= 42; }, 2));
+    CHECK(session->stats().renderedFrames > 0);
+    // To the nearest key frame (red.mp4's: one a second): 1.3 s lands on 1 s.
+    session->setSeekMode(SeekMode::CLOSEST_SYNC);
+    session->seekTo(1300);
+    CHECK(until(*heard, [&] { return heard->seeks > 1; }, 5));
+    std::printf("  a key frame seek to 1300 landed on %lld\n", (long long)heard->landed);
+    CHECK(session->seeksToKeyFrames() && heard->landed % 1000 == 0);
+    session->setSeekMode(SeekMode::EXACT);
+    // Looped by the player: from near its end around to the start, said as a loop, not an end.
+    session->setLooping(true);
+    session->seekTo(1800);
+    CHECK(until(*heard, [&] { return heard->seeks > 2; }, 5));
+    session->play();
+    CHECK(until(*heard, [&] { return heard->loops > 0; }, 5));
+    CHECK(heard->ends == 0);
+    session->pause();
+    session->setLooping(false);
+    // From the start at twice the speed, the pitch shifted with it: at its end in about a second.
+    int seeks = heard->seeks;
+    session->seekTo(0);
+    CHECK(until(*heard, [&] { return heard->seeks > seeks; }, 5));
+    session->setPreservesPitch(false);
+    session->setRate(2);
     auto start = std::chrono::steady_clock::now();
-    engine->play();
-    CHECK(until([&] { return ended > 0; }, 5));
+    session->play();
+    CHECK(until(*heard, [&] { return heard->ends > 0; }, 5));
     double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("  at its end in %.2f s at twice the speed\n", took);
     CHECK(took < 1.6);
-    CHECK(!error);
-    // Not media: the coding's error; not there: the source's.
+    CHECK(!heard->error);
+    session->release();
+    // Over HTTP with request headers: through the proxy, the server given them.
+    {
+        std::ifstream in(KOMPOZ_TEST_DATA "red.mp4", std::ios::binary);
+        TestHttpServer server(std::string(std::istreambuf_iterator<char>(in), {}));
+        auto overHttp = std::make_shared<SessionHeard>();
+        session = engine->open(server.url("/movies/red.mp4"), overHttp, {{"Authorization", "Bearer k"}});
+        CHECK(until(*overHttp, [&] { return overHttp->info && overHttp->frames > 0; }, 10));
+        CHECK(server.header("authorization") == "Bearer k" && !overHttp->error);
+        if (overHttp->error) std::printf("  over HTTP: %s\n", overHttp->error->second.c_str());
+        session->release();
+    }
+    // Tracks: two sound tracks (the first playing), subtitles off until chosen, their text told.
+    auto tracksHeard = std::make_shared<SessionHeard>();
+    session = engine->open(KOMPOZ_TEST_DATA "tracks.mp4", tracksHeard, {});
+    auto of = [&](TrackType type) {
+        std::vector<MediaTrack> out;
+        for (const MediaTrack& t : tracksHeard->tracks)
+            if (t.type == type) out.push_back(t);
+        return out;
+    };
+    CHECK(until(*tracksHeard, [&] { return tracksHeard->info && of(TrackType::AUDIO).size() == 2 && of(TrackType::TEXT).size() == 1; }, 10));
+    for (const MediaTrack& t : tracksHeard->tracks)
+        std::printf("  track %s %s %s%s\n", t.id.c_str(), t.label.value_or("").c_str(), t.language.value_or("").c_str(), t.selected ? " (selected)" : "");
+    std::vector<MediaTrack> audio = of(TrackType::AUDIO), subtitles = of(TrackType::TEXT);
+    if (audio.size() == 2 && subtitles.size() == 1) {
+        CHECK(audio[0].selected && !audio[1].selected && !subtitles[0].selected);
+        session->selectTrack(audio[1].id);
+        session->selectTrack(subtitles[0].id);
+        CHECK(until(*tracksHeard, [&] { auto a = of(TrackType::AUDIO), t = of(TrackType::TEXT); return a.size() == 2 && a[1].selected && t.size() == 1 && t[0].selected; }, 5));
+        session->play();
+        CHECK(until(*tracksHeard, [&] { return tracksHeard->cues == std::vector<std::string>{"Merhaba"}; }, 5));
+        CHECK(until(*tracksHeard, [&] { return tracksHeard->cues.empty(); }, 5));
+        session->clearTrackSelection(TrackType::TEXT);
+        session->clearTrackSelection(TrackType::AUDIO);
+        CHECK(until(*tracksHeard, [&] { auto a = of(TrackType::AUDIO), t = of(TrackType::TEXT); return a.size() == 2 && a[0].selected && t.size() == 1 && !t[0].selected; }, 5));
+    }
+    session->release();
+    // Not media: the source's error (not recognised); not there: the source's too.
     fs::path dir = fs::temp_directory_path() / ("kompoz-video-" + std::to_string(getpid()));
     fs::create_directories(dir);
     fs::path text = dir / "notes.txt";
     std::ofstream(text) << "not a video at all, just some words";
-    engine->open(text.string());
-    CHECK(until([&] { return error.has_value(); }, 5));
-    CHECK(error && std::holds_alternative<VideoPlayerError::CodecError>(error->kompoz_value));
-    if (error) std::printf("  not media: %s\n", error->message().c_str());
-    error.reset();
-    engine->open((dir / "missing.mp4").string());
-    CHECK(until([&] { return error.has_value(); }, 5));
-    CHECK(error && std::holds_alternative<VideoPlayerError::SourceError>(error->kompoz_value));
-    if (error) std::printf("  not there: %s\n", error->message().c_str());
-    engine.reset();
+    auto notMedia = std::make_shared<SessionHeard>();
+    session = engine->open(text.string(), notMedia, {});
+    CHECK(until(*notMedia, [&] { return notMedia->error.has_value(); }, 5));
+    CHECK(notMedia->error && notMedia->error->first == detail::SessionErrorKind::Source);
+    if (notMedia->error) std::printf("  not media: %s\n", notMedia->error->second.c_str());
+    session->release();
+    auto missing = std::make_shared<SessionHeard>();
+    session = engine->open((dir / "missing.mp4").string(), missing, {});
+    CHECK(until(*missing, [&] { return missing->error.has_value(); }, 5));
+    CHECK(missing->error && missing->error->first == detail::SessionErrorKind::Source);
+    session.reset();
     fs::remove_all(dir);
 }
 

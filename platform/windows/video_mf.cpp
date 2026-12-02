@@ -1,12 +1,15 @@
-// The video player's engine on Windows (videoplayer.hpp): Media Foundation's Media Engine (the one
-// behind the browsers' <video>), in frame-server mode: it opens, decodes and plays the sound itself
-// (the pitch kept at other speeds), and each new picture is transferred into a WIC bitmap the
-// surface's size and handed over as RGBA. The engine lives on a thread of its own (COM's
-// multithreaded apartment): the UI thread's calls and Media Foundation's events are queued to it,
-// and it tells the UI thread what happened (VideoEngine::Events, through `post`).
+// The video player's engine on Windows (media_playback.hpp's PlaybackEngine, as Nucleus's
+// WindowsPlaybackEngine): a session per source, each Media Foundation's Media Engine (the one behind
+// the browsers' <video>) in frame-server mode: it opens, decodes and plays the sound itself (the
+// pitch kept at other speeds), loops by itself, and each new picture is transferred into a WIC
+// bitmap the surface's size and handed over as RGBA. A session's engine lives on a thread of its own
+// (COM's multithreaded apartment): the UI thread's calls and Media Foundation's events are queued
+// to it, and it says what happened (the session's listener, from that thread). Request headers go
+// through the loopback proxy (header_proxy.hpp): the Media Engine sends none of an app's.
 
 #include "video_mf.hpp"
 
+#include "../common/header_proxy.hpp"
 #include "../common/system.hpp"
 
 #include <kompoz/videoplayer.hpp>
@@ -28,6 +31,8 @@
 #include <deque>
 #include <functional>
 #include <future>
+#include <map>
+#include <optional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -38,7 +43,6 @@ namespace kompoz::video_mf {
 namespace {
 
 using Microsoft::WRL::ComPtr;
-using detail::VideoEngine;
 
 // The presentation's MIME type and video bitrate (mfidl.h's MF_PD_MIME_TYPE and
 // MF_PD_VIDEO_ENCODING_BITRATE, which MinGW-w64's lacks).
@@ -71,10 +75,6 @@ std::string describe(HRESULT hr) {
     char code[16];
     std::snprintf(code, sizeof code, "0x%08lX", static_cast<unsigned long>(hr));
     return out.empty() ? std::string(code) : out + " (" + code + ")";
-}
-
-bool isNetwork(const std::string& uri) {
-    return uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0 || uri.rfind("rtsp://", 0) == 0;
 }
 
 // A local file's path (a path, or a file:// URL's); empty for any other source.
@@ -131,155 +131,228 @@ private:
     std::function<void(DWORD, DWORD_PTR, DWORD)> on_;
 };
 
-// What the engine's thread shares with the UI thread: the latest frame, and the events (told while
-// the engine is there: `alive`).
-struct Shared {
-    VideoEngine::Events events;
-    std::function<void(std::function<void()>)> post;
-    std::mutex frameLock;
-    std::vector<uint8_t> frame;
-    int frameWidth = 0, frameHeight = 0;
-    std::atomic<bool> framePosted{false}, tickPosted{false}, alive{true};
+// The presentation's and the streams' attributes MinGW-w64's mfidl.h lacks.
+const GUID kPresentationAudioBitrate = {0x6c990d35, 0xbb8e, 0x477a, {0x85, 0x98, 0x0d, 0x5d, 0x96, 0xfc, 0xd8, 0x8a}};
 
-    void tell(std::function<void(Shared&)> f, const std::shared_ptr<Shared>& self) {
-        std::weak_ptr<Shared> weak = self;
-        post([weak, f = std::move(f)] {
-            auto s = weak.lock();
-            if (s && s->alive) f(*s);
-        });
+using detail::MediaInfo;
+using detail::PlaybackSession;
+using detail::SessionErrorKind;
+using detail::SessionListener;
+
+// A seek the engine doesn't answer with SEEKED (some containers): over once it no longer seeks.
+constexpr auto kSeekSettle = std::chrono::milliseconds(250);
+// A paused seek is over once the frame at its target is shown; if none comes, it is issued again
+// (through another position: the same time again does nothing), a few times (Nucleus's).
+constexpr auto kFrameRetry = std::chrono::milliseconds(300);
+constexpr int kFrameRetries = 3;
+constexpr int64_t kFrameTolerance = 250, kDetour = 1000;
+
+std::string attributeString(IMFMediaEngineEx* ex, DWORD stream, REFGUID key) {
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    std::string out;
+    HRESULT hr = stream == MAXDWORD ? ex->GetPresentationAttribute(key, &v) : ex->GetStreamAttribute(stream, key, &v);
+    if (SUCCEEDED(hr) && v.vt == VT_LPWSTR && v.pwszVal) out = narrow(v.pwszVal);
+    PropVariantClear(&v);
+    return out;
+}
+uint64_t attributeNumber(IMFMediaEngineEx* ex, DWORD stream, REFGUID key) {
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    uint64_t out = 0;
+    HRESULT hr = stream == MAXDWORD ? ex->GetPresentationAttribute(key, &v) : ex->GetStreamAttribute(stream, key, &v);
+    if (SUCCEEDED(hr)) {
+        if (v.vt == VT_UI8) out = v.uhVal.QuadPart;
+        else if (v.vt == VT_UI4) out = v.ulVal;
     }
-};
+    PropVariantClear(&v);
+    return out;
+}
+bool isMajor(IMFMediaEngineEx* ex, DWORD stream, REFGUID major) {
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    bool out = SUCCEEDED(ex->GetStreamAttribute(stream, MF_MT_MAJOR_TYPE, &v)) && v.vt == VT_CLSID && v.puuid && *v.puuid == major;
+    PropVariantClear(&v);
+    return out;
+}
 
-class MfEngine final : public VideoEngine {
+// What kind of error it is (Nucleus's classify): not there, not readable or not recognised, and a
+// server's refusal, the source's; what is recognised but can't be decoded, the coding's; the
+// connection's, the network's.
+SessionErrorKind classify(MF_MEDIA_ENGINE_ERR code, HRESULT hr) {
+    switch (hr) {
+    case HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND):
+    case HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND):
+    case HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED):
+    case HRESULT_FROM_WIN32(ERROR_INVALID_NAME):
+    case MF_E_UNSUPPORTED_SCHEME:
+    case MF_E_UNSUPPORTED_BYTESTREAM_TYPE:
+    case MF_E_INVALID_FILE_FORMAT: return SessionErrorKind::Source;
+    case MF_E_TOPO_CODEC_NOT_FOUND:
+    case MF_E_UNSUPPORTED_FORMAT:
+    case MF_E_INVALIDMEDIATYPE:
+    case MF_E_TRANSFORM_NOT_POSSIBLE_FOR_CURRENT_MEDIATYPE_COMBINATION: return SessionErrorKind::Codec;
+    default: break;
+    }
+    if (hr == HRESULT(0xC00D0035)) return SessionErrorKind::Network;  // (NS_E_SERVER_NOT_FOUND: a host that refuses or doesn't answer)
+    if ((ULONG(hr) & 0xFFFF0000) == 0x80190000) return SessionErrorKind::Source;  // (HTTP_E_STATUS_*: the server answered)
+    if ((ULONG(hr) & 0xFFFF0000) == 0x80072000 || hr == MF_E_NET_TIMEOUT || hr == MF_E_NETWORK_RESOURCE_FAILURE)
+        return SessionErrorKind::Network;  // (WinINet's and WinHTTP's: the connection)
+    switch (code) {
+    case MF_MEDIA_ENGINE_ERR_NETWORK: return SessionErrorKind::Network;
+    case MF_MEDIA_ENGINE_ERR_DECODE: return SessionErrorKind::Codec;
+    case MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED: return SessionErrorKind::Source;
+    default: return SessionErrorKind::Unknown;
+    }
+}
+
+class MfSession final : public PlaybackSession {
 public:
-    MfEngine(Events events, std::function<void(std::function<void()>)> post) : shared_(std::make_shared<Shared>()) {
-        shared_->events = std::move(events);
-        shared_->post = std::move(post);
+    MfSession(const std::string& uri, std::shared_ptr<SessionListener> listener, const std::map<std::string, std::string>& headers, bool audioOnly)
+        : listener_(std::move(listener)), uri_(uri), audioOnly_(audioOnly) {
+        // A local file that isn't there: said before the engine sees it (it would say less).
+        if (std::wstring path = localPath(uri); !path.empty() && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            listener_->onError(SessionErrorKind::Source, "No such file: " + uri);
+            return;
+        }
+        std::string source = platform::proxiedUri(uri, headers);
         std::promise<bool> started;
         std::future<bool> ready = started.get_future();
-        thread_ = std::thread([this, &started] { run(started); });
-        ok_ = ready.get();
+        thread_ = std::thread([this, &started, source] { run(started, source); });
+        ready.get();
     }
-    ~MfEngine() override {
-        shared_->alive = false;
-        {
-            std::lock_guard lock(queueLock_);
-            stopping_ = true;
-        }
-        wake_.notify_one();
-        if (thread_.joinable()) thread_.join();
-    }
-    bool ok() const { return ok_; }
+    ~MfSession() override { release(); }
 
-    void open(const std::string& uri) override {
-        command([this, uri] { load(uri); });
-    }
-    void openAsset(const std::string& fileName) override { open(platform::programDirectory() + fileName); }
     void play() override {
         command([this] {
-            if (!engine_) return;
             playing_ = true;
+            frameWanted_ = -1;
             engine_->Play();
-            engine_->SetPlaybackRate(double(rate_));
+            engine_->SetPlaybackRate(double(rate_));  // (as the default rate: play went back to 1x)
         });
     }
     void pause() override {
         command([this] {
-            if (!engine_) return;
             playing_ = false;
             engine_->Pause();
         });
     }
-    void close() override {
-        command([this] { unload(); });
-        std::lock_guard lock(shared_->frameLock);
-        shared_->frame.clear();
-        shared_->frameWidth = shared_->frameHeight = 0;
-    }
-    void seek(double seconds) override {
-        command([this, seconds] {
-            if (!engine_ || !loaded_) return;
-            seeking_ = true;
-            if (FAILED(engine_->SetCurrentTime(std::max(0.0, seconds)))) {
-                seeking_ = false;
-                shared_->tell([](Shared& s) { if (s.events.seeked) s.events.seeked(); }, shared_);
-            }
+    void seekTo(int64_t positionMs) override {
+        position_ = positionMs;
+        command([this, positionMs] {
+            if (seekPending_) queuedSeek_ = positionMs;  // (issued once the one in flight lands: the engine drops one issued mid-seek)
+            else issueSeek(positionMs);
         });
     }
     void setVolume(float volume) override {
-        command([this, volume] {
-            if (engine_) engine_->SetVolume(double(volume));
-        });
+        command([this, volume] { engine_->SetVolume(double(volume)); });
     }
     void setRate(float rate) override {
         command([this, rate] {
             rate_ = rate;
-            if (!engine_) return;
             engine_->SetDefaultPlaybackRate(double(rate));  // (what playing goes back to, as a <video>'s)
             engine_->SetPlaybackRate(double(rate));
         });
     }
-    double position() override { return position_.load(); }
+    bool loopsNatively() const override { return true; }
+    void setLooping(bool looping) override {
+        command([this, looping] {
+            looping_ = looping;
+            engine_->SetLoop(looping);  // (it wraps by itself, without a gap)
+        });
+    }
+    // "a:<stream>": that sound stream. The picture's is the engine's; no text tracks are offered
+    // (IMFTimedText proved unreliable to Nucleus).
+    void selectTrack(const std::string& id) override {
+        if (id.size() < 3 || id.rfind("a:", 0) != 0) return;
+        DWORD chosen = DWORD(std::strtoul(id.c_str() + 2, nullptr, 10));
+        command([this, chosen] { selectAudio(chosen); });
+    }
+    void clearTrackSelection(TrackType type) override {
+        if (type == TrackType::AUDIO) command([this] { selectAudio(defaultAudio_); });
+    }
+    int64_t positionMs() override { return position_; }
+    std::optional<std::pair<int64_t, int64_t>> seekableMs() override {
+        int64_t a = seekableStart_, b = seekableEnd_;
+        if (a < 0 || b <= a) return std::nullopt;
+        return std::pair{a, b};
+    }
+    std::optional<int64_t> displayedFrameMs() override {
+        int64_t at = presented_;
+        return at >= 0 ? std::optional<int64_t>(at) : std::nullopt;
+    }
+    PlaybackStats stats() override { return {.renderedFrames = rendered_, .droppedFrames = dropped_, .bufferedAheadMs = bufferedAhead_}; }
     void setOutputSize(int width, int height) override {
         outWidth_ = width;
         outHeight_ = height;
         newSize_ = true;  // (the paused picture again, at the new size)
     }
     bool lastFrame(std::vector<uint8_t>& rgba, int& width, int& height) override {
-        std::lock_guard lock(shared_->frameLock);
-        if (shared_->frame.empty()) return false;
-        rgba = shared_->frame;
-        width = shared_->frameWidth, height = shared_->frameHeight;
+        std::lock_guard lock(frameLock_);
+        if (frame_.empty()) return false;
+        rgba = frame_;
+        width = frameWidth_, height = frameHeight_;
         return true;
+    }
+    void release() override {
+        {
+            std::lock_guard lock(queueLock_);
+            if (stopping_) return;
+            stopping_ = true;
+        }
+        wake_.notify_one();
+        if (thread_.joinable()) thread_.join();  // (nothing said once it is done)
     }
 
 private:
     void command(std::function<void()> f) {
         {
             std::lock_guard lock(queueLock_);
-            queue_.push_back(std::move(f));
+            if (stopping_) return;
+            queue_.push_back([this, f = std::move(f)] {
+                if (engine_) f();
+            });
         }
         wake_.notify_one();
     }
 
     // ---- The engine's thread ----
 
-    void run(std::promise<bool>& started) {
+    void run(std::promise<bool>& started, const std::string& source) {
         HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         bool mf = SUCCEEDED(MFStartup(MF_VERSION));
-        bool ok = mf && create();
+        std::string failure;
+        bool ok = mf && create(failure);
         started.set_value(ok);  // (`started` gone from here on)
-        auto lastTick = std::chrono::steady_clock::now();
+        if (!ok) {
+            listener_->onError(SessionErrorKind::Unknown, failure.empty() ? "Media Foundation didn't start" : failure);
+        } else {
+            std::wstring url = urlOf(source);
+            BSTR bstr = SysAllocString(url.c_str());
+            HRESULT hr = engine_->SetSource(bstr);  // (loading from there, as a <video>'s src)
+            SysFreeString(bstr);
+            if (FAILED(hr)) fail(SessionErrorKind::Source, "Can't open " + uri_ + ": " + describe(hr));
+        }
+        auto lastStats = std::chrono::steady_clock::now();
         while (true) {
             std::deque<std::function<void()>> now;
             {
                 std::unique_lock lock(queueLock_);
-                wake_.wait_for(lock, std::chrono::milliseconds(8), [&] { return !queue_.empty() || stopping_; });
+                wake_.wait_for(lock, std::chrono::milliseconds(4), [&] { return !queue_.empty() || stopping_; });
                 if (stopping_) break;
                 now.swap(queue_);
             }
             for (auto& f : now) f();
-            if (!engine_ || !loaded_) continue;
-            position_ = engine_->GetCurrentTime();
-            // A new picture (playing, or a seek's while paused), or the last one again at a new size.
-            LONGLONG pts = 0;
-            bool fresh = engine_->OnVideoStreamTick(&pts) == S_OK;
-            hasFrame_ |= fresh;
-            if (fresh || (newSize_.exchange(false) && hasFrame_)) transfer();  // (none before the decoder gives one)
-            // Ten times a second while it plays: the slider and the times move without frames too, a song's.
-            auto time = std::chrono::steady_clock::now();
-            if (playing_ && !buffering_ && time - lastTick >= std::chrono::milliseconds(100) && !shared_->tickPosted.exchange(true)) {
-                lastTick = time;
-                shared_->tell(
-                    [](Shared& s) {
-                        s.tickPosted = false;
-                        if (s.events.tick) s.events.tick();
-                    },
-                    shared_);
+            if (!engine_ || !ready_ || failed_) continue;
+            step();
+            if (auto t = std::chrono::steady_clock::now(); t - lastStats >= std::chrono::milliseconds(100)) {
+                lastStats = t;
+                updateStats();
             }
         }
         if (notify_) notify_->stop();
         if (engine_) engine_->Shutdown();
+        engineEx_.Reset();
         engine_.Reset();
         bitmap_.Reset();
         wic_.Reset();
@@ -288,76 +361,179 @@ private:
         if (SUCCEEDED(com)) CoUninitialize();
     }
 
-    bool create() {
+    bool create(std::string& failure) {
         ComPtr<IMFMediaEngineClassFactory> factory;
         if (FAILED(CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) {
-            platform::log("kompoz: video: no Media Foundation Media Engine here");
+            failure = "No Media Foundation Media Engine here";
             return false;
         }
-        notify_ = new Notify([this](DWORD event, DWORD_PTR p1, DWORD p2) { command([this, event, p1, p2] { onEvent(event, p1, p2); }); });
+        notify_ = new Notify([this](DWORD event, DWORD_PTR p1, DWORD p2) {
+            std::lock_guard lock(queueLock_);
+            if (stopping_) return;
+            queue_.push_back([this, event, p1, p2] { onEvent(event, p1, p2); });
+            wake_.notify_one();
+        });
         ComPtr<IMFAttributes> attributes;
         MFCreateAttributes(&attributes, 2);
         attributes->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, notify_);
         attributes->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, 87);  // (DXGI_FORMAT_B8G8R8A8_UNORM: frame-server mode)
-        HRESULT hr = factory->CreateInstance(0, attributes.Get(), &engine_);
+        // (an audio player: the sound's streams only, the picture never decoded)
+        HRESULT hr = factory->CreateInstance(audioOnly_ ? MF_MEDIA_ENGINE_AUDIOONLY : 0, attributes.Get(), &engine_);
         if (FAILED(hr)) {
-            platform::log("kompoz: video: the Media Engine didn't start: " + describe(hr));
+            failure = "The Media Engine didn't start: " + describe(hr);
             return false;
         }
         engine_.As(&engineEx_);
+        engine_->SetAutoPlay(FALSE);
+        engine_->SetLoop(FALSE);  // (setLooping's)
+        engine_->SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC);
         CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic_));
+        if (!wic_) failure = "No WIC imaging factory";
         return wic_ != nullptr;
     }
 
-    void load(const std::string& uri) {
-        if (!engine_) return;
-        uri_ = uri;
-        opening_ = true;
-        loaded_ = true;
-        seeking_ = playing_ = buffering_ = false;
-        failed_ = hasFrame_ = false;
-        position_ = 0;
-        std::wstring url = urlOf(uri);
-        BSTR source = SysAllocString(url.c_str());
-        engine_->Pause();  // (opened paused: the app plays it)
-        HRESULT hr = engine_->SetSource(source);  // (loading from there, as a <video>'s src)
-        SysFreeString(source);
-        if (FAILED(hr)) fail(VideoPlayerError::SourceError{"Can't open " + uri + ": " + describe(hr)});
-    }
-
-    void unload() {
-        if (!engine_ || !loaded_) return;
-        loaded_ = opening_ = seeking_ = playing_ = buffering_ = false;
-        engine_->Pause();
-        engine_->SetSource(nullptr);  // (what it was reading let go; the errors that follow aren't told)
-    }
-
-    void fail(VideoPlayerError error) {
-        opening_ = seeking_ = false;
-        if (failed_) return;  // (one error an opening: what follows from it isn't told)
+    void fail(SessionErrorKind kind, std::string message) {
+        if (failed_) return;  // (one error: what follows from it isn't said)
         failed_ = true;
-        platform::log("kompoz: video: " + error.message());
-        shared_->tell([error](Shared& s) { if (s.events.error) s.events.error(error); }, shared_);
+        platform::log("kompoz: video: " + message);
+        listener_->onError(kind, std::move(message));
+    }
+
+    void issueSeek(int64_t ms) {
+        seekPending_ = true;
+        seekIssuedAt_ = std::chrono::steady_clock::now();
+        if (!playing_ && !audioOnly_) {
+            if (frameWanted_ != ms) frameRetries_ = 0;
+            frameWanted_ = ms;
+            frameWantedSince_.reset();
+        }
+        if (engineEx_) engineEx_->SetCurrentTimeEx(double(ms) / 1000, MF_MEDIA_ENGINE_SEEK_MODE_NORMAL);
+        else engine_->SetCurrentTime(double(ms) / 1000);
+        position_ = ms;
+    }
+
+    void selectAudio(DWORD chosen) {
+        if (!engineEx_ || chosen == MAXDWORD) return;
+        DWORD streams = 0;
+        engineEx_->GetNumberOfStreams(&streams);
+        if (chosen >= streams || !isMajor(engineEx_.Get(), chosen, MFMediaType_Audio)) return;
+        for (DWORD i = 0; i < streams; ++i)
+            if (isMajor(engineEx_.Get(), i, MFMediaType_Audio)) engineEx_->SetStreamSelection(i, i == chosen);
+        engineEx_->ApplyStreamSelections();
+        reportTracks();
+    }
+
+    // Each turn of the loop while it is open: the seeks' bookkeeping, a live stream's window, the
+    // position, a new picture.
+    void step() {
+        auto now = std::chrono::steady_clock::now();
+        if (seekPending_ && !engine_->IsSeeking() && now - seekIssuedAt_ > kSeekSettle) {
+            seekPending_ = false;
+            if (queuedSeek_ < 0) listener_->onSeekCompleted(position_);
+        }
+        if (queuedSeek_ >= 0 && !seekPending_) {
+            int64_t queued = queuedSeek_;
+            queuedSeek_ = -1;
+            issueSeek(queued);
+        }
+        if (!std::isfinite(engine_->GetDuration())) {  // (a live stream: its seekable window, the DVR's)
+            ComPtr<IMFMediaTimeRange> range;
+            double a = 0, b = 0;
+            if (SUCCEEDED(engine_->GetSeekable(&range)) && range && range->GetLength() > 0 && SUCCEEDED(range->GetStart(0, &a)) &&
+                SUCCEEDED(range->GetEnd(range->GetLength() - 1, &b))) {
+                seekableStart_ = int64_t(a * 1000), seekableEnd_ = int64_t(b * 1000);
+            }
+        }
+        if (!seekPending_ && queuedSeek_ < 0) {
+            double t = engine_->GetCurrentTime();
+            if (std::isfinite(t)) position_ = int64_t(std::llround(t * 1000));
+        }
+        // A new picture (playing, or a seek's while paused), or the last one again at a new size.
+        LONGLONG pts = 0;
+        bool fresh = !audioOnly_ && engine_->OnVideoStreamTick(&pts) == S_OK;
+        bool shown = false;
+        if (fresh) {
+            hasFrame_ = true;
+            if ((shown = transfer())) {
+                ++rendered_;
+                if (pts >= 0) presented_ = (pts + 9999) / 10000;  // (100 ns units, rounded up: the frame containing it is this one)
+            }
+        } else if (newSize_.exchange(false) && hasFrame_) {
+            transfer();  // (none before the decoder gives one: the first was black)
+        }
+        if (frameWanted_ >= 0 && (playing_ || (shown && std::llabs(presented_ - frameWanted_) <= kFrameTolerance))) {
+            frameWanted_ = -1;
+        } else if (frameWanted_ >= 0 && !seekPending_ && queuedSeek_ < 0) {
+            if (!frameWantedSince_) {
+                frameWantedSince_ = now;
+            } else if (now - *frameWantedSince_ > kFrameRetry) {
+                if (frameRetries_++ < kFrameRetries) {
+                    int64_t detour = frameWanted_ >= kDetour ? 0 : frameWanted_ + kDetour;
+                    seekPending_ = true;
+                    seekIssuedAt_ = now;
+                    queuedSeek_ = frameWanted_;
+                    frameWantedSince_.reset();
+                    if (engineEx_) engineEx_->SetCurrentTimeEx(double(detour) / 1000, MF_MEDIA_ENGINE_SEEK_MODE_NORMAL);
+                    else engine_->SetCurrentTime(double(detour) / 1000);
+                } else {
+                    frameWanted_ = -1;
+                }
+            }
+        }
+    }
+
+    // The frames dropped, and how far the buffered range holding the position reaches past it.
+    void updateStats() {
+        if (engineEx_) {
+            PROPVARIANT v;
+            PropVariantInit(&v);
+            if (SUCCEEDED(engineEx_->GetStatistics(MF_MEDIA_ENGINE_STATISTIC_FRAMES_DROPPED, &v))) {
+                if (v.vt == VT_UI4) dropped_ = int64_t(v.ulVal);
+                else if (v.vt == VT_UI8) dropped_ = int64_t(v.uhVal.QuadPart);
+            }
+            PropVariantClear(&v);
+        }
+        double now = engine_->GetCurrentTime();
+        ComPtr<IMFMediaTimeRange> ranges;
+        int64_t ahead = 0;
+        if (std::isfinite(now) && SUCCEEDED(engine_->GetBuffered(&ranges)) && ranges) {
+            for (DWORD i = 0; i < ranges->GetLength(); ++i) {
+                double a = 0, b = 0;
+                if (SUCCEEDED(ranges->GetStart(i, &a)) && SUCCEEDED(ranges->GetEnd(i, &b)) && a <= now + 0.001 && now <= b) ahead = int64_t((b - now) * 1000);
+            }
+        }
+        bufferedAhead_ = ahead;
     }
 
     void onEvent(DWORD event, DWORD_PTR param1, DWORD param2) {
-        if (!loaded_) return;
+        if (failed_) return;
         switch (event) {
         case MF_MEDIA_ENGINE_EVENT_CANPLAY:
-            if (opening_) {  // opened: what is known of it
-                opening_ = false;
-                tellInfo();
+            if (!ready_) {  // opened: what is known of it, its tracks; its first picture shown
+                ready_ = true;
+                reportReady();
+                reportTracks();
+                newSize_ = true;
             }
             break;
-        case MF_MEDIA_ENGINE_EVENT_DURATIONCHANGE:
         case MF_MEDIA_ENGINE_EVENT_FORMATCHANGE:
-            if (!opening_) tellInfo();
+            if (ready_) {
+                auto [w, h] = shownSize();
+                if (w != lastWidth_ || h != lastHeight_) {
+                    lastWidth_ = w, lastHeight_ = h;
+                    listener_->onVideoSize(w, h);
+                    reportTracks();
+                }
+            }
+            break;
+        case MF_MEDIA_ENGINE_EVENT_TRACKSCHANGE:
+            if (ready_) reportTracks();
             break;
         case MF_MEDIA_ENGINE_EVENT_WAITING:
         case MF_MEDIA_ENGINE_EVENT_BUFFERINGSTARTED:
-            if (!opening_ && !seeking_ && !buffering_) {
+            if (ready_ && !seekPending_ && !buffering_) {
                 buffering_ = true;
-                shared_->tell([](Shared& s) { if (s.events.buffering) s.events.buffering(true); }, shared_);
+                listener_->onBuffering(true);
             }
             break;
         case MF_MEDIA_ENGINE_EVENT_PLAYING:
@@ -365,89 +541,93 @@ private:
         case MF_MEDIA_ENGINE_EVENT_CANPLAYTHROUGH:
             if (buffering_) {
                 buffering_ = false;
-                shared_->tell([](Shared& s) { if (s.events.buffering) s.events.buffering(false); }, shared_);
+                listener_->onBuffering(false);
             }
             break;
-        case MF_MEDIA_ENGINE_EVENT_SEEKED:
-            if (seeking_) {
-                seeking_ = false;
-                position_ = engine_->GetCurrentTime();
-                newSize_ = true;  // (its picture, if no new one is said to be there)
-                shared_->tell([](Shared& s) { if (s.events.seeked) s.events.seeked(); }, shared_);
-            }
+        case MF_MEDIA_ENGINE_EVENT_SEEKED: {
+            // (the engine's own loop wraps by seeking back to 0: a seek none of ours asked for)
+            bool ours = seekPending_;
+            seekPending_ = false;
+            if (ours && queuedSeek_ >= 0) break;  // (a newer one waits: only its SEEKED counts)
+            newSize_ = true;                       // (its picture, if no new one is said to be there)
+            double t = engine_->GetCurrentTime();
+            if (std::isfinite(t) && ready_) position_ = int64_t(std::llround(t * 1000));
+            if (!ready_) break;
+            if (!ours && looping_) listener_->onLooped();
+            else if (ours) listener_->onSeekCompleted(position_);
             break;
+        }
         case MF_MEDIA_ENGINE_EVENT_ENDED:
             playing_ = false;
-            position_ = engine_->GetCurrentTime();
-            shared_->tell([](Shared& s) { if (s.events.ended) s.events.ended(); }, shared_);
+            if (ready_) {
+                double t = engine_->GetCurrentTime();
+                if (std::isfinite(t)) position_ = int64_t(std::llround(t * 1000));
+                listener_->onEnded();
+            }
             break;
         case MF_MEDIA_ENGINE_EVENT_ERROR: {
             auto code = static_cast<MF_MEDIA_ENGINE_ERR>(param1);
             HRESULT hr = HRESULT(param2);
+            ComPtr<IMFMediaError> error;
+            if (SUCCEEDED(engine_->GetError(&error)) && error) code = MF_MEDIA_ENGINE_ERR(error->GetErrorCode()), hr = error->GetExtendedErrorCode();
             if (code == MF_MEDIA_ENGINE_ERR_ABORTED || code == MF_MEDIA_ENGINE_ERR_NOERROR) break;
-            std::string message = describe(hr);
-            // Not there (a file's, a server's), the network's, or what it is can't be played.
-            std::wstring path = localPath(uri_);
-            if (!path.empty() && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-                fail(VideoPlayerError::SourceError{"No such file: " + uri_ + " (" + message + ")"});
-            } else if (code == MF_MEDIA_ENGINE_ERR_NETWORK || HRESULT_FACILITY(hr) == FACILITY_WIN32 || hr == MF_E_NET_NOCONNECTION) {
-                if (isNetwork(uri_)) fail(VideoPlayerError::NetworkError{message});
-                else fail(VideoPlayerError::SourceError{message});
-            } else if (code == MF_MEDIA_ENGINE_ERR_DECODE || code == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED) {
-                fail(VideoPlayerError::CodecError{message});
-            } else {
-                fail(VideoPlayerError::UnknownError{message});
-            }
+            fail(classify(code, hr), describe(hr));
             break;
         }
         default: break;
         }
     }
 
-    // What is known of the media: the picture's size (as it shows: its height, the width its
-    // aspect ratio gives), the duration, the streams' rate and kind, the sound's channels and rate.
-    void tellInfo() {
-        Info info;
+    // The picture's size as it shows: its height, the width its aspect ratio gives.
+    std::pair<int, int> shownSize() {
         DWORD w = 0, h = 0;
-        if (SUCCEEDED(engine_->GetNativeVideoSize(&w, &h)) && w > 0 && h > 0) {
-            DWORD aspectX = 0, aspectY = 0;
-            bool aspect = SUCCEEDED(engine_->GetVideoAspectRatio(&aspectX, &aspectY)) && aspectX > 0 && aspectY > 0;
-            info.width = aspect ? int(std::lround(double(h) * aspectX / aspectY)) : int(w);
-            info.height = int(h);
-        }
+        if (audioOnly_ || !engine_->HasVideo() || FAILED(engine_->GetNativeVideoSize(&w, &h)) || w == 0 || h == 0) return {0, 0};
+        DWORD aspectX = 0, aspectY = 0;
+        bool aspect = SUCCEEDED(engine_->GetVideoAspectRatio(&aspectX, &aspectY)) && aspectX > 0 && aspectY > 0;
+        return {aspect ? int(std::lround(double(h) * aspectX / aspectY)) : int(w), int(h)};
+    }
+
+    // What is known of the media: the picture's size, the duration (none for a live stream), the
+    // streams' rate, bitrate and kind, the sound's channels and rate.
+    void reportReady() {
+        MediaInfo info;
+        auto [w, h] = shownSize();
+        info.width = w, info.height = h;
+        lastWidth_ = w, lastHeight_ = h;
         double duration = engine_->GetDuration();
-        if (std::isfinite(duration) && duration > 0) info.duration = duration;
+        if (std::isfinite(duration) && duration > 0) info.durationMs = int64_t(std::llround(duration * 1000));
+        info.hasAudio = engine_->HasAudio();
         if (engineEx_) {
-            PROPVARIANT value;
-            PropVariantInit(&value);
-            if (SUCCEEDED(engineEx_->GetPresentationAttribute(kPresentationMimeType, &value)) && value.vt == VT_LPWSTR) info.mimeType = narrow(value.pwszVal);
-            PropVariantClear(&value);
-            if (SUCCEEDED(engineEx_->GetPresentationAttribute(kPresentationVideoBitrate, &value)) && value.vt == VT_UI4) info.bitrate = value.ulVal;
-            PropVariantClear(&value);
+            if (std::string mime = attributeString(engineEx_.Get(), MAXDWORD, kPresentationMimeType); !mime.empty()) info.mimeType = mime;
+            uint64_t bitrate = attributeNumber(engineEx_.Get(), MAXDWORD, kPresentationAudioBitrate) +
+                               attributeNumber(engineEx_.Get(), MAXDWORD, kPresentationVideoBitrate);
+            if (bitrate > 0) info.bitrate = int64_t(bitrate);
             DWORD streams = 0;
             engineEx_->GetNumberOfStreams(&streams);
             for (DWORD i = 0; i < streams; ++i) {
-                if (SUCCEEDED(engineEx_->GetStreamAttribute(i, MF_MT_FRAME_RATE, &value)) && value.vt == VT_UI8) {
-                    UINT32 n = UINT32(value.uhVal.QuadPart >> 32), d = UINT32(value.uhVal.QuadPart);
+                BOOL selected = FALSE;
+                if (isMajor(engineEx_.Get(), i, MFMediaType_Video)) {
+                    uint64_t rate = attributeNumber(engineEx_.Get(), i, MF_MT_FRAME_RATE);
+                    UINT32 n = UINT32(rate >> 32), d = UINT32(rate);
                     if (n > 0 && d > 0) info.frameRate = float(n) / float(d);
+                } else if (isMajor(engineEx_.Get(), i, MFMediaType_Audio)) {
+                    if (defaultAudio_ == MAXDWORD && SUCCEEDED(engineEx_->GetStreamSelection(i, &selected)) && selected) defaultAudio_ = i;
+                    if (!info.audioChannels)
+                        if (int c = int(attributeNumber(engineEx_.Get(), i, MF_MT_AUDIO_NUM_CHANNELS)); c > 0) info.audioChannels = c;
+                    if (!info.audioSampleRate)
+                        if (int r = int(attributeNumber(engineEx_.Get(), i, MF_MT_AUDIO_SAMPLES_PER_SECOND)); r > 0) info.audioSampleRate = r;
                 }
-                PropVariantClear(&value);
-                if (SUCCEEDED(engineEx_->GetStreamAttribute(i, MF_MT_AUDIO_NUM_CHANNELS, &value)) && value.vt == VT_UI4) info.audioChannels = int(value.ulVal);
-                PropVariantClear(&value);
-                if (SUCCEEDED(engineEx_->GetStreamAttribute(i, MF_MT_AUDIO_SAMPLES_PER_SECOND, &value)) && value.vt == VT_UI4)
-                    info.audioSampleRate = int(value.ulVal);
-                PropVariantClear(&value);
             }
         }
         // (a local file's streams as its source reader has them, where the engine doesn't say)
-        if (info.frameRate <= 0 || info.audioChannels <= 0) streamsOf(uri_, info);
-        shared_->tell([info](Shared& s) { if (s.events.info) s.events.info(info); }, shared_);
-        newSize_ = true;  // (the first picture, paused on it)
+        if (!info.frameRate || !info.audioChannels) streamsOf(uri_, info);
+        if (info.width == 0) info.frameRate.reset();
+        listener_->onReady(info);
     }
 
     // A local file's first video stream's frame rate and first audio stream's channels and rate,
     // from its native media types (Media Foundation's source reader).
-    static void streamsOf(const std::string& uri, Info& info) {
+    static void streamsOf(const std::string& uri, MediaInfo& info) {
         if (localPath(uri).empty()) return;
         ComPtr<IMFSourceReader> reader;
         if (FAILED(MFCreateSourceReaderFromURL(urlOf(uri).c_str(), nullptr, &reader))) return;
@@ -456,69 +636,88 @@ private:
             if (FAILED(reader->GetNativeMediaType(stream, 0, &type))) break;
             GUID major{};
             type->GetGUID(MF_MT_MAJOR_TYPE, &major);
-            if (major == MFMediaType_Video && info.frameRate <= 0) {
+            if (major == MFMediaType_Video && !info.frameRate) {
                 UINT32 n = 0, d = 0;
                 if (SUCCEEDED(MFGetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, &n, &d)) && n > 0 && d > 0) info.frameRate = float(n) / float(d);
-            } else if (major == MFMediaType_Audio && info.audioChannels <= 0) {
+            } else if (major == MFMediaType_Audio && !info.audioChannels) {
                 info.audioChannels = int(MFGetAttributeUINT32(type.Get(), MF_MT_AUDIO_NUM_CHANNELS, 0));
                 info.audioSampleRate = int(MFGetAttributeUINT32(type.Get(), MF_MT_AUDIO_SAMPLES_PER_SECOND, 0));
             }
         }
     }
 
+    // The tracks: one picture (the engine adapts a stream's variants by itself and shows none of
+    // them), the sound's streams with their names and languages.
+    void reportTracks() {
+        std::vector<MediaTrack> tracks;
+        if (lastWidth_ > 0) tracks.emplace_back("v:0", TrackType::VIDEO, std::nullopt, std::nullopt, lastWidth_, lastHeight_, 0, true);
+        if (engineEx_) {
+            DWORD streams = 0;
+            engineEx_->GetNumberOfStreams(&streams);
+            for (DWORD i = 0; i < streams; ++i) {
+                if (!isMajor(engineEx_.Get(), i, MFMediaType_Audio)) continue;
+                BOOL selected = FALSE;
+                engineEx_->GetStreamSelection(i, &selected);
+                std::string name = attributeString(engineEx_.Get(), i, MF_SD_STREAM_NAME), language = attributeString(engineEx_.Get(), i, MF_SD_LANGUAGE);
+                tracks.emplace_back("a:" + std::to_string(i), TrackType::AUDIO, name.empty() ? std::nullopt : std::optional(name),
+                                    language.empty() ? std::nullopt : std::optional(language), 0, 0, 0, bool(selected));
+            }
+        }
+        listener_->onTracks(std::move(tracks));
+    }
+
     // The current picture into a bitmap the asked size (not bigger than the picture: the GPU
-    // scales up), handed over as RGBA, the UI thread told once until it reads one.
-    void transfer() {
+    // scales up), kept as RGBA and said.
+    bool transfer() {
         DWORD w = 0, h = 0;
-        if (FAILED(engine_->GetNativeVideoSize(&w, &h)) || w == 0 || h == 0) return;
+        if (FAILED(engine_->GetNativeVideoSize(&w, &h)) || w == 0 || h == 0) return false;
         int width = int(w), height = int(h);
         int askedW = outWidth_, askedH = outHeight_;
         if (askedW > 0 && askedH > 0 && askedW < width && askedH < height) width = askedW, height = askedH;
         if (!bitmap_ || bitmapWidth_ != width || bitmapHeight_ != height) {
             bitmap_.Reset();
-            if (FAILED(wic_->CreateBitmap(UINT(width), UINT(height), GUID_WICPixelFormat32bppBGRA, WICBitmapCacheOnDemand, &bitmap_))) return;
+            if (FAILED(wic_->CreateBitmap(UINT(width), UINT(height), GUID_WICPixelFormat32bppBGRA, WICBitmapCacheOnDemand, &bitmap_))) return false;
             bitmapWidth_ = width, bitmapHeight_ = height;
         }
         RECT target{0, 0, width, height};
         MFARGB black{0, 0, 0, 255};
-        if (FAILED(engine_->TransferVideoFrame(bitmap_.Get(), nullptr, &target, &black))) return;
+        if (FAILED(engine_->TransferVideoFrame(bitmap_.Get(), nullptr, &target, &black))) return false;
         WICRect all{0, 0, width, height};
         ComPtr<IWICBitmapLock> lock;
-        if (FAILED(bitmap_->Lock(&all, WICBitmapLockRead, &lock))) return;
+        if (FAILED(bitmap_->Lock(&all, WICBitmapLockRead, &lock))) return false;
         UINT stride = 0, size = 0;
         BYTE* pixels = nullptr;
         lock->GetStride(&stride);
         lock->GetDataPointer(&size, &pixels);
-        if (!pixels) return;
+        if (!pixels) return false;
         {
-            std::lock_guard frame(shared_->frameLock);
-            shared_->frame.resize(size_t(width) * size_t(height) * 4);
+            std::lock_guard frame(frameLock_);
+            frame_.resize(size_t(width) * size_t(height) * 4);
             for (int y = 0; y < height; ++y) {
                 const BYTE* in = pixels + size_t(y) * stride;
-                uint8_t* out = shared_->frame.data() + size_t(y) * size_t(width) * 4;
+                uint8_t* out = frame_.data() + size_t(y) * size_t(width) * 4;
                 for (int x = 0; x < width; ++x, in += 4, out += 4) out[0] = in[2], out[1] = in[1], out[2] = in[0], out[3] = 255;
             }
-            shared_->frameWidth = width, shared_->frameHeight = height;
+            frameWidth_ = width, frameHeight_ = height;
         }
-        if (!shared_->framePosted.exchange(true))
-            shared_->tell(
-                [](Shared& s) {
-                    s.framePosted = false;
-                    if (s.events.frame) s.events.frame();
-                },
-                shared_);
+        listener_->onFrame();
+        return true;
     }
 
-    std::shared_ptr<Shared> shared_;
+    std::shared_ptr<SessionListener> listener_;
+    std::string uri_;
+    bool audioOnly_;
     std::thread thread_;
-    bool ok_ = false;
     std::mutex queueLock_;
     std::condition_variable wake_;
     std::deque<std::function<void()>> queue_;
     bool stopping_ = false;
-    std::atomic<double> position_{0};
+    std::atomic<int64_t> position_{0}, presented_{-1}, rendered_{0}, dropped_{0}, bufferedAhead_{0}, seekableStart_{-1}, seekableEnd_{-1};
     std::atomic<int> outWidth_{0}, outHeight_{0};
     std::atomic<bool> newSize_{false};
+    std::mutex frameLock_;
+    std::vector<uint8_t> frame_;
+    int frameWidth_ = 0, frameHeight_ = 0;
     // (the engine's thread's)
     ComPtr<IMFMediaEngine> engine_;
     ComPtr<IMFMediaEngineEx> engineEx_;
@@ -526,21 +725,36 @@ private:
     ComPtr<IWICBitmap> bitmap_;
     int bitmapWidth_ = 0, bitmapHeight_ = 0;
     Notify* notify_ = nullptr;
-    std::string uri_;
-    bool loaded_ = false, opening_ = false, seeking_ = false, playing_ = false, buffering_ = false, failed_ = false;
+    bool ready_ = false, playing_ = false, buffering_ = false, failed_ = false, looping_ = false, seekPending_ = false;
     bool hasFrame_ = false;  // (the decoder has given a picture since it was opened)
+    int64_t queuedSeek_ = -1, frameWanted_ = -1;
+    int frameRetries_ = 0;
+    std::chrono::steady_clock::time_point seekIssuedAt_;
+    std::optional<std::chrono::steady_clock::time_point> frameWantedSince_;
+    DWORD defaultAudio_ = MAXDWORD;
+    int lastWidth_ = 0, lastHeight_ = 0;
     float rate_ = 1;
+};
+
+class MfEngine final : public detail::PlaybackEngine {
+public:
+    explicit MfEngine(bool audioOnly) : audioOnly_(audioOnly) {}
+    std::unique_ptr<PlaybackSession> open(const std::string& uri, std::shared_ptr<SessionListener> listener,
+                                          const std::map<std::string, std::string>& headers) override {
+        return std::make_unique<MfSession>(uri, std::move(listener), headers, audioOnly_);
+    }
+    std::optional<std::string> assetUri(const std::string& fileName) override { return platform::programDirectory() + fileName; }
+
+private:
+    bool audioOnly_;
 };
 
 } // namespace
 
 void init() {
-    detail::setVideoEngineFactory(
-        [](VideoEngine::Options, VideoEngine::Events events, std::function<void(std::function<void()>)> post) -> std::unique_ptr<VideoEngine> {
-            auto engine = std::make_unique<MfEngine>(std::move(events), std::move(post));
-            if (!engine->ok()) return nullptr;
-            return engine;
-        });
+    detail::setPlaybackEngineFactory([](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> {
+        return std::make_unique<MfEngine>(options.audioOnly);
+    });
 }
 
 } // namespace kompoz::video_mf

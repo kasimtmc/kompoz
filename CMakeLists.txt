@@ -250,14 +250,15 @@ if(KOMPOZ_BUILD_APP)
         set(kompoz_platform_source platform/main.cpp)
     endif()
     add_library(kompoz_app OBJECT platform/app/app_core.cpp platform/app/title_bar.cpp platform/common/clip_formats.cpp platform/common/system.cpp ${kompoz_platform_source} platform/common/font_system.cpp
-                                   platform/common/image_loader.cpp platform/common/image_codec.cpp)
+                                   platform/common/image_loader.cpp platform/common/image_codec.cpp
+                                   platform/common/header_proxy.cpp)  # (the video player's request headers, Windows' and macOS')
     target_link_libraries(kompoz_app PUBLIC kompoz_core Freetype::Freetype PNG::PNG)
     set_target_properties(kompoz_app PROPERTIES EXPORT_NAME app)
     add_library(kompoz::app ALIAS kompoz_app)
     # Images (AsyncImage): Android, Windows and the web decode and download with the platform's
     # own; Linux and macOS with libjpeg-turbo, libwebp and libcurl (cmake/KompozImageLibraries.cmake).
     if(WIN32)
-        target_link_libraries(kompoz_app PUBLIC windowscodecs ole32 wininet)
+        target_link_libraries(kompoz_app PUBLIC windowscodecs ole32 wininet ws2_32)
         target_compile_definitions(kompoz_app PRIVATE NOMINMAX)  # (windows.h's min and max macros break std::min/max)
     elseif(NOT ANDROID AND NOT EMSCRIPTEN)
         include(cmake/KompozImageLibraries.cmake)
@@ -521,7 +522,7 @@ if(KOMPOZ_BUILD_APP)
     if(KOMPOZ_BUILD_TESTS AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
         add_executable(kompoz_platform_tests tests/platform_tests.cpp platform/common/wallpaper_colors.cpp platform/common/clip_formats.cpp
                        platform/common/image_loader.cpp platform/common/image_codec.cpp platform/linux/atspi_bridge.cpp
-                       platform/common/system.cpp)
+                       platform/common/system.cpp platform/common/header_proxy.cpp)
         target_link_libraries(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,INTERFACE_LINK_LIBRARIES>)
         target_compile_definitions(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,COMPILE_DEFINITIONS>)
         if(KOMPOZ_GST_FOUND)  # (the video player's engine, with GStreamer itself)
@@ -533,7 +534,7 @@ if(KOMPOZ_BUILD_APP)
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND WIN32)
         add_executable(kompoz_platform_tests tests/platform_tests_windows.cpp platform/windows/uia_bridge.cpp platform/windows/video_mf.cpp
-                       platform/common/system.cpp)
+                       platform/common/system.cpp platform/common/header_proxy.cpp)
         target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core)
         target_compile_definitions(kompoz_platform_tests PRIVATE NOMINMAX KOMPOZ_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/")
         target_link_libraries(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,INTERFACE_LINK_LIBRARIES>)
@@ -545,11 +546,11 @@ if(KOMPOZ_BUILD_APP)
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND APPLE AND NOT IOS)  # (WebView's and the video player's engines, with WebKit and AVFoundation themselves)
         add_executable(kompoz_platform_tests tests/platform_tests_macos.mm platform/macos/webview_wk.mm platform/macos/video_av.mm
-                       platform/common/system.cpp)
+                       platform/common/system.cpp platform/common/header_proxy.cpp)
         set_source_files_properties(tests/platform_tests_macos.mm platform/macos/webview_wk.mm platform/macos/video_av.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
         target_compile_definitions(kompoz_platform_tests PRIVATE KOMPOZ_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/")
         target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core "-framework AppKit" "-framework WebKit" "-framework AVFoundation"
-                              "-framework CoreMedia" "-framework CoreVideo" "-framework QuartzCore")
+                              "-framework CoreMedia" "-framework CoreVideo" "-framework QuartzCore" "-weak_framework UniformTypeIdentifiers")
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND EMSCRIPTEN)  # (WebView's engine, in the browser: emrun build-web/kompoz_platform_tests.html)
         add_executable(kompoz_platform_tests tests/platform_tests_web.cpp platform/web/webview_iframe.cpp platform/web/video_html.cpp

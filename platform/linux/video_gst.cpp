@@ -45,18 +45,19 @@ bool isNetwork(const std::string& uri) {
     return uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0 || uri.rfind("rtsp://", 0) == 0 || uri.rfind("rtmp://", 0) == 0;
 }
 
-// GStreamer's error as the player's kind: a missing plugin or an undecodable stream the coding's, a
-// resource the source's (the network's for a connection that failed), else not known.
+// GStreamer's error as the player's kind (Nucleus's contract): what isn't recognised or can't be
+// demuxed, and a resource, the source's (the network's for a connection that failed); a missing
+// plugin or an undecodable stream the coding's; else not known.
 SessionErrorKind kindOf(const GError* e, const std::string& uri) {
     if (!e) return SessionErrorKind::Unknown;
     if (e->domain == GST_STREAM_ERROR) {
         switch (e->code) {
-        case GST_STREAM_ERROR_CODEC_NOT_FOUND:
-        case GST_STREAM_ERROR_DECODE:
         case GST_STREAM_ERROR_TYPE_NOT_FOUND:
         case GST_STREAM_ERROR_WRONG_TYPE:
         case GST_STREAM_ERROR_FORMAT:
-        case GST_STREAM_ERROR_DEMUX: return SessionErrorKind::Codec;
+        case GST_STREAM_ERROR_DEMUX: return SessionErrorKind::Source;
+        case GST_STREAM_ERROR_CODEC_NOT_FOUND:
+        case GST_STREAM_ERROR_DECODE: return SessionErrorKind::Codec;
         default: return SessionErrorKind::Unknown;
         }
     }

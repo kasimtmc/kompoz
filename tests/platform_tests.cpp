@@ -5,12 +5,16 @@
 
 #include "../platform/linux/atspi_bridge.hpp"
 #include "../platform/common/clip_formats.hpp"
+#include "../platform/common/header_proxy.hpp"
 #include "../platform/common/image_codec.hpp"
 #include "../platform/common/image_loader.hpp"
 #include "../platform/linux/libdbus.hpp"
 #include "../platform/common/wallpaper_colors.hpp"
 
 #include <kompoz/videoplayer.hpp>
+
+#include "test_http_server.hpp"
+#include "test_session_listener.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -910,6 +914,36 @@ void clipsGoByMimeTypes() {
     CHECK(platform::clipFormats(ClipEntry{}).empty() && platform::clipFromFormats({}, [](const std::string&) { return std::string(); }).items.empty());
 }
 
+#ifdef KOMPOZ_CURL
+// The video player's header proxy (Windows' and macOS' players, here through libcurl): a source's
+// URL through it, its requests carrying the headers, a byte range and the answer passed through,
+// the relative URLs beside it (an HLS playlist's segments) proxied too.
+void headersGoThroughTheProxy() {
+    std::printf("request headers through the proxy\n");
+    std::string body;
+    for (int i = 0; i < 1000; ++i) body += char('a' + i % 26);
+    TestHttpServer server(body);
+    std::map<std::string, std::string> headers{{"Authorization", "Bearer k"}, {"User-Agent", "KompozTest/1"}};
+    std::string source = server.url("/media/movie.mp4?v=2");
+    CHECK(platform::proxiedUri(source, {}) == source && platform::proxiedUri("/tmp/a.mp4", headers) == "/tmp/a.mp4");
+    std::string proxied = platform::proxiedUri(source, headers);
+    CHECK(proxied.rfind("http://127.0.0.1:", 0) == 0 && proxied != source && proxied.ends_with("/media/movie.mp4?v=2"));
+    std::string answer = TestHttpServer::get(proxied, "Range: bytes=10-19\r\n");
+    CHECK(answer.rfind("HTTP/1.1 206", 0) == 0 && answer.find("Content-Range: bytes 10-19/1000") != std::string::npos);
+    CHECK(answer.size() >= 10 && answer.substr(answer.size() - 10) == body.substr(10, 10));
+    CHECK(server.header("authorization") == "Bearer k" && server.header("user-agent") == "KompozTest/1" && server.header("range") == "bytes=10-19");
+    CHECK(!server.paths().empty() && server.paths().back() == "/media/movie.mp4?v=2");
+    // (a segment beside it, as a playlist names it relative to itself)
+    std::string segment = proxied.substr(0, proxied.rfind('/')) + "/seg1.ts";
+    answer = TestHttpServer::get(segment);
+    CHECK(answer.rfind("HTTP/1.1 200", 0) == 0 && answer.ends_with(body) && server.paths().back() == "/media/seg1.ts");
+    CHECK(server.header("authorization") == "Bearer k");
+    // An unknown route: not found.
+    std::string port = proxied.substr(0, proxied.find('/', 7));
+    CHECK(TestHttpServer::get(port + "/nope/x").rfind("HTTP/1.1 404", 0) == 0);
+}
+#endif
+
 #ifdef KOMPOZ_GSTREAMER
 // The media player's engine on GStreamer (media_playback.hpp): a short Ogg (Theora and Vorbis)
 // made by GStreamer itself, opened (what is known of it, its first frame red), scaled, sought
@@ -919,43 +953,6 @@ void clipsGoByMimeTypes() {
 namespace kompoz::platform {
 void useGstVideoEngine();
 }
-namespace {
-// What a session says, from its threads, kept for the test to wait for.
-struct Heard final : detail::SessionListener {
-    std::mutex lock;
-    std::optional<detail::MediaInfo> info;
-    std::optional<std::pair<detail::SessionErrorKind, std::string>> error;
-    int frames = 0, seeks = 0, ends = 0;
-    int64_t landed = -1;
-    std::vector<MediaTrack> tracks;
-    std::vector<std::string> cues;
-    void onReady(detail::MediaInfo i) override { std::lock_guard l(lock); info = i; }
-    void onBuffering(bool) override {}
-    void onSeekCompleted(int64_t at) override { std::lock_guard l(lock); ++seeks, landed = at; }
-    void onEnded() override { std::lock_guard l(lock); ++ends; }
-    void onItemTransition(detail::MediaInfo) override {}
-    void onTracks(std::vector<MediaTrack> t) override { std::lock_guard l(lock); tracks = std::move(t); }
-    void onCues(std::vector<std::string> c) override { std::lock_guard l(lock); cues = std::move(c); }
-    void onTimedMetadata(TimedMetadata) override {}
-    void onLooped() override {}
-    void onPausedByEngine() override {}
-    void onVideoSize(int, int) override {}
-    void onError(detail::SessionErrorKind k, std::string m) override { std::lock_guard l(lock); error = std::make_pair(k, m); }
-    void onFrame() override { std::lock_guard l(lock); ++frames; }
-    bool until(const std::function<bool()>& done, double seconds) {
-        auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
-        while (std::chrono::steady_clock::now() < end) {
-            {
-                std::lock_guard l(lock);
-                if (done()) return true;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        std::lock_guard l(lock);
-        return done();
-    }
-};
-} // namespace
 void videoIsPlayedByGStreamer() {
     std::printf("video played by GStreamer\n");
     kompoz::platform::useGstVideoEngine();
@@ -981,7 +978,7 @@ void videoIsPlayedByGStreamer() {
     CHECK(engine != nullptr);
     if (!engine) return;
     CHECK(engine->assetUri("v.mp4") == kompoz::platform::programDirectory() + "v.mp4");
-    auto heard = std::make_shared<Heard>();
+    auto heard = std::make_shared<SessionHeard>();
     std::unique_ptr<detail::PlaybackSession> session = engine->open(movie.string(), heard, {});
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;
@@ -1027,7 +1024,7 @@ void videoIsPlayedByGStreamer() {
     session->release();
     // Tracks: two sound tracks (en, tr) and subtitles (tr), the subtitles off until chosen, their
     // text told as the position reaches it.
-    auto tracksHeard = std::make_shared<Heard>();
+    auto tracksHeard = std::make_shared<SessionHeard>();
     session = engine->open(tracksFile.string(), tracksHeard, {});
     CHECK(tracksHeard->until([&] { return tracksHeard->info && tracksHeard->tracks.size() == 4; }, 10));
     {
@@ -1052,15 +1049,15 @@ void videoIsPlayedByGStreamer() {
     CHECK(tracksHeard->until([&] { return tracksHeard->cues.empty(); }, 5));
     session->clearTrackSelection(TrackType::TEXT);
     session->release();
-    // Not media: the coding's error; not there: the source's.
+    // Not media: the source's error (not recognised); not there: the source's too.
     fs::path text = dir / "notes.txt";
     std::ofstream(text) << "not a video at all, just some words";
-    auto notMedia = std::make_shared<Heard>();
+    auto notMedia = std::make_shared<SessionHeard>();
     session = engine->open(text.string(), notMedia, {});
     CHECK(notMedia->until([&] { return notMedia->error.has_value(); }, 5));
-    CHECK(notMedia->error && notMedia->error->first == detail::SessionErrorKind::Codec);
+    CHECK(notMedia->error && notMedia->error->first == detail::SessionErrorKind::Source);
     session->release();
-    auto missing = std::make_shared<Heard>();
+    auto missing = std::make_shared<SessionHeard>();
     session = engine->open((dir / "missing.mp4").string(), missing, {});
     CHECK(missing->until([&] { return missing->error.has_value(); }, 5));
     CHECK(missing->error && missing->error->first == detail::SessionErrorKind::Source);
@@ -1081,6 +1078,9 @@ int main() {
     wallpaperChangesAreFollowed();
     atspiBridgeServesTheTree();
     atspiBridgeFollowsTheDesktop();
+#ifdef KOMPOZ_CURL
+    headersGoThroughTheProxy();
+#endif
 #ifdef KOMPOZ_GSTREAMER
     videoIsPlayedByGStreamer();
 #endif
