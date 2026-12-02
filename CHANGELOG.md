@@ -41,6 +41,12 @@
   `preservesPitch`, `stats` and `onError`. On Linux GStreamer's session does it all and the Linux platform tests check
   it against a movie with two sound tracks and a subtitle track; the other platforms' players play through it as they
   did until their stages bring the rest. `Icons.Filled.SkipNext` and `SkipPrevious`.
+- **Video player on Android: Nucleus's session** (stage 2): a Media3 ExoPlayer per source as Nucleus's
+  AndroidPlaybackSession, the whole of stage 1's API there: the next playlist item queued in the same player (no gap
+  between them), looping by the player itself, request headers on every HTTP request (a 4xx not tried again), the
+  media's tracks and their choice (ExoPlayer's overrides), its subtitles' cues, frame-exact seeks (aimed at the frame
+  containing the position) or key-frame ones, live windows, the pitch shifted with the speed, the frames rendered and
+  dropped and what is buffered, and the stream's timed metadata (DASH events, HLS's ID3).
 - **Window placement** (Compose Desktop's `WindowPlacement`): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) asked of the compositor on Wayland and the window manager on
   X11 (EWMH), and read back as the user changes it.

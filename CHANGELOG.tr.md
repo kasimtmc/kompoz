@@ -41,6 +41,13 @@
   `preservesPitch`, `stats` ve `onError`. Linux'ta hepsini GStreamer'ın oturumu yapar; Linux platform testleri onu iki
   ses ve bir altyazı parçalı bir filme karşı dener; diğer platformların oynatıcıları, kendi aşamaları gerisini
   getirene dek eskisi gibi onun üzerinden oynar. `Icons.Filled.SkipNext` ve `SkipPrevious`.
+- **Android'de video oynatıcı: Nucleus'un oturumu** (2. aşama): Nucleus'un AndroidPlaybackSession'ı gibi kaynak
+  başına bir Media3 ExoPlayer; 1. aşamanın bütün API'si orada: çalma listesinin sıradaki öğesi aynı oynatıcıda
+  sıraya girer (aralarında boşluk olmadan), döngüyü oynatıcının kendisi yapar, istek başlıkları her HTTP isteğinde
+  gider (4xx yeniden denenmez), medyanın parçaları ve seçimi (ExoPlayer'ın geçersiz kılmaları), altyazılarının
+  metinleri, kareye tam (konumu içeren kareyi hedefleyen) ya da anahtar kareye sarmalar, canlı pencereler, hızla
+  değişen perde, çizilen ve atlanan kareler ile ara bellekteki süre, akışın zamanlı üst verisi (DASH olayları, HLS'in
+  ID3'ü).
 - **Pencere yerleşimi** (Compose Desktop'un `WindowPlacement`'ı): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) Wayland'de bileşikleştiriciye, X11'de pencere yöneticisine
   (EWMH) soruluyor ve kullanıcı değiştirdikçe geri okunuyor.

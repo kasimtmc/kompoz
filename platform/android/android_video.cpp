@@ -1,7 +1,8 @@
-// The video player's engine on Android (videoplayer.hpp): dev.kompoz.KompozVideoPlayer, Media3's
-// ExoPlayer decoding into a SurfaceTexture. Its frames come from a thread of its own, drawn there
-// (OpenGL ES) as RGBA at the surface's size; kept here and the UI thread told. Its controls and its
-// other events are on the UI thread (native Kompoz's), Java's calls and callbacks alike.
+// The video player's engine on Android (media_playback.hpp's PlaybackEngine, as Nucleus's
+// AndroidPlaybackEngine): a session per source, each a dev.kompoz.KompozVideoPlayer, Media3's ExoPlayer
+// decoding into a SurfaceTexture. Its frames come from a thread of its own, drawn there (OpenGL ES) as
+// RGBA at the surface's size, kept here and the common code told; its commands and its other events
+// are on the UI thread (native Kompoz's, the main looper), Java's calls and callbacks alike.
 // Where the app isn't built with it (no KompozVideoPlayer class), no engine is set: a surface says
 // video can't be played. Picture-in-picture is the activity's (KompozActivity's pip methods).
 
@@ -14,8 +15,6 @@
 
 #include <jni.h>
 
-#include <atomic>
-#include <cmath>
 #include <mutex>
 
 namespace kompoz::android_video {
@@ -41,93 +40,120 @@ std::string str(JNIEnv* e, jstring s) {
 
 jobject gActivity = nullptr;
 jclass gClass = nullptr;  // KompozVideoPlayer (none: the app isn't built with Media3)
-jmethodID gNew, gOpen, gPlay, gPause, gClose, gSeek, gSetVolume, gSetRate, gPosition, gSetOutputSize, gClearCache, gDestroy;
+jmethodID gNew, gPlay, gPause, gSeek, gSeekMode, gSetVolume, gSetRate, gPitch, gLooping, gQueueNext, gClearNext, gSelect, gClearSelection,
+    gPosition, gSeekable, gDisplayed, gStats, gSetOutputSize, gClearCache, gRelease;
 jmethodID gPipSupported, gEnterPip, gPipAuto;
 
-using detail::VideoEngine;
+using detail::MediaInfo;
+using detail::PlaybackSession;
+using detail::SessionErrorKind;
+using detail::SessionListener;
 
-// What the frames' thread shares with the engine: the latest frame, and the events (told on the
-// UI thread while the engine is there: `alive`).
-struct Shared {
-    VideoEngine::Events events;
-    std::function<void(std::function<void()>)> post;
-    std::mutex frameLock;
-    std::vector<uint8_t> frame;
-    int frameWidth = 0, frameHeight = 0;
-    std::atomic<bool> framePosted{false}, alive{true};
-};
-
-class AndroidVideoEngine final : public VideoEngine {
+class AndroidSession final : public PlaybackSession {
 public:
-    AndroidVideoEngine(const Options& options, Events events, std::function<void(std::function<void()>)> post) : shared_(std::make_shared<Shared>()) {
-        shared_->events = std::move(events);
-        shared_->post = std::move(post);
+    AndroidSession(const std::string& uri, std::shared_ptr<SessionListener> listener, const std::map<std::string, std::string>& headers,
+                   const detail::PlaybackOptions& options)
+        : listener_(std::move(listener)) {
         JNIEnv* e = env();
+        jclass stringClass = e->FindClass("java/lang/String");
+        jobjectArray pairs = e->NewObjectArray(jsize(headers.size() * 2), stringClass, nullptr);
+        jsize i = 0;
+        for (const auto& [name, value] : headers) {
+            for (const std::string* text : {&name, &value}) {
+                jstring s = e->NewStringUTF(text->c_str());
+                e->SetObjectArrayElement(pairs, i++, s);
+                e->DeleteLocalRef(s);
+            }
+        }
+        jstring juri = e->NewStringUTF(uri.c_str());
         jint interruption = jint(options.audioMode.interruptionMode);  // (DoNotMix 0, MixWithOthers 1, DuckOthers 2)
-        jobject local = e->NewObject(gClass, gNew, gActivity, jlong(reinterpret_cast<intptr_t>(this)), interruption,
-                                     jboolean(options.cacheConfig.enabled), jlong(options.cacheConfig.maxCacheSizeBytes));
+        jobject local = e->NewObject(gClass, gNew, gActivity, jlong(reinterpret_cast<intptr_t>(this)), juri, pairs, interruption,
+                                     jboolean(options.cacheConfig.enabled), jlong(options.cacheConfig.maxCacheSizeBytes), jboolean(options.audioOnly));
+        e->DeleteLocalRef(juri);
+        e->DeleteLocalRef(pairs);
+        e->DeleteLocalRef(stringClass);
         if (!failed(e) && local) {
             java_ = e->NewGlobalRef(local);
             e->DeleteLocalRef(local);
+        } else {
+            listener_->onError(SessionErrorKind::Unknown, "Media3's player couldn't be made");
         }
     }
-    ~AndroidVideoEngine() override {
-        shared_->alive = false;
-        if (!java_) return;
-        JNIEnv* e = env();
-        e->CallVoidMethod(java_, gDestroy);  // (its frames' thread done with what it was converting)
-        failed(e);
-        e->DeleteGlobalRef(java_);
-    }
-    bool ok() const { return java_ != nullptr; }
+    ~AndroidSession() override { release(); }
 
-    void open(const std::string& uri) override { callString(gOpen, uri); }
-    void openAsset(const std::string& fileName) override { callString(gOpen, "asset:///" + fileName); }  // (the APK's, as the library's)
     void play() override { call(gPlay); }
     void pause() override { call(gPause); }
-    void close() override {
-        call(gClose);
-        std::lock_guard lock(shared_->frameLock);
-        shared_->frame.clear();
-        shared_->frameWidth = shared_->frameHeight = 0;
-    }
-    void seek(double seconds) override { call(gSeek, jlong(std::llround(seconds * 1000))); }
+    void seekTo(int64_t positionMs) override { call(gSeek, jlong(positionMs)); }
+    void setSeekMode(SeekMode mode) override { call(gSeekMode, jboolean(mode == SeekMode::EXACT)); }
+    bool seeksToKeyFrames() const override { return true; }
     void setVolume(float volume) override { call(gSetVolume, jfloat(volume)); }
     void setRate(float rate) override { call(gSetRate, jfloat(rate)); }
-    double position() override {
+    void setPreservesPitch(bool preserves) override { call(gPitch, jboolean(preserves)); }
+    bool loopsNatively() const override { return true; }
+    void setLooping(bool looping) override { call(gLooping, jboolean(looping)); }
+    bool queuesNext() const override { return true; }
+    void queueNext(const std::string& uri) override { callString(gQueueNext, uri); }
+    void clearNext() override { call(gClearNext); }
+    void selectTrack(const std::string& id) override { callString(gSelect, id); }
+    void clearTrackSelection(TrackType type) override { call(gClearSelection, jint(type)); }  // (AUDIO 0, VIDEO 1, TEXT 2)
+    int64_t positionMs() override {
         if (!java_) return 0;
         JNIEnv* e = env();
         jlong ms = e->CallLongMethod(java_, gPosition);
-        return failed(e) ? 0 : double(ms) / 1000;
+        return failed(e) ? 0 : int64_t(ms);
+    }
+    std::optional<std::pair<int64_t, int64_t>> seekableMs() override {
+        jlongArray window = longs(gSeekable);
+        if (!window) return std::nullopt;
+        jlong v[2] = {};
+        env()->GetLongArrayRegion(window, 0, 2, v);
+        env()->DeleteLocalRef(window);
+        return std::pair<int64_t, int64_t>{v[0], v[1]};
+    }
+    std::optional<int64_t> displayedFrameMs() override {
+        if (!java_) return std::nullopt;
+        JNIEnv* e = env();
+        jlong ms = e->CallLongMethod(java_, gDisplayed);
+        if (failed(e) || ms < 0) return std::nullopt;
+        return int64_t(ms);
+    }
+    PlaybackStats stats() override {
+        PlaybackStats out;
+        if (jlongArray values = longs(gStats)) {
+            jlong v[3] = {};
+            env()->GetLongArrayRegion(values, 0, 3, v);
+            env()->DeleteLocalRef(values);
+            out.renderedFrames = v[0], out.droppedFrames = v[1], out.bufferedAheadMs = v[2];
+        }
+        return out;
     }
     void setOutputSize(int width, int height) override { call(gSetOutputSize, jint(width), jint(height)); }
     bool lastFrame(std::vector<uint8_t>& rgba, int& width, int& height) override {
-        std::lock_guard lock(shared_->frameLock);
-        if (shared_->frame.empty()) return false;
-        rgba = shared_->frame;
-        width = shared_->frameWidth, height = shared_->frameHeight;
+        std::lock_guard lock(frameLock_);
+        if (frame_.empty()) return false;
+        rgba = frame_;
+        width = frameWidth_, height = frameHeight_;
         return true;
     }
-    void clearCache() override { call(gClearCache); }
+    void release() override {
+        if (!java_) return;
+        JNIEnv* e = env();
+        e->CallVoidMethod(java_, gRelease);  // (its frames' thread done: nothing said after it)
+        failed(e);
+        e->DeleteGlobalRef(java_);
+        java_ = nullptr;
+    }
 
-    // From Java: a frame on the frames' thread (RGBA rows, width * 4 bytes), the UI thread told once
-    // until it reads one.
+    // From Java: a frame on the frames' thread (RGBA rows, width * 4 bytes).
     void frame(const uint8_t* rgba, int width, int height) {
         {
-            std::lock_guard lock(shared_->frameLock);
-            shared_->frame.assign(rgba, rgba + size_t(width) * size_t(height) * 4);
-            shared_->frameWidth = width, shared_->frameHeight = height;
+            std::lock_guard lock(frameLock_);
+            frame_.assign(rgba, rgba + size_t(width) * size_t(height) * 4);
+            frameWidth_ = width, frameHeight_ = height;
         }
-        if (shared_->framePosted.exchange(true)) return;
-        std::weak_ptr<Shared> weak = shared_;
-        shared_->post([weak] {
-            auto s = weak.lock();
-            if (!s) return;
-            s->framePosted = false;
-            if (s->alive && s->events.frame) s->events.frame();
-        });
+        listener_->onFrame();
     }
-    Events& events() { return shared_->events; }
+    SessionListener& listener() { return *listener_; }
 
 private:
     template <class... A>
@@ -145,11 +171,55 @@ private:
         e->DeleteLocalRef(s);
         failed(e);
     }
-    std::shared_ptr<Shared> shared_;
+    jlongArray longs(jmethodID method) {
+        if (!java_) return nullptr;
+        JNIEnv* e = env();
+        auto values = static_cast<jlongArray>(e->CallObjectMethod(java_, method));
+        if (failed(e)) return nullptr;
+        return values;
+    }
+    std::shared_ptr<SessionListener> listener_;
     jobject java_ = nullptr;
+    std::mutex frameLock_;
+    std::vector<uint8_t> frame_;
+    int frameWidth_ = 0, frameHeight_ = 0;
 };
 
-AndroidVideoEngine* engineOf(jlong p) { return reinterpret_cast<AndroidVideoEngine*>(p); }
+class AndroidEngine final : public detail::PlaybackEngine {
+public:
+    explicit AndroidEngine(detail::PlaybackOptions options) : options_(std::move(options)) {}
+    std::unique_ptr<PlaybackSession> open(const std::string& uri, std::shared_ptr<SessionListener> listener,
+                                          const std::map<std::string, std::string>& headers) override {
+        return std::make_unique<AndroidSession>(uri, std::move(listener), headers, options_);
+    }
+    std::optional<std::string> assetUri(const std::string& fileName) override { return "asset:///" + fileName; }  // (the APK's)
+    void clearCache() override {
+        if (!options_.cacheConfig.enabled) return;
+        JNIEnv* e = env();
+        e->CallStaticVoidMethod(gClass, gClearCache, gActivity, jlong(options_.cacheConfig.maxCacheSizeBytes));
+        failed(e);
+    }
+
+private:
+    detail::PlaybackOptions options_;
+};
+
+AndroidSession* sessionOf(jlong p) { return reinterpret_cast<AndroidSession*>(p); }
+
+MediaInfo infoOf(JNIEnv* env, jint width, jint height, jlong durationMs, jboolean hasAudio, jfloat frameRate, jstring title, jstring mimeType,
+                 jlong bitrate, jint channels, jint sampleRate) {
+    MediaInfo info;
+    info.width = width, info.height = height;
+    info.durationMs = durationMs;
+    info.hasAudio = hasAudio;
+    if (frameRate > 0) info.frameRate = frameRate;
+    if (title) info.title = str(env, title);
+    if (mimeType) info.mimeType = str(env, mimeType);
+    if (bitrate > 0) info.bitrate = bitrate;
+    if (channels > 0) info.audioChannels = channels;
+    if (sampleRate > 0) info.audioSampleRate = sampleRate;
+    return info;
+}
 
 } // namespace
 
@@ -193,83 +263,101 @@ void init(void* envPointer, void* activity) {
         }
         gClass = static_cast<jclass>(e->NewGlobalRef(local));
         e->DeleteLocalRef(local);
-        gNew = e->GetMethodID(gClass, "<init>", "(Ldev/kompoz/KompozActivity;JIZJ)V");
-        gOpen = e->GetMethodID(gClass, "open", "(Ljava/lang/String;)V");
+        gNew = e->GetMethodID(gClass, "<init>", "(Ldev/kompoz/KompozActivity;JLjava/lang/String;[Ljava/lang/String;IZJZ)V");
         gPlay = e->GetMethodID(gClass, "play", "()V");
         gPause = e->GetMethodID(gClass, "pause", "()V");
-        gClose = e->GetMethodID(gClass, "close", "()V");
-        gSeek = e->GetMethodID(gClass, "seek", "(J)V");
+        gSeek = e->GetMethodID(gClass, "seekTo", "(J)V");
+        gSeekMode = e->GetMethodID(gClass, "setSeekMode", "(Z)V");
         gSetVolume = e->GetMethodID(gClass, "setVolume", "(F)V");
         gSetRate = e->GetMethodID(gClass, "setRate", "(F)V");
+        gPitch = e->GetMethodID(gClass, "setPreservesPitch", "(Z)V");
+        gLooping = e->GetMethodID(gClass, "setLooping", "(Z)V");
+        gQueueNext = e->GetMethodID(gClass, "queueNext", "(Ljava/lang/String;)V");
+        gClearNext = e->GetMethodID(gClass, "clearNext", "()V");
+        gSelect = e->GetMethodID(gClass, "selectTrack", "(Ljava/lang/String;)V");
+        gClearSelection = e->GetMethodID(gClass, "clearTrackSelection", "(I)V");
         gPosition = e->GetMethodID(gClass, "position", "()J");
+        gSeekable = e->GetMethodID(gClass, "seekable", "()[J");
+        gDisplayed = e->GetMethodID(gClass, "displayedFrame", "()J");
+        gStats = e->GetMethodID(gClass, "stats", "()[J");
         gSetOutputSize = e->GetMethodID(gClass, "setOutputSize", "(II)V");
-        gClearCache = e->GetMethodID(gClass, "clearCache", "()V");
-        gDestroy = e->GetMethodID(gClass, "destroy", "()V");
+        gClearCache = e->GetStaticMethodID(gClass, "clearCache", "(Ldev/kompoz/KompozActivity;J)V");
+        gRelease = e->GetMethodID(gClass, "release", "()V");
         if (failed(e)) {
             e->DeleteGlobalRef(gClass);
             gClass = nullptr;
             return;
         }
     }
-    detail::setVideoEngineFactory(
-        [](VideoEngine::Options options, VideoEngine::Events events, std::function<void(std::function<void()>)> post) -> std::unique_ptr<VideoEngine> {
-            auto engine = std::make_unique<AndroidVideoEngine>(options, std::move(events), std::move(post));
-            if (!engine->ok()) return nullptr;
-            return engine;
-        });
+    detail::setPlaybackEngineFactory([](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> {
+        return std::make_unique<AndroidEngine>(std::move(options));
+    });
 }
 
 } // namespace kompoz::android_video
 
-using kompoz::android_video::engineOf;
+using kompoz::android_video::sessionOf;
+using kompoz::android_video::str;
 
-// (the frames' thread's, while its engine is there: KompozVideoPlayer.destroy waits for it)
-extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativeFrame(JNIEnv* e, jclass, jlong engine, jobject rgba, jint width,
-                                                                              jint height) {
-    auto* p = static_cast<const uint8_t*>(e->GetDirectBufferAddress(rgba));
-    if (p && width > 0 && height > 0) engineOf(engine)->frame(p, width, height);
+#define KOMPOZ_SESSION(name, ...) extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_##name([[maybe_unused]] JNIEnv* env, jclass, jlong session, ##__VA_ARGS__)
+
+// (the frames' thread's, while its session is there: KompozVideoPlayer.release waits for it)
+KOMPOZ_SESSION(nativeFrame, jobject rgba, jint width, jint height) {
+    auto* p = static_cast<const uint8_t*>(env->GetDirectBufferAddress(rgba));
+    if (p && width > 0 && height > 0) sessionOf(session)->frame(p, width, height);
 }
-// (each on the UI thread, while its engine is there)
-extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativeInfo(JNIEnv* env, jclass, jlong engine, jint width, jint height,
-                                                                             jlong durationMs, jfloat frameRate, jstring title, jstring mimeType,
-                                                                             jlong bitrate, jint channels, jint sampleRate) {
-    auto& events = engineOf(engine)->events();
-    if (!events.info) return;
-    kompoz::detail::VideoEngine::Info info;
-    info.width = width, info.height = height;
-    info.duration = double(durationMs) / 1000;
-    info.frameRate = frameRate;
-    if (title) info.title = kompoz::android_video::str(env, title);
-    if (mimeType) info.mimeType = kompoz::android_video::str(env, mimeType);
-    info.bitrate = bitrate, info.audioChannels = channels, info.audioSampleRate = sampleRate;
-    events.info(info);
+// (each on the UI thread, while its session is there)
+KOMPOZ_SESSION(nativeReady, jint width, jint height, jlong durationMs, jboolean hasAudio, jfloat frameRate, jstring title, jstring mimeType,
+               jlong bitrate, jint channels, jint sampleRate) {
+    sessionOf(session)->listener().onReady(
+        kompoz::android_video::infoOf(env, width, height, durationMs, hasAudio, frameRate, title, mimeType, bitrate, channels, sampleRate));
 }
-extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativeBuffering(JNIEnv*, jclass, jlong engine, jboolean held) {
-    if (auto& f = engineOf(engine)->events().buffering) f(held);
+KOMPOZ_SESSION(nativeItemTransition, jint width, jint height, jlong durationMs, jboolean hasAudio, jfloat frameRate, jstring title,
+               jstring mimeType, jlong bitrate, jint channels, jint sampleRate) {
+    sessionOf(session)->listener().onItemTransition(
+        kompoz::android_video::infoOf(env, width, height, durationMs, hasAudio, frameRate, title, mimeType, bitrate, channels, sampleRate));
 }
-extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativeSeeked(JNIEnv*, jclass, jlong engine) {
-    if (auto& f = engineOf(engine)->events().seeked) f();
-}
-extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativeEnded(JNIEnv*, jclass, jlong engine) {
-    if (auto& f = engineOf(engine)->events().ended) f();
-}
-extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativePlaying(JNIEnv*, jclass, jlong engine, jboolean playing) {
-    if (auto& f = engineOf(engine)->events().playing) f(playing);
-}
-extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativeError(JNIEnv* env, jclass, jlong engine, jint kind, jstring message) {
-    auto& f = engineOf(engine)->events().error;
-    if (!f) return;
-    std::string text = kompoz::android_video::str(env, message);
-    using E = kompoz::VideoPlayerError;
-    switch (kind) {
-    case 0: f(E::CodecError{text}); break;
-    case 1: f(E::NetworkError{text}); break;
-    case 2: f(E::SourceError{text}); break;
-    default: f(E::UnknownError{text}); break;
+KOMPOZ_SESSION(nativeBuffering, jboolean held) { sessionOf(session)->listener().onBuffering(held); }
+KOMPOZ_SESSION(nativeSeekCompleted, jlong positionMs) { sessionOf(session)->listener().onSeekCompleted(positionMs); }
+KOMPOZ_SESSION(nativeEnded) { sessionOf(session)->listener().onEnded(); }
+KOMPOZ_SESSION(nativeLooped) { sessionOf(session)->listener().onLooped(); }
+KOMPOZ_SESSION(nativePausedByEngine) { sessionOf(session)->listener().onPausedByEngine(); }
+KOMPOZ_SESSION(nativeVideoSize, jint width, jint height) { sessionOf(session)->listener().onVideoSize(width, height); }
+KOMPOZ_SESSION(nativeTracks, jobjectArray ids, jobjectArray labels, jobjectArray languages, jintArray numbers) {
+    jsize count = env->GetArrayLength(ids);
+    std::vector<jint> n(size_t(count) * 5);
+    if (count > 0) env->GetIntArrayRegion(numbers, 0, count * 5, n.data());
+    auto text = [&](jobjectArray array, jsize i) -> std::optional<std::string> {
+        auto s = static_cast<jstring>(env->GetObjectArrayElement(array, i));
+        if (!s) return std::nullopt;
+        std::string out = str(env, s);
+        env->DeleteLocalRef(s);
+        return out;
+    };
+    std::vector<kompoz::MediaTrack> tracks;
+    for (jsize i = 0; i < count; ++i) {
+        const jint* t = &n[size_t(i) * 5];
+        tracks.emplace_back(text(ids, i).value_or(""), kompoz::TrackType(t[0]), text(labels, i), text(languages, i), t[1], t[2], t[3], t[4] != 0);
     }
+    sessionOf(session)->listener().onTracks(std::move(tracks));
 }
-extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativeTick(JNIEnv*, jclass, jlong engine) {
-    if (auto& f = engineOf(engine)->events().tick) f();
+KOMPOZ_SESSION(nativeCues, jobjectArray cues) {
+    std::vector<std::string> texts;
+    for (jsize i = 0, n = env->GetArrayLength(cues); i < n; ++i) {
+        auto s = static_cast<jstring>(env->GetObjectArrayElement(cues, i));
+        texts.push_back(str(env, s));
+        env->DeleteLocalRef(s);
+    }
+    sessionOf(session)->listener().onCues(std::move(texts));
+}
+KOMPOZ_SESSION(nativeTimedMetadata, jstring scheme, jstring value, jstring id, jstring data, jlong presentationMs, jlong durationMs) {
+    sessionOf(session)->listener().onTimedMetadata(
+        {.schemeIdUri = str(env, scheme), .value = str(env, value), .id = str(env, id), .data = str(env, data),
+         .presentationTimeMs = presentationMs, .durationMs = durationMs});
+}
+KOMPOZ_SESSION(nativeError, jint kind, jstring message) {
+    // (SOURCE 0, NETWORK 1, CODEC 2, UNKNOWN 3: SessionErrorKind's order)
+    sessionOf(session)->listener().onError(kompoz::detail::SessionErrorKind(kind), str(env, message));
 }
 // The activity into picture-in-picture or out of it: the player that went in follows.
 extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozActivity_nativePip(JNIEnv*, jclass, jboolean active) {
