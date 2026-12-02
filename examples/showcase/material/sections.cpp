@@ -610,10 +610,11 @@ fun VideoPlayerSection() {
                 FilterChip(selected = playerState.playbackSpeed == speed, onClick = { playerState.playbackSpeed = speed }, label = { Text("${speed}x") })
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            FilterChip(selected = playerState.repeatMode == RepeatMode.OFF, onClick = { playerState.repeatMode = RepeatMode.OFF }, label = { Text("Tekrar yok") })
-            FilterChip(selected = playerState.repeatMode == RepeatMode.ONE, onClick = { playerState.repeatMode = RepeatMode.ONE }, label = { Text("Bunu tekrarla") })
-            FilterChip(selected = playerState.repeatMode == RepeatMode.ALL, onClick = { playerState.repeatMode = RepeatMode.ALL }, label = { Text("Hepsini tekrarla") })
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Tekrar", style = MaterialTheme.typography.labelMedium)
+            FilterChip(selected = playerState.repeatMode == RepeatMode.OFF, onClick = { playerState.repeatMode = RepeatMode.OFF }, label = { Text("Yok") })
+            FilterChip(selected = playerState.repeatMode == RepeatMode.ONE, onClick = { playerState.repeatMode = RepeatMode.ONE }, label = { Text("Bu") })
+            FilterChip(selected = playerState.repeatMode == RepeatMode.ALL, onClick = { playerState.repeatMode = RepeatMode.ALL }, label = { Text("Hepsi") })
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -621,7 +622,8 @@ fun VideoPlayerSection() {
                 Text("Altyazı", modifier = Modifier.padding(start = 8.dp))
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // (the sound tracks to choose from, where the media has more than one)
+        if (playerState.tracks.count { it.type == TrackType.AUDIO } > 1) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (track in playerState.tracks) {
                 if (track.type == TrackType.AUDIO) {
                     FilterChip(selected = track.selected, onClick = { playerState.selectTrack(track) },
