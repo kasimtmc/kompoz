@@ -48,6 +48,17 @@
   metinleri, kareye tam (konumu içeren kareyi hedefleyen) ya da anahtar kareye sarmalar, canlı pencereler, hızla
   değişen perde, çizilen ve atlanan kareler ile ara bellekteki süre, akışın zamanlı üst verisi (DASH olayları, HLS'in
   ID3'ü).
+- **Windows ve macOS'ta video oynatıcı: Nucleus'un oturumları** (3. aşama): Media Foundation'ın Media Engine'i ve
+  AVPlayer, Nucleus'un Windows ve macOS oturumları gibi, her kaynak kendi oynatıcısıyla: döngüyü oynatıcı yapar,
+  sarmalar (Windows'ta bir seferde bir tane, duraklatılmışkenki karesi gelmezse yeniden sarılır; macOS'ta anahtar
+  kareye sarma video parçasının örnek imleçleriyle), parçalar (Media Foundation'ın ses akışları; AVFoundation'ın ses
+  ve altyazı seçenekleri, altyazıların metni bir legible çıktısından, oynatıcının kendi çizimi bastırılmış; bir HLS
+  akışının çeşitleri sınırlanır), canlı pencereler, çizilen ve atlanan kareler ile ara bellekteki süre, macOS'ta
+  hızla değişen perde ve zamanlı ID3. İstek başlıkları Kompoz'un yerel bir vekil sunucusundan geçer (WinINet,
+  NSURLSession): oynatıcılar bir uygulamanınkileri göndermez. Tanınmayan bir kaynak (bir metin dosyası) artık
+  Nucleus'un sözleşmesinin dediği gibi `SourceError`'dır, Linux'ta da. Platform testlerinde iki filme
+  (tests/data/red.mp4, tests/data/tracks.mp4: iki ses parçası ve altyazı) ve başlıkları denetleyen küçük bir HTTP
+  sunucusuna karşı denendi.
 - **Pencere yerleşimi** (Compose Desktop'un `WindowPlacement`'ı): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) Wayland'de bileşikleştiriciye, X11'de pencere yöneticisine
   (EWMH) soruluyor ve kullanıcı değiştirdikçe geri okunuyor.

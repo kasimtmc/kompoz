@@ -794,7 +794,7 @@ void videoIsPlayedByMediaFoundation() {
         CHECK(server.header("authorization") == "Bearer k" && !overHttp->error);
         session->release();
     }
-    // Tracks: two sound tracks, the first playing, the second chosen.
+    // Tracks: two sound tracks, the engine's default playing, the other chosen, then the default again.
     auto tracksHeard = std::make_shared<SessionHeard>();
     session = engine->open(KOMPOZ_TEST_DATA "tracks.mp4", tracksHeard, {});
     auto audio = [&] {
@@ -805,20 +805,22 @@ void videoIsPlayedByMediaFoundation() {
     };
     CHECK(tracksHeard->until([&] { return tracksHeard->info && audio().size() == 2; }, 10));
     std::string second;
+    size_t first = 0;
     {
         std::lock_guard l(tracksHeard->lock);
         for (const MediaTrack& t : tracksHeard->tracks)
             std::printf("  track %s %s %s%s\n", t.id.c_str(), t.label.value_or("").c_str(), t.language.value_or("").c_str(), t.selected ? " (selected)" : "");
         std::vector<MediaTrack> a = audio();
         if (a.size() == 2) {
-            CHECK(a[0].selected && !a[1].selected);
-            second = a[1].id;
+            CHECK(a[0].selected != a[1].selected);
+            first = a[0].selected ? 0 : 1;
+            second = a[1 - first].id;
         }
     }
     session->selectTrack(second);
-    CHECK(tracksHeard->until([&] { auto a = audio(); return a.size() == 2 && !a[0].selected && a[1].selected; }, 5));
+    CHECK(tracksHeard->until([&] { auto a = audio(); return a.size() == 2 && !a[first].selected && a[1 - first].selected; }, 5));
     session->clearTrackSelection(TrackType::AUDIO);
-    CHECK(tracksHeard->until([&] { auto a = audio(); return a.size() == 2 && a[0].selected && !a[1].selected; }, 5));
+    CHECK(tracksHeard->until([&] { auto a = audio(); return a.size() == 2 && a[first].selected && !a[1 - first].selected; }, 5));
     session->release();
     // Not media: the source's error (not recognised); not there: the source's too.
     fs::path dir = fs::temp_directory_path() / ("kompoz-video-" + std::to_string(GetCurrentProcessId()));

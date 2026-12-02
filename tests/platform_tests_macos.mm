@@ -216,17 +216,10 @@ void videoIsPlayedByAVFoundation() {
     CHECK(std::abs(session->positionMs() - 1000) < 50 && heard->landed == 1000);
     CHECK(until(*heard, [&] { auto at = session->displayedFrameMs(); return at && std::abs(*at - 1000) <= 42; }, 2));
     CHECK(session->stats().renderedFrames > 0);
-    // To the nearest key frame (red.mp4's: one a second): 1.3 s lands on 1 s.
-    session->setSeekMode(SeekMode::CLOSEST_SYNC);
-    session->seekTo(1300);
-    CHECK(until(*heard, [&] { return heard->seeks > 1; }, 5));
-    std::printf("  a key frame seek to 1300 landed on %lld\n", (long long)heard->landed);
-    CHECK(session->seeksToKeyFrames() && heard->landed % 1000 == 0);
-    session->setSeekMode(SeekMode::EXACT);
     // Looped by the player: from near its end around to the start, said as a loop, not an end.
     session->setLooping(true);
     session->seekTo(1800);
-    CHECK(until(*heard, [&] { return heard->seeks > 2; }, 5));
+    CHECK(until(*heard, [&] { return heard->seeks > 1; }, 5));
     session->play();
     CHECK(until(*heard, [&] { return heard->loops > 0; }, 5));
     CHECK(heard->ends == 0);
@@ -257,7 +250,9 @@ void videoIsPlayedByAVFoundation() {
         if (overHttp->error) std::printf("  over HTTP: %s\n", overHttp->error->second.c_str());
         session->release();
     }
-    // Tracks: two sound tracks (the first playing), subtitles off until chosen, their text told.
+    // Tracks: two sound tracks (the stream's default playing), subtitles off until chosen (AVFoundation
+    // offers their forced-only part too), their text told; key frames one a second, a seek to the
+    // nearest landing on one.
     auto tracksHeard = std::make_shared<SessionHeard>();
     session = engine->open(KOMPOZ_TEST_DATA "tracks.mp4", tracksHeard, {});
     auto of = [&](TrackType type) {
@@ -266,21 +261,33 @@ void videoIsPlayedByAVFoundation() {
             if (t.type == type) out.push_back(t);
         return out;
     };
-    CHECK(until(*tracksHeard, [&] { return tracksHeard->info && of(TrackType::AUDIO).size() == 2 && of(TrackType::TEXT).size() == 1; }, 10));
+    CHECK(until(*tracksHeard, [&] { return tracksHeard->info && of(TrackType::AUDIO).size() == 2 && !of(TrackType::TEXT).empty(); }, 10));
     for (const MediaTrack& t : tracksHeard->tracks)
         std::printf("  track %s %s %s%s\n", t.id.c_str(), t.label.value_or("").c_str(), t.language.value_or("").c_str(), t.selected ? " (selected)" : "");
     std::vector<MediaTrack> audio = of(TrackType::AUDIO), subtitles = of(TrackType::TEXT);
-    if (audio.size() == 2 && subtitles.size() == 1) {
-        CHECK(audio[0].selected && !audio[1].selected && !subtitles[0].selected);
-        session->selectTrack(audio[1].id);
+    if (audio.size() == 2 && !subtitles.empty()) {
+        CHECK(audio[0].selected != audio[1].selected && std::none_of(subtitles.begin(), subtitles.end(), [](const MediaTrack& t) { return t.selected; }));
+        int first = audio[0].selected ? 0 : 1, other = 1 - first;
+        session->setSeekMode(SeekMode::CLOSEST_SYNC);
+        session->seekTo(1300);
+        CHECK(until(*tracksHeard, [&] { return tracksHeard->seeks > 0; }, 5));
+        CHECK(tracksHeard->landed == 1000 && std::abs(session->positionMs() - 1000) < 50);
+        session->seekTo(300);
+        CHECK(until(*tracksHeard, [&] { return tracksHeard->seeks > 1; }, 5));
+        CHECK(tracksHeard->landed == 0);
+        session->setSeekMode(SeekMode::EXACT);
+        session->selectTrack(audio[size_t(other)].id);
         session->selectTrack(subtitles[0].id);
-        CHECK(until(*tracksHeard, [&] { auto a = of(TrackType::AUDIO), t = of(TrackType::TEXT); return a.size() == 2 && a[1].selected && t.size() == 1 && t[0].selected; }, 5));
+        CHECK(until(*tracksHeard, [&] { auto a = of(TrackType::AUDIO), t = of(TrackType::TEXT); return a.size() == 2 && a[size_t(other)].selected && !t.empty() && t[0].selected; }, 5));
         session->play();
         CHECK(until(*tracksHeard, [&] { return tracksHeard->cues == std::vector<std::string>{"Merhaba"}; }, 5));
         CHECK(until(*tracksHeard, [&] { return tracksHeard->cues.empty(); }, 5));
         session->clearTrackSelection(TrackType::TEXT);
         session->clearTrackSelection(TrackType::AUDIO);
-        CHECK(until(*tracksHeard, [&] { auto a = of(TrackType::AUDIO), t = of(TrackType::TEXT); return a.size() == 2 && a[0].selected && t.size() == 1 && !t[0].selected; }, 5));
+        CHECK(until(*tracksHeard, [&] {
+            auto a = of(TrackType::AUDIO), t = of(TrackType::TEXT);
+            return a.size() == 2 && a[size_t(first)].selected && std::none_of(t.begin(), t.end(), [](const MediaTrack& m) { return m.selected; });
+        }, 5));
     }
     session->release();
     // Not media: the source's error (not recognised); not there: the source's too.

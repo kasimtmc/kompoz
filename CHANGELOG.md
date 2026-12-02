@@ -47,6 +47,16 @@
   media's tracks and their choice (ExoPlayer's overrides), its subtitles' cues, frame-exact seeks (aimed at the frame
   containing the position) or key-frame ones, live windows, the pitch shifted with the speed, the frames rendered and
   dropped and what is buffered, and the stream's timed metadata (DASH events, HLS's ID3).
+- **Video player on Windows and macOS: Nucleus's sessions** (stage 3): Media Foundation's Media Engine and AVPlayer
+  as Nucleus's Windows and macOS sessions, each source a player of its own: looping by the player, seeks (one in
+  flight on Windows, a paused one's frame sought again if it doesn't come; key-frame seeks on macOS by the video
+  track's sample cursors), the tracks (Media Foundation's sound streams; AVFoundation's sound and subtitle options,
+  the subtitles' text from a legible output, the player's own drawing of them suppressed; an HLS stream's variants
+  capped), live windows, the frames rendered and dropped and what is buffered, the pitch shifted with the speed on
+  macOS, timed ID3 on macOS. Request headers go through a loopback proxy of Kompoz's (WinINet, NSURLSession), the
+  players sending none of an app's. A source that isn't recognised (a text file) is a `SourceError` now, as Nucleus's
+  contract says, on Linux too. Tested in the platform tests against two movies (tests/data/red.mp4,
+  tests/data/tracks.mp4: two sound tracks and subtitles) and a little HTTP server checking the headers.
 - **Window placement** (Compose Desktop's `WindowPlacement`): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) asked of the compositor on Wayland and the window manager on
   X11 (EWMH), and read back as the user changes it.
