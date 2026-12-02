@@ -13,6 +13,12 @@
   Linux'ta GStreamer oynatıyor (`KOMPOZ_WITH_GSTREAMER`, bulunduğunda açık): playbin'in kareleri yüzeyin boyutuna
   küçültülüp diğer içerik gibi çiziliyor, sesi scaletempo'dan (başka hızlarda perde korunur) masaüstünün ses
   sunucusuna gidiyor. Linux platform testlerinde GStreamer'a karşı sınandı.
+- **Windows'ta ve macOS'ta video oynatıcı**: Windows'un Media Foundation Media Engine'i (kare sunucu kipinde, her resim
+  yüzeyin boyutunda bir bitmap'e aktarılır; kendi iş parçacığında) ve macOS'un AVPlayer'ı (yüzeyin boyutunda bir
+  AVPlayerItemVideoOutput, ekranın hızında okunur); ikisi de sesi kendisi çalar, başka hızlarda perdesi korunur.
+  Windows ve macOS platform testlerinde küçük bir H.264 ve AAC filme (tests/data/red.mp4) karşı sınandı.
+  `WindowState.placement` orada da; kullanıcı değiştirdikçe geri okunur: Windows'ta tam ekran Compose Desktop'unki
+  gibi (çerçevesiz pencere monitörünü kaplar), macOS'ta kendi alanı.
 - **Android'de video oynatıcı**: Media3'ün ExoPlayer'ı (kütüphanenin Android'i gibi); kareleri bir SurfaceTexture'a
   çözülüyor, kendi iş parçacığında (OpenGL ES; çözücü ne verirse sürücü çevirir) yüzeyin boyutunda RGBA'ya çiziliyor,
   sonra diğer içerik gibi çiziliyor. Ses kipi (sesin odağı alınır ya da diğer uygulamalara bırakılır, kulaklık çıkınca

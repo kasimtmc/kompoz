@@ -238,7 +238,7 @@ fun Phones(apps: List<String>) {
 }
 ```
 
-`WindowState` holds its size (dp), whether it is minimized and its `placement` (`WindowPlacement.Floating`, `Maximized` or `Fullscreen`; `rememberWindowState(placement = …)`), all set from code (the window follows) and read back as the user changes them (on Linux; elsewhere as yet the placement only goes to the window); `toFront()` restores it and brings it to the front with the keyboard's focus. `visible = false` keeps it composed but not shown. Closing the app's window closes them all. On Android and the web, which give an app one window, a `Window` isn't shown. A script reaches one by its title: `@Messages: shot messages.png` (see [Tools](tools.md)).
+`WindowState` holds its size (dp), whether it is minimized and its `placement` (`WindowPlacement.Floating`, `Maximized` or `Fullscreen`; `rememberWindowState(placement = …)`), all set from code (the window follows) and read back as the user changes them (on Linux, Windows and macOS: fullscreen there is the window without its frame covering its monitor on Windows, as Compose Desktop's, and a space of its own on macOS); `toFront()` restores it and brings it to the front with the keyboard's focus. `visible = false` keeps it composed but not shown. Closing the app's window closes them all. On Android and the web, which give an app one window, a `Window` isn't shown. A script reaches one by its title: `@Messages: shot messages.png` (see [Tools](tools.md)).
 
 ## Platforms
 

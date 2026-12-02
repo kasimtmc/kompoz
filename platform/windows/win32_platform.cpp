@@ -21,6 +21,7 @@
 #if KOMPOZ_WEBVIEW2
 #include "webview2.hpp"  // (after UNICODE)
 #endif
+#include "video_mf.hpp"
 
 #include <cfgmgr32.h>
 #include <dbt.h>
@@ -460,6 +461,7 @@ public:
 #if KOMPOZ_WEBVIEW2
         webview2::init();  // (WebView's pages: Edge WebView2, where it is)
 #endif
+        video_mf::init();  // (the video player: Media Foundation's Media Engine)
         return wakeEvent_ && timer_ && (RegisterClassExW(&c) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
     }
 
@@ -602,6 +604,35 @@ public:
         return true;
     }
 
+    // The placement made so: into fullscreen (its place and frame kept), out of it (put back), then
+    // maximized or restored.
+    void place(WindowPlacement placement) {
+        if (placement == WindowPlacement::Fullscreen) {
+            if (fullscreen_) return;
+            restorePlacement_.length = sizeof restorePlacement_;
+            GetWindowPlacement(hwnd_, &restorePlacement_);
+            restoreStyle_ = GetWindowLongPtrW(hwnd_, GWL_STYLE);
+            MONITORINFO monitor{.cbSize = sizeof(MONITORINFO)};
+            GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &monitor);
+            fullscreen_ = true;
+            SetWindowLongPtrW(hwnd_, GWL_STYLE, (restoreStyle_ & ~LONG_PTR(WS_OVERLAPPEDWINDOW)) | WS_POPUP);
+            const RECT& r = monitor.rcMonitor;
+            SetWindowPos(hwnd_, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+            return;
+        }
+        if (fullscreen_) {
+            fullscreen_ = false;
+            SetWindowLongPtrW(hwnd_, GWL_STYLE, restoreStyle_);
+            SetWindowPlacement(hwnd_, &restorePlacement_);
+            SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+        if (placement == WindowPlacement::Maximized) {
+            if (!IsZoomed(hwnd_)) ShowWindow(hwnd_, SW_MAXIMIZE);
+        } else if (IsZoomed(hwnd_)) {
+            ShowWindow(hwnd_, SW_RESTORE);
+        }
+    }
+
     // A popup at its anchor's monitor's top or bottom (whichever the anchor is nearer: where the
     // taskbar is) inside its work area, along it at the anchor.
     void placePopup() {
@@ -624,6 +655,7 @@ public:
         if (secondary_ || !hwnd_) return false;
         if (shown) {
             ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
+            if (std::optional<WindowPlacement> asked = std::exchange(pendingPlacement_, std::nullopt)) place(*asked);
             SetForegroundWindow(hwnd_);
             needFrame_ = true;
             events_.push_back({.type = EventType::Shown});
@@ -689,6 +721,27 @@ public:
     }
     void setMinimized(bool minimized) override {
         if (hwnd_) ShowWindow(hwnd_, minimized ? SW_MINIMIZE : SW_RESTORE);
+    }
+    // Floating, maximized (Windows' own) or fullscreen (as Compose Desktop's: without its frame,
+    // covering its monitor; where and what it was put back as it leaves); a hidden window's once it
+    // is shown (maximizing it would show it).
+    void setPlacement(WindowPlacement placement) override {
+        if (!hwnd_) return;
+        if (!IsWindowVisible(hwnd_)) {
+            pendingPlacement_ = placement;
+            return;
+        }
+        place(placement);
+    }
+    std::optional<WindowPlacement> placement() const override {
+        if (!hwnd_ || pendingPlacement_) return std::nullopt;
+        if (fullscreen_) return WindowPlacement::Fullscreen;
+        WINDOWPLACEMENT p{};
+        p.length = sizeof p;
+        if (!GetWindowPlacement(hwnd_, &p)) return std::nullopt;
+        // (minimized: what it is restored to)
+        bool maximized = p.showCmd == SW_SHOWMAXIMIZED || (p.showCmd == SW_SHOWMINIMIZED && (p.flags & WPF_RESTORETOMAXIMIZED));
+        return maximized ? WindowPlacement::Maximized : WindowPlacement::Floating;
     }
     // Restored if minimized, and to the foreground (which Windows allows while the app is in it: the
     // user's last input was in one of its windows).
@@ -818,6 +871,10 @@ public:
 
 private:
     HWND hwnd_ = nullptr;
+    bool fullscreen_ = false;
+    WINDOWPLACEMENT restorePlacement_{};  // (what it was before fullscreen)
+    LONG_PTR restoreStyle_ = 0;
+    std::optional<WindowPlacement> pendingPlacement_;  // (asked of a hidden window)
     std::string title_ = "Kompoz";
     int width_ = 1, height_ = 1;  // pixels
     UINT dpi_ = 96;

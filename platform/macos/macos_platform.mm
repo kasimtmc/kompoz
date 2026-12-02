@@ -4,6 +4,7 @@
 #include "../common/clip_formats.hpp"
 #include "../common/system.hpp"
 #if KOMPOZ_WKWEBVIEW
+#include "video_av.hpp"
 #include "webview_wk.hpp"
 #endif
 
@@ -264,6 +265,7 @@ public:
         [NSApp finishLaunching];
 #if KOMPOZ_WKWEBVIEW
         wkwebview::init();  // (WebView's pages: WKWebView)
+        video_av::init();   // (the video player: AVFoundation's AVPlayer)
 #endif
         // SIGINT and SIGTERM (Ctrl+C in a terminal, scripts/dev.sh's restart) as a quit, as SDL
         // made them: the app writes its state on the way out.
@@ -461,6 +463,47 @@ public:
         if (minimized) [window_ miniaturize:nil];
         else [window_ deminiaturize:nil];
     }
+    // Floating, maximized (zoomed: the screen's visible part) or fullscreen (a space of its own, as
+    // the green button's). Out of fullscreen first where another is asked: AppKit animates it, the
+    // rest once it is out (fullscreenChanged). While it changes, what it is isn't read back.
+    void setPlacement(WindowPlacement placement) override {
+        if (!window_) return;
+        askedPlacement_ = placement;
+        placementChanging_ = true;
+        bool full = (window_.styleMask & NSWindowStyleMaskFullScreen) != 0;
+        if (placement == WindowPlacement::Fullscreen) {
+            if (full) {
+                placementChanging_ = false;
+                return;
+            }
+            window_.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+            [window_ toggleFullScreen:nil];
+            return;
+        }
+        if (full) {
+            [window_ toggleFullScreen:nil];
+            return;
+        }
+        zoom(placement);
+    }
+    std::optional<WindowPlacement> placement() const override {
+        if (!window_ || placementChanging_) return std::nullopt;
+        if (window_.styleMask & NSWindowStyleMaskFullScreen) return WindowPlacement::Fullscreen;
+        return window_.isZoomed ? WindowPlacement::Maximized : WindowPlacement::Floating;
+    }
+    // In or out of fullscreen (the window's delegate): what was asked done now.
+    void fullscreenChanged(bool entered) {
+        push({.type = EventType::MetricsChanged});
+        if (!placementChanging_) return;
+        if (entered || askedPlacement_ == WindowPlacement::Fullscreen) placementChanging_ = false;
+        else zoom(askedPlacement_);
+    }
+    void zoom(WindowPlacement placement) {
+        if ((placement == WindowPlacement::Maximized) != bool(window_.isZoomed)) [window_ zoom:nil];
+        placementChanging_ = false;
+        push({.type = EventType::MetricsChanged});
+    }
+
     void raise() override {
         if (!window_) return;
         if (window_.miniaturized) [window_ deminiaturize:nil];
@@ -562,6 +605,8 @@ public:
 private:
     KompozDelegate* delegate_ = nil;
     NSWindow* window_ = nil;
+    WindowPlacement askedPlacement_ = WindowPlacement::Floating;
+    bool placementChanging_ = false;
     KompozView* view_ = nil;
     CAMetalLayer* layer_ = nil;
     std::string title_ = "Kompoz";
@@ -920,6 +965,12 @@ using kompoz::platform::MouseButton;
 }
 - (void)windowDidDeminiaturize:(NSNotification*)n {
     if (platform) platform->push({.type = EventType::Restored});
+}
+- (void)windowDidEnterFullScreen:(NSNotification*)n {
+    if (platform) platform->fullscreenChanged(true);
+}
+- (void)windowDidExitFullScreen:(NSNotification*)n {
+    if (platform) platform->fullscreenChanged(false);
 }
 - (void)windowDidChangeScreen:(NSNotification*)n {
     if (platform) platform->push({.type = EventType::MetricsChanged});  // (its refresh rate)

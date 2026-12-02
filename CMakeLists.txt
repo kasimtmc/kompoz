@@ -321,6 +321,10 @@ if(KOMPOZ_BUILD_APP)
             set_source_files_properties(platform/macos/webview_wk.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
             target_compile_definitions(kompoz_app PRIVATE KOMPOZ_WKWEBVIEW=1)
             target_link_libraries(kompoz_app PUBLIC "-framework WebKit")
+            # The video player's engine (videoplayer.hpp): AVFoundation's AVPlayer (platform/macos/video_av.mm).
+            target_sources(kompoz_app PRIVATE platform/macos/video_av.mm)
+            set_source_files_properties(platform/macos/video_av.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+            target_link_libraries(kompoz_app PUBLIC "-framework CoreMedia" "-framework CoreVideo")
         endif()
     endif()
     if(NOT APPLE AND NOT EMSCRIPTEN)
@@ -462,9 +466,10 @@ if(KOMPOZ_BUILD_APP)
         # Windows' accent color (DWM's, in the registry): dynamic color. Screen readers read the
         # semantics tree through UI Automation. Kompoz's Win32 platform (platform/windows).
         target_sources(kompoz_app PRIVATE platform/windows/desktop_accent.cpp platform/windows/uia_bridge.cpp
-                       platform/windows/win32_platform.cpp platform/windows/win32_tray.cpp platform/windows/file_dialog.cpp platform/common/egl_window.cpp)
+                       platform/windows/win32_platform.cpp platform/windows/win32_tray.cpp platform/windows/file_dialog.cpp platform/common/egl_window.cpp
+                       platform/windows/video_mf.cpp)  # (the video player's engine: Media Foundation's Media Engine)
         target_compile_definitions(kompoz_app PRIVATE KOMPOZ_DESKTOP_ACCENT=1 KOMPOZ_UIA=1 KOMPOZ_WIN32=1)
-        target_link_libraries(kompoz_app PUBLIC uiautomationcore ole32 oleaut32 dwmapi imm32 winmm cfgmgr32 shell32 uuid)
+        target_link_libraries(kompoz_app PUBLIC uiautomationcore ole32 oleaut32 dwmapi imm32 winmm cfgmgr32 shell32 uuid mfplat mfreadwrite mfuuid shlwapi)
         # WebView's engine (webview.hpp): Edge WebView2, its pages captured into images
         # (platform/windows/webview2.cpp). Its headers: the Microsoft.Web.WebView2 package's
         # (scripts/fetch-deps.sh puts it in third_party/webview2; vcpkg's webview2 port); its loader,
@@ -526,8 +531,10 @@ if(KOMPOZ_BUILD_APP)
         endif()
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND WIN32)
-        add_executable(kompoz_platform_tests tests/platform_tests_windows.cpp platform/windows/uia_bridge.cpp)
-        target_compile_definitions(kompoz_platform_tests PRIVATE NOMINMAX)
+        add_executable(kompoz_platform_tests tests/platform_tests_windows.cpp platform/windows/uia_bridge.cpp platform/windows/video_mf.cpp
+                       platform/common/system.cpp)
+        target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core)
+        target_compile_definitions(kompoz_platform_tests PRIVATE NOMINMAX KOMPOZ_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/")
         target_link_libraries(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,INTERFACE_LINK_LIBRARIES>)
         if(KOMPOZ_WEBVIEW2_INCLUDE AND NOT KOMPOZ_WITH_WEBVIEW2 STREQUAL "OFF")  # (WebView's engine, with WebView2 itself)
             target_sources(kompoz_platform_tests PRIVATE platform/windows/webview2.cpp)
@@ -535,10 +542,13 @@ if(KOMPOZ_BUILD_APP)
             target_compile_definitions(kompoz_platform_tests PRIVATE KOMPOZ_WEBVIEW2=1)
         endif()
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
-    elseif(KOMPOZ_BUILD_TESTS AND APPLE AND NOT IOS)  # (WebView's engine, with WebKit itself)
-        add_executable(kompoz_platform_tests tests/platform_tests_macos.mm platform/macos/webview_wk.mm)
-        set_source_files_properties(tests/platform_tests_macos.mm platform/macos/webview_wk.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-        target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core "-framework AppKit" "-framework WebKit")
+    elseif(KOMPOZ_BUILD_TESTS AND APPLE AND NOT IOS)  # (WebView's and the video player's engines, with WebKit and AVFoundation themselves)
+        add_executable(kompoz_platform_tests tests/platform_tests_macos.mm platform/macos/webview_wk.mm platform/macos/video_av.mm
+                       platform/common/system.cpp)
+        set_source_files_properties(tests/platform_tests_macos.mm platform/macos/webview_wk.mm platform/macos/video_av.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+        target_compile_definitions(kompoz_platform_tests PRIVATE KOMPOZ_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/")
+        target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core "-framework AppKit" "-framework WebKit" "-framework AVFoundation"
+                              "-framework CoreMedia" "-framework CoreVideo" "-framework QuartzCore")
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND EMSCRIPTEN)  # (WebView's engine, in the browser: emrun build-web/kompoz_platform_tests.html)
         add_executable(kompoz_platform_tests tests/platform_tests_web.cpp platform/web/webview_iframe.cpp)

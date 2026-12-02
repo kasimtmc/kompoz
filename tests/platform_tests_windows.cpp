@@ -1,8 +1,10 @@
 // Tests of the Windows platform code that runs without the app's window: the UI Automation bridge,
 // on a window of the tests' own, asked through UI Automation's own client (IUIAutomation), as
-// Narrator asks.
+// Narrator asks; WebView2; the video player's engine on Media Foundation.
 
 #include "../platform/windows/uia_bridge.hpp"
+#include "../platform/windows/video_mf.hpp"
+#include "kompoz/videoplayer.hpp"
 #if KOMPOZ_WEBVIEW2
 #include "../platform/windows/webview2.hpp"
 #include "kompoz/webview.hpp"
@@ -19,6 +21,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -710,6 +714,98 @@ void webView2ShowsPages() {
 }
 #endif
 
+// The video player's engine on Media Foundation's Media Engine: a little H.264 and AAC movie
+// (tests/data/red.mp4: red, 64x48, 24 fps, two seconds, stereo at 44.1 kHz) opened (what is known
+// of it, its first frame red), scaled, sought, played to its end at twice the speed; a file that
+// isn't media, and one that isn't there, said so.
+void videoIsPlayedByMediaFoundation() {
+    std::printf("video played by Media Foundation\n");
+    namespace fs = std::filesystem;
+    video_mf::init();
+    std::mutex lock;
+    std::vector<std::function<void()>> posted;
+    auto post = [&](std::function<void()> f) {
+        std::lock_guard l(lock);
+        posted.push_back(std::move(f));
+    };
+    auto until = [&](const std::function<bool()>& done, double seconds) {
+        auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+        while (std::chrono::steady_clock::now() < end) {
+            std::vector<std::function<void()>> now;
+            {
+                std::lock_guard l(lock);
+                now.swap(posted);
+            }
+            for (auto& f : now) f();
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    };
+    std::optional<detail::VideoEngine::Info> info;
+    std::optional<VideoPlayerError> error;
+    int frames = 0, seeked = 0, ended = 0;
+    detail::VideoEngine::Events events{
+        .frame = [&] { ++frames; },
+        .info = [&](detail::VideoEngine::Info i) { info = i; },
+        .seeked = [&] { ++seeked; },
+        .ended = [&] { ++ended; },
+        .error = [&](VideoPlayerError e) { error = e; },
+    };
+    std::unique_ptr<detail::VideoEngine> engine = detail::makeVideoEngine({}, events, post);
+    CHECK(engine != nullptr);
+    if (!engine) return;
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    // Opened: paused on its first frame, what it is told.
+    engine->open(KOMPOZ_TEST_DATA "red.mp4");
+    CHECK(until([&] { return info && frames > 0; }, 10));
+    if (info) {
+        std::printf("  %dx%d, %.2f s, %.1f fps, %d channels at %d Hz, %s\n", info->width, info->height, info->duration, info->frameRate,
+                    info->audioChannels, info->audioSampleRate, info->mimeType.value_or("?").c_str());
+        CHECK(info->width == 64 && info->height == 48 && std::abs(info->duration - 2.0) < 0.1);
+        CHECK(std::abs(info->frameRate - 24) < 0.01f && info->audioChannels == 2 && info->audioSampleRate == 44100);
+    }
+    CHECK(engine->lastFrame(rgba, w, h) && w == 64 && h == 48 && rgba.size() == 64u * 48 * 4);
+    if (rgba.size() >= 4) CHECK(rgba[0] > 200 && rgba[1] < 60 && rgba[2] < 60 && rgba[3] == 255);  // (red, opaque)
+    // Scaled down for a smaller surface, played: its frames that size.
+    engine->setOutputSize(32, 24);
+    engine->play();
+    CHECK(until([&] { return engine->lastFrame(rgba, w, h) && w == 32 && h == 24; }, 3));
+    // Sought: there once it says so.
+    engine->pause();
+    engine->seek(1.0);
+    CHECK(until([&] { return seeked > 0; }, 5));
+    CHECK(until([&] { return std::abs(engine->position() - 1.0) < 0.1; }, 1));
+    // From the start at twice the speed: at its end in about a second.
+    engine->seek(0);
+    CHECK(until([&] { return seeked > 1; }, 5));
+    engine->setRate(2);
+    auto start = std::chrono::steady_clock::now();
+    engine->play();
+    CHECK(until([&] { return ended > 0; }, 5));
+    double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::printf("  at its end in %.2f s at twice the speed\n", took);
+    CHECK(took < 1.6);
+    CHECK(!error);
+    // Not media: the coding's error; not there: the source's.
+    fs::path dir = fs::temp_directory_path() / ("kompoz-video-" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(dir);
+    fs::path text = dir / "notes.txt";
+    std::ofstream(text) << "not a video at all, just some words";
+    engine->open(text.string());
+    CHECK(until([&] { return error.has_value(); }, 5));
+    CHECK(error && std::holds_alternative<VideoPlayerError::CodecError>(error->kompoz_value));
+    if (error) std::printf("  not media: %s\n", error->message().c_str());
+    error.reset();
+    engine->open((dir / "missing.mp4").string());
+    CHECK(until([&] { return error.has_value(); }, 5));
+    CHECK(error && std::holds_alternative<VideoPlayerError::SourceError>(error->kompoz_value));
+    if (error) std::printf("  not there: %s\n", error->message().c_str());
+    engine.reset();
+    fs::remove_all(dir);
+}
+
 } // namespace
 
 int main() {
@@ -717,6 +813,7 @@ int main() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     uiaBridgeServesTheTree();
     CoUninitialize();
+    videoIsPlayedByMediaFoundation();
 #if KOMPOZ_WEBVIEW2
     // (WebView2 on a thread of its own, single-threaded COM's, as a UI thread)
     std::thread([] {

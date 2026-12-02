@@ -238,7 +238,7 @@ fun Phones(apps: List<String>) {
 }
 ```
 
-`WindowState` pencerenin boyutunu (dp), küçültülmüş olup olmadığını ve yerleşimini (`placement`: `WindowPlacement.Floating`, `Maximized` ya da `Fullscreen`; `rememberWindowState(placement = …)`) tutar; hepsi koddan ayarlanır (pencere ona uyar) ve kullanıcı değiştirdikçe geri okunur (Linux'ta; başka yerlerde şimdilik yerleşim yalnızca pencereye gider). `toFront()` pencereyi geri getirip klavye odağıyla öne çıkarır. `visible = false` onu oluşturulmuş ama gösterilmemiş tutar. Uygulamanın penceresini kapatmak hepsini kapatır. Bir uygulamaya tek pencere veren Android'de ve web'de bir `Window` gösterilmez. Bir betik birine başlığıyla ulaşır: `@Mesajlar: shot mesajlar.png` ([Araçlar](tools.md) sayfasına bakın).
+`WindowState` pencerenin boyutunu (dp), küçültülmüş olup olmadığını ve yerleşimini (`placement`: `WindowPlacement.Floating`, `Maximized` ya da `Fullscreen`; `rememberWindowState(placement = …)`) tutar; hepsi koddan ayarlanır (pencere ona uyar) ve kullanıcı değiştirdikçe geri okunur (Linux'ta, Windows'ta ve macOS'ta: tam ekran Windows'ta, Compose Desktop'unki gibi, çerçevesiz pencerenin monitörünü kaplamasıdır; macOS'ta kendi alanıdır). `toFront()` pencereyi geri getirip klavye odağıyla öne çıkarır. `visible = false` onu oluşturulmuş ama gösterilmemiş tutar. Uygulamanın penceresini kapatmak hepsini kapatır. Bir uygulamaya tek pencere veren Android'de ve web'de bir `Window` gösterilmez. Bir betik birine başlığıyla ulaşır: `@Mesajlar: shot mesajlar.png` ([Araçlar](tools.md) sayfasına bakın).
 
 ## Platformlar
 

@@ -13,6 +13,12 @@
   on when found): playbin's frames scaled down to the surface's size and drawn as any other content, its sound
   through scaletempo (the pitch kept at other speeds) to the desktop's sound server. Tested against GStreamer in the
   Linux platform tests.
+- **Video player on Windows and macOS**: Windows' Media Foundation Media Engine (frame-server mode, each picture
+  transferred into a bitmap the surface's size; on a thread of its own) and macOS' AVPlayer (an
+  AVPlayerItemVideoOutput at the surface's size, read at the display's pace), both playing the sound themselves with
+  its pitch kept at other speeds. Tested in the Windows and macOS platform tests against a little H.264 and AAC movie
+  (tests/data/red.mp4). `WindowState.placement` there too, read back as the user changes it: fullscreen on Windows as
+  Compose Desktop's (the window without its frame covering its monitor), on macOS a space of its own.
 - **Video player on Android**: Media3's ExoPlayer (as the library's Android), its frames decoded into a
   SurfaceTexture and drawn on a thread of their own (OpenGL ES, the driver converting whatever the decoder gives) into
   RGBA at the surface's size, then drawn as any other content. The audio mode (the sound's focus taken or left to other apps, paused as headphones come out),
