@@ -72,8 +72,10 @@
   GStreamer'ın float sesi bir tampon yoklamasında, Kompoz'un her Media Foundation motorundaki bir ses efekti,
   ExoPlayer'ın çıkışındaki bir AudioProcessor, AVFoundation'ın ses karışımındaki bir MTAudioProcessingTap; web'de
   WebAudio'nun kendi biquad, kazanç ve analiz düğümleri), onlardan sonra ölçülen `outputLevelDb`, Android'de de
-  `skipSilence` (ExoPlayer'ınki). Linux, Windows, macOS ve web'de test filmlerinin 440 Hz'lik tonunda denendi: +6
-  dB yükseltme 6 dB yukarı, 440 Hz'de -12 dB'lik bir bant 12 dB aşağı, aynı bant 5 kHz'de hiçbir şey. GStreamer'ın
+  `skipSilence` (ExoPlayer'ınki). Linux, Windows, macOS ve web'de 440 Hz'lik bir tonda denendi: +6 dB yükseltme
+  6 dB yukarı, 440 Hz'de -12 dB'lik bir bant 12 dB aşağı, aynı bant 5 kHz'de hiçbir şey (Linux, macOS ve web'de bir
+  oturumun kendisininki; CI'ında ses çıkışı olmayan Windows'ta efektin kendisi, macOS'ta da dokunuşu ayrıca bir
+  AVAssetReader üzerinden). GStreamer'ın
   `gstreamer-audio-1.0`'ı da artık gerekir. Gösterimin videosunda yükseltme, bir bas bandı, sessizliği atlama ve
   seviye var.
 - **Pencere yerleşimi** (Compose Desktop'un `WindowPlacement`'ı): `WindowState.placement` (`Floating`, `Maximized`,

@@ -16,8 +16,8 @@ void init();
 #ifdef __OBJC__
 #import <AVFoundation/AVFoundation.h>
 namespace kompoz::video_av {
-// The audio effects' audio mix on `track` (an MTAudioProcessingTap), as a session's item has it; nil
-// when the tap can't be made. (The platform tests run it through an AVAssetReader: no sound output there.)
-AVAudioMix* effectsMix(std::shared_ptr<platform::AudioEffects>& effects, AVAssetTrack* track);
+// The audio effects' audio mix on `track` and `others` (an MTAudioProcessingTap each), as a session's
+// item has it; nil when a tap can't be made. (The platform tests run it through an AVAssetReader too.)
+AVAudioMix* effectsMix(std::shared_ptr<platform::AudioEffects>& effects, AVAssetTrack* track, NSArray<AVAssetTrack*>* others = nil);
 }
 #endif

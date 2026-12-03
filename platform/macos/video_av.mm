@@ -157,8 +157,9 @@ void tapProcess(MTAudioProcessingTapRef tap, CMItemCount frames, MTAudioProcessi
 }
 } // namespace
 
-// An audio mix running the effects on `track`, or nil when the tap can't be made (video_av.hpp).
-AVAudioMix* effectsMix(std::shared_ptr<platform::AudioEffects>& effects, AVAssetTrack* track) {
+// An audio mix running the effects on `track` (and `others`: a media's other sound tracks, the
+// one chosen of them playing), or nil when the tap can't be made (video_av.hpp).
+AVAudioMix* effectsMix(std::shared_ptr<platform::AudioEffects>& effects, AVAssetTrack* track, NSArray<AVAssetTrack*>* others) {
     MTAudioProcessingTapCallbacks callbacks = {.version = kMTAudioProcessingTapCallbacksVersion_0,
                                                .clientInfo = &effects,
                                                .init = tapInit,
@@ -166,13 +167,20 @@ AVAudioMix* effectsMix(std::shared_ptr<platform::AudioEffects>& effects, AVAsset
                                                .prepare = tapPrepare,
                                                .unprepare = tapUnprepare,
                                                .process = tapProcess};
-    MTAudioProcessingTapRef tap = nullptr;
-    if (MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap) != noErr || !tap) return nil;
-    AVMutableAudioMixInputParameters* parameters = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:track];
-    parameters.audioTapProcessor = tap;
-    CFRelease(tap);
+    NSMutableArray* inputs = [NSMutableArray array];
+    NSMutableArray<AVAssetTrack*>* tracks = [NSMutableArray arrayWithObject:track];
+    for (AVAssetTrack* t in others)
+        if (![t isEqual:track]) [tracks addObject:t];
+    for (AVAssetTrack* t in tracks) {
+        MTAudioProcessingTapRef tap = nullptr;
+        if (MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap) != noErr || !tap) return nil;
+        AVMutableAudioMixInputParameters* parameters = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:t];
+        parameters.audioTapProcessor = tap;
+        CFRelease(tap);
+        [inputs addObject:parameters];
+    }
     AVMutableAudioMix* mix = [AVMutableAudioMix audioMix];
-    mix.inputParameters = @[parameters];
+    mix.inputParameters = inputs;
     return mix;
 }
 
@@ -686,11 +694,15 @@ private:
         if (!audioOnly_) [player_ seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
     }
 
-    // The tap, once: on the sound's track of a file (an audio mix is applied to file-based assets
-    // only; not where the sound is a media selection's or an HLS stream's).
+    // The taps, once: on a file's sound tracks (the one playing processed, whichever is chosen; an
+    // audio mix is applied to file-based assets only, not to an HLS stream's).
     void installEffects() {
-        if (!effectsWanted_ || effectsInstalled_ || !ready_ || !audioTrack_ || audioOptions_.count > 0 || variants_.count > 0) return;
-        if (AVAudioMix* mix = effectsMix(effects_, audioTrack_)) {
+        if (!effectsWanted_ || effectsInstalled_ || !ready_ || !audioTrack_ || variants_.count > 0 || !item_.tracks.count) return;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        NSArray<AVAssetTrack*>* audios = [item_.asset tracksWithMediaType:AVMediaTypeAudio];
+#pragma clang diagnostic pop
+        if (AVAudioMix* mix = effectsMix(effects_, audioTrack_, audios)) {
             item_.audioMix = mix;
             effectsInstalled_ = true;
         }

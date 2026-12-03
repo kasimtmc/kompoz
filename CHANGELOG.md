@@ -70,8 +70,10 @@
   (platform/common/audio_effects.hpp: GStreamer's float sound in a buffer probe, an audio effect of Kompoz's in every
   Media Foundation engine, an AudioProcessor in ExoPlayer's sink, an MTAudioProcessingTap on AVFoundation's audio
   mix; WebAudio's own biquad, gain and analyser nodes on the web), `outputLevelDb` measured after them, and
-  `skipSilence` on Android (ExoPlayer's). Tested on the test movies' 440 Hz tone on Linux, Windows, macOS and the web:
-  +6 dB of loudness 6 dB up, a -12 dB band on 440 Hz 12 dB down, the same band on 5 kHz nothing. GStreamer's
+  `skipSilence` on Android (ExoPlayer's). Tested on a 440 Hz tone on Linux, Windows, macOS and the web: +6 dB of
+  loudness 6 dB up, a -12 dB band on 440 Hz 12 dB down, the same band on 5 kHz nothing (a session's own on Linux, macOS
+  and the web; on Windows, whose CI has no sound output, the effect itself, and on macOS its tap through an
+  AVAssetReader too). GStreamer's
   `gstreamer-audio-1.0` is needed now too. The showcase's video has the loudness, a bass band, silence skipping and
   the level.
 - **Window placement** (Compose Desktop's `WindowPlacement`): `WindowState.placement` (`Floating`, `Maximized`,
