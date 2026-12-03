@@ -286,6 +286,27 @@ if(KOMPOZ_BUILD_APP)
         endif()
         message(STATUS "Kompoz: images: JPEG ${KOMPOZ_JPEG_HOW} ${KOMPOZ_JPEG_VERSION}, WebP ${KOMPOZ_WEBP_HOW}, HTTP ${KOMPOZ_CURL_HOW} (libjpeg-turbo, libwebp, libcurl; empty: not used)")
     endif()
+    # The video player's streaming modules (as Nucleus's media-hls, media-dash, media-smoothstreaming:
+    # an app links the ones it plays). On the web hls.js and dash.js (third_party/, from
+    # scripts/fetch-deps.sh) and Kompoz's JS over them, put before its code; on Android Media3's
+    # media3-exoplayer-hls, -dash and -smoothstreaming are the app's Gradle dependencies; the desktops'
+    # players have their own.
+    foreach(module hls dash smoothstreaming)
+        add_library(kompoz_media_${module} INTERFACE)
+        add_library(kompoz::media_${module} ALIAS kompoz_media_${module})
+    endforeach()
+    if(EMSCRIPTEN)
+        set(kompoz_js ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+        set(kompoz_web ${CMAKE_CURRENT_SOURCE_DIR}/platform/web)
+        if(NOT EXISTS ${kompoz_js}/hlsjs/dist/hls.min.js OR NOT EXISTS ${kompoz_js}/dashjs/dist/modern/umd/dash.all.min.js)
+            message(STATUS "Kompoz: no hls.js or dash.js in third_party/ (scripts/fetch-deps.sh): kompoz::media_hls, media_dash and media_smoothstreaming can't be linked")
+        endif()
+        target_link_options(kompoz_media_hls INTERFACE "--pre-js=${kompoz_js}/hlsjs/dist/hls.min.js" "--pre-js=${kompoz_web}/streaming_hls.js")
+        target_link_options(kompoz_media_dash INTERFACE "--pre-js=${kompoz_js}/dashjs/dist/modern/umd/dash.all.min.js" "--pre-js=${kompoz_web}/streaming_dash.js")
+        target_link_options(kompoz_media_smoothstreaming INTERFACE "--pre-js=${kompoz_js}/dashjs/dist/modern/umd/dash.all.min.js"
+                            "--pre-js=${kompoz_web}/streaming_dash.js" "--pre-js=${kompoz_web}/streaming_mss_save.js"
+                            "--pre-js=${kompoz_js}/dashjs/dist/modern/umd/dash.mss.min.js" "--pre-js=${kompoz_web}/streaming_mss_restore.js")
+    endif()
     # The GPU renderer (platform/gpu): its core everywhere, and the Vulkan backend wherever Vulkan
     # is a GPU API (Linux, Android, Windows). Vulkan's headers come from the system or the package
     # manager, else from third_party/ (scripts/fetch-deps.sh); the Vulkan Memory Allocator is in
@@ -525,6 +546,7 @@ if(KOMPOZ_BUILD_APP)
                        platform/common/system.cpp platform/common/header_proxy.cpp)
         target_link_libraries(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,INTERFACE_LINK_LIBRARIES>)
         target_compile_definitions(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,COMPILE_DEFINITIONS>)
+        target_compile_definitions(kompoz_platform_tests PRIVATE KOMPOZ_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/")
         if(KOMPOZ_GST_FOUND)  # (the video player's engine, with GStreamer itself)
             target_sources(kompoz_platform_tests PRIVATE platform/linux/video_gst.cpp)
             target_include_directories(kompoz_platform_tests PRIVATE ${KOMPOZ_GST_INCLUDE_DIRS})
@@ -556,12 +578,14 @@ if(KOMPOZ_BUILD_APP)
     elseif(KOMPOZ_BUILD_TESTS AND EMSCRIPTEN)  # (WebView's engine, in the browser: emrun build-web/kompoz_platform_tests.html)
         add_executable(kompoz_platform_tests tests/platform_tests_web.cpp platform/web/webview_iframe.cpp platform/web/video_html.cpp
                        platform/common/system.cpp)
-        target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core)
+        target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core kompoz::media_hls kompoz::media_smoothstreaming)
         set_target_properties(kompoz_platform_tests PROPERTIES SUFFIX ".html")
-        # (the video player's test movie: in its file system, and beside the page to be loaded by URL)
+        # (the video player's test movie: in its file system, and beside the page to be loaded by URL; its
+        # HLS and DASH streams beside it)
         target_link_options(kompoz_platform_tests PRIVATE -sASYNCIFY -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 --emrun
                             "--preload-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/red.mp4@/red.mp4")
-        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/red.mp4 DESTINATION ${CMAKE_BINARY_DIR})
+        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/red.mp4 ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/hls ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/dash
+             DESTINATION ${CMAKE_BINARY_DIR})
     endif()
 
     # For an app's CMakeLists: copies what every app ships (Kompoz's assets/: the bundled fonts and

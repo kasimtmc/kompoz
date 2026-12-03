@@ -544,8 +544,9 @@ fun WebViewSection() {
     }
 }
 
-// Video (Nucleus's VideoPlayerSurface): a playlist of Sintel's and Big Buck Bunny's trailers from the
-// network, opened paused; the app's controls laid over the picture and under it (play and pause, the
+// Video (Nucleus's VideoPlayerSurface): a playlist of Sintel's and Big Buck Bunny's trailers and
+// Apple's BipBop HLS stream (its variants, two sound tracks and subtitles in four languages) from
+// the network, opened paused; the app's controls laid over the picture and under it (play and pause, the
 // item before and after, the slider seeking where the finger leaves it, the times, the volume, the
 // speed, repeating, the sound tracks the media has, Turkish subtitles from the app's assets; the
 // sound louder, its bass, silences skipped where the player can, the output's level measured),
@@ -572,7 +573,9 @@ fun VideoPlayerSection() {
                      else "https://media.w3.org/2010/05/sintel/trailer.mp4"
         val bunny = if (kOnWeb) "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm"
                     else "https://media.w3.org/2010/05/bunny/trailer.mp4"
-        playerState.setPlaylist(listOf(MediaItem(uri = sintel, title = "Sintel"), MediaItem(uri = bunny, title = "Big Buck Bunny")),
+        val bipbop = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8"
+        playerState.setPlaylist(listOf(MediaItem(uri = sintel, title = "Sintel"), MediaItem(uri = bunny, title = "Big Buck Bunny"),
+                                       MediaItem(uri = bipbop, title = "BipBop (HLS)")),
                                 initializeplayerState = InitialPlayerState.PAUSE)
     }
     Section("VideoPlayerSurface · rememberVideoPlayerState") {
@@ -636,7 +639,19 @@ fun VideoPlayerSection() {
             for (track in playerState.tracks) {
                 if (track.type == TrackType.AUDIO) {
                     FilterChip(selected = track.selected, onClick = { playerState.selectTrack(track) },
-                               label = { Text(track.language ?: track.id) })
+                               label = { Text(track.label ?: track.language ?: track.id) })
+                }
+            }
+        }
+        // (the media's own subtitles, where it has them: off until one is chosen)
+        if (playerState.tracks.any { it.type == TrackType.TEXT }) Row(modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = playerState.tracks.none { it.type == TrackType.TEXT && it.selected },
+                       onClick = { playerState.clearTrackSelection(TrackType.TEXT) }, label = { Text("Altyazı yok") })
+            for (track in playerState.tracks) {
+                if (track.type == TrackType.TEXT) {
+                    FilterChip(selected = track.selected, onClick = { playerState.selectTrack(track) },
+                               label = { Text(track.label ?: track.language ?: track.id) })
                 }
             }
         }

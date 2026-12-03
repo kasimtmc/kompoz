@@ -8,6 +8,7 @@
 // calls made on the UI thread.
 
 #include "../common/audio_effects.hpp"
+#include "../common/header_proxy.hpp"
 #include "../common/system.hpp"
 
 #include <kompoz/media_playback.hpp>
@@ -260,6 +261,12 @@ void onSourceSetup(GstElement*, GstElement* source, gpointer data) {
     if (g_object_class_find_property(type, "extra-headers")) g_object_set(source, "extra-headers", extra, nullptr);
     gst_structure_free(extra);
 }
+// An element of the pipeline, as it is made: an HTTP 4xx is final (an adaptive demuxer's, a
+// source's: no retry of a missing playlist or segment, as on every platform).
+void onElementAdded(GstBin*, GstBin*, GstElement* element, gpointer) {
+    received();
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(element), "max-retries")) g_object_set(element, "max-retries", 0, nullptr);
+}
 void onStreamsChanged(GstElement*, gpointer data) {
     received();
     static_cast<Shared*>(data)->tracksChanged = true;
@@ -278,8 +285,12 @@ public:
                 return;
             }
         }
-        std::string resolved = uri;
-        if (!gst_uri_is_valid(uri.c_str())) {  // (a path: a file:// URI)
+        // Request headers through the loopback proxy (header_proxy.hpp, as Nucleus's): an adaptive
+        // stream's playlists and segments, fetched by its demuxer, get them too; without it (no
+        // libcurl) the source's own request only (source-setup).
+        std::string resolved = platform::proxiedUri(uri, headers);
+        if (resolved != uri) headers_.clear();
+        if (!gst_uri_is_valid(resolved.c_str())) {  // (a path: a file:// URI)
             GError* e = nullptr;
             gchar* made = gst_filename_to_uri(uri.c_str(), &e);
             if (!made) {
@@ -345,6 +356,7 @@ public:
             }
         }
         if (!headers_.empty()) g_signal_connect(playbin_, "source-setup", G_CALLBACK(onSourceSetup), &headers_);
+        g_signal_connect(playbin_, "deep-element-added", G_CALLBACK(onElementAdded), shared_.get());
         for (const char* signal : {"audio-changed", "text-changed", "video-changed"})
             g_signal_connect(playbin_, signal, G_CALLBACK(onStreamsChanged), shared_.get());
         GstBus* bus = gst_element_get_bus(playbin_);

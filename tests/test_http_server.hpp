@@ -1,7 +1,9 @@
 #pragma once
 
-// A little HTTP server for the platform tests (Linux, Windows, macOS): one file served from
-// 127.0.0.1 with byte ranges, as a media server does, the headers of each request kept.
+// A little HTTP server for the platform tests (Linux, Windows, macOS): one file (at any path), or a
+// folder's files (an HLS or DASH stream's: at their names, under a path), served from 127.0.0.1
+// with byte ranges, as a media server does, the headers of each request kept; any other path not
+// found.
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -17,6 +19,9 @@
 #include <atomic>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <string>
@@ -25,7 +30,28 @@
 
 class TestHttpServer {
 public:
-    explicit TestHttpServer(std::string body, std::string type = "video/mp4") : body_(std::move(body)), type_(std::move(type)) {
+    struct File {
+        std::string body, type;
+    };
+    // A folder's files at "<under>/<name>", their types by their extensions.
+    static std::map<std::string, File> folder(const std::filesystem::path& dir, const std::string& under) {
+        std::map<std::string, File> files;
+        for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+            std::ifstream in(entry.path(), std::ios::binary);
+            std::string ext = entry.path().extension().string(), type = "application/octet-stream";
+            if (ext == ".m3u8") type = "application/vnd.apple.mpegurl";
+            else if (ext == ".ts") type = "video/mp2t";
+            else if (ext == ".mpd") type = "application/dash+xml";
+            else if (ext == ".m4s" || ext == ".mp4") type = "video/mp4";
+            files[under + "/" + entry.path().filename().string()] = {std::string(std::istreambuf_iterator<char>(in), {}), type};
+        }
+        return files;
+    }
+    explicit TestHttpServer(std::map<std::string, File> files) : files_(std::move(files)) { start(); }
+    explicit TestHttpServer(std::string body, std::string type = "video/mp4") : body_(std::move(body)), type_(std::move(type)) { start(); }
+
+private:
+    void start() {
 #ifdef _WIN32
         WSADATA wsa;
         WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -41,6 +67,8 @@ public:
         port_ = ntohs(address.sin_port);
         thread_ = std::thread([this] { run(); });
     }
+
+public:
     ~TestHttpServer() {
         stopping_ = true;
 #ifdef _WIN32
@@ -143,7 +171,23 @@ private:
             requests_.push_back(headers);
             paths_.push_back(path);
         }
-        size_t from = 0, to = body_.size() - 1;
+        const std::string* body = &body_;
+        std::string type = type_;
+        if (!files_.empty()) {
+            auto it = files_.find(path.substr(0, path.find('?')));
+            if (it == files_.end()) {
+                std::string head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send(client, head.data(), head.size());
+#ifdef _WIN32
+                closesocket(client);
+#else
+                ::close(client);
+#endif
+                return;
+            }
+            body = &it->second.body, type = it->second.type;
+        }
+        size_t from = 0, to = body->size() - 1;
         bool ranged = false;
         if (auto r = headers.find("range"); r != headers.end() && r->second.rfind("bytes=", 0) == 0) {
             ranged = true;
@@ -153,19 +197,19 @@ private:
             if (dash + 1 < spec.size()) to = std::min<size_t>(to, std::strtoull(spec.c_str() + dash + 1, nullptr, 10));
         }
         std::string head;
-        if (from > to || from >= body_.size()) {
-            head = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + std::to_string(body_.size()) + "\r\nContent-Length: 0\r\n";
+        if (from > to || from >= body->size()) {
+            head = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + std::to_string(body->size()) + "\r\nContent-Length: 0\r\n";
             from = 1, to = 0;
         } else if (ranged) {
             head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + std::to_string(from) + "-" + std::to_string(to) + "/" +
-                   std::to_string(body_.size()) + "\r\n";
+                   std::to_string(body->size()) + "\r\n";
         } else {
             head = "HTTP/1.1 200 OK\r\n";
         }
         if (from <= to) head += "Content-Length: " + std::to_string(to - from + 1) + "\r\n";
-        head += "Content-Type: " + type_ + "\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n";
+        head += "Content-Type: " + type + "\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n";
         send(client, head.data(), head.size());
-        if (method != "HEAD" && from <= to) send(client, body_.data() + from, to - from + 1);
+        if (method != "HEAD" && from <= to) send(client, body->data() + from, to - from + 1);
 #ifdef _WIN32
         closesocket(client);
 #else
@@ -186,6 +230,7 @@ private:
     }
 
     std::string body_, type_;
+    std::map<std::string, File> files_;
 #ifdef _WIN32
     SOCKET server_;
 #else

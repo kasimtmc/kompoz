@@ -525,13 +525,22 @@ constexpr decltype(auto) implicitIt(Around& around, Given&&... given) {
     else return (around);
 }
 
-// a ?: b, b evaluated only when a is null.
+// a ?: b, b evaluated only when a is null. Kotlin's ?: binds to the left: in a ?: b ?: c, a ?: b
+// is nullable where b is, and c is its fallback.
 template <class T, class F>
 auto elvis(const T& a, F&& orElse) {
     if constexpr (requires { a.has_value(); *a; }) {
         using V = std::decay_t<decltype(*a)>;
-        if (a.has_value()) return V(*a);
-        return V(orElse());
+        using R = std::decay_t<decltype(orElse())>;
+        if constexpr (requires(const R& r) { r.has_value(); *r; }) {  // (b nullable: the result too)
+            using O = std::optional<V>;
+            if (a.has_value()) return O(*a);
+            R b = orElse();
+            return b.has_value() ? O(V(*b)) : O();
+        } else {
+            if (a.has_value()) return V(*a);
+            return V(orElse());
+        }
     } else {
         if (!isNull(a)) return a;
         return T(orElse());

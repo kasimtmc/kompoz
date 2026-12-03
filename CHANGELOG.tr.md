@@ -67,6 +67,16 @@
   vermediyse ağın). Duraklatılmış bir resim oturana dek sonraki karelerde yeniden çizilir (tarayıcı henüz
   çözülmemiş bir kare verebilir: ilki bazen siyahtı). Artık her platformun oynatıcısı kendi oturumu olduğundan eski
   motor arayüzü (`detail::VideoEngine`) kaldırıldı: bir platform bir `detail::PlaybackEngine` verir.
+- **Video oynatıcı: akışlar** (6. aşama, Nucleus'un `media-hls`, `media-dash`, `media-smoothstreaming`'i): HLS, DASH
+  ve Smooth Streaming. Web'de `kompoz::media_hls`, `kompoz::media_dash` ve `kompoz::media_smoothstreaming` CMake
+  hedefleri hls.js 1.7.4 ile dash.js 5.3.0'ı (`scripts/fetch-deps.sh`) ve Kompoz'un onların üzerindeki JS'ini
+  uygulamanın kodundan önce koyar: akışın çeşitleri, ses parçaları ve altyazıları (metinleri), zamanlı üst verisi,
+  her istekte istek başlıkları, son söz bir HTTP 4xx. Android'de Media3'ün kendi modülleri, uygulamanın
+  bağımlılıkları; Linux'ta GStreamer'ın uyarlanabilir ayrıştırıcıları, istek başlıkları artık orada da yerel vekil
+  sunucudan (uyarlanabilir bir akışın çalma listeleri ve parçaları da onları alır), 4xx yeniden denenmez
+  (`max-retries`). Test filminin HLS ve DASH kopyalarıyla (tests/data/hls, tests/data/dash) Linux, Windows, macOS
+  (DASH'i Nucleus'unki gibi hemen başarısız olur) ve web'de denendi. Gösterimin çalma listesinde Apple'ın BipBop HLS
+  akışı ve seçilecek medya altyazıları var. kompozc: `b` boş olabilirken `a ?: b ?: c` (Kotlin'in `?:`'si sola bağlanır).
 - **Video oynatıcı: ses efektleri** (5. aşama, Nucleus'unkiler): `loudnessGainDb` ve `equalizer` (`EqualizerBand`'ler:
   bant başına bir RBJ tepe filtresi, Q 1,41), her platformda aynı işlemle (platform/common/audio_effects.hpp:
   GStreamer'ın float sesi bir tampon yoklamasında, Kompoz'un her Media Foundation motorundaki bir ses efekti,

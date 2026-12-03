@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -162,6 +163,7 @@ EM_JS(void, vp_release, (int id), {
     p.released = true;
     delete Module.kompozVideos[id];
     if (p.frame) cancelAnimationFrame(p.frame);
+    if (p.stream) p.stream.release();
     p.video.pause();
     // (detaching the source is what makes the browser let the connection and the decoder go)
     p.video.removeAttribute('src');
@@ -185,6 +187,31 @@ EM_JS(void, vp_open, (int id, const char* url, const uint8_t* bytes, int size, c
         p.blob = URL.createObjectURL(new Blob([HEAPU8.slice(bytes, bytes + size)], {type: UTF8ToString(type)}));
         return attach(p.blob);
     }
+    // A stream a module plays (platform/web/streaming_*.js: hls.js, dash.js), its requests given the
+    // headers; natively where the browser can't run it.
+    const streaming = (Module.kompozStreaming || []).find(s => s.handles(source));
+    if (streaming) {
+        const pairs = lines.split('\n').filter(l => l.indexOf('\t') > 0).map(l => [l.substring(0, l.indexOf('\t')), l.substring(l.indexOf('\t') + 1)]);
+        const live = () => Module.kompozVideos[id] === p && !p.released;
+        const text = (f, ...strings) => {
+            const made = strings.map(t => stringToNewUTF8(t));
+            f(...made);
+            made.forEach(_free);
+        };
+        p.stream = streaming.attach(p.video, source, pairs, {
+            unsupported: () => attach(source),
+            error: (kind, message) => p.error(kind, message),
+            tracks: encoded => { if (live()) text(t => _kompoz_video_tracks(id, t), encoded); },
+            cues: texts => { if (live()) text(t => _kompoz_video_cues(id, t), texts.join('\x01')); },
+            id3: (frame, description, value, ms) => {
+                if (live()) text((a, b, c, d) => _kompoz_video_metadata(id, a, b, c, d, ms, 0), 'id3', frame, description, value);
+            },
+            metadata: (scheme, value, eventId, data, ms, duration) => {
+                if (live()) text((a, b, c, d) => _kompoz_video_metadata(id, a, b, c, d, ms, duration), scheme, value, eventId, data);
+            },
+        });
+        return;
+    }
     if (!lines) return attach(source);
     const h = {};
     lines.split('\n').forEach(line => {
@@ -200,7 +227,7 @@ EM_JS(void, vp_open, (int id, const char* url, const uint8_t* bytes, int size, c
         });
     }, () => p.error(1, 'The server can\'t be reached, or it doesn\'t let other sites read it (CORS)'));
 });
-EM_JS_DEPS(vp_open, "$UTF8ToString");
+EM_JS_DEPS(vp_open, "$UTF8ToString,$stringToNewUTF8");
 
 EM_JS(void, vp_play, (int id), {
     const p = Module.kompozVideos[id];
@@ -233,6 +260,11 @@ EM_JS(void, vp_seek, (int id, double seconds, int fast), {
     p.ownSeeks++;
     if (fast && typeof v.fastSeek === 'function') v.fastSeek(seconds);
     else v.currentTime = seconds;
+});
+// A track of a stream a module plays (kind v, a or t; -1: the player's choice, no subtitles).
+EM_JS(void, vp_select, (int id, int kind, int index), {
+    const p = Module.kompozVideos[id];
+    if (p && p.stream) p.stream.select(String.fromCharCode(kind), index);
 });
 EM_JS(int, vp_has_fast_seek, (int id), {
     const p = Module.kompozVideos[id];
@@ -432,6 +464,16 @@ public:
     void setLooping(bool looping) override {
         if (!released_) vp_loop(id_, looping);
     }
+    // "<v|a|t>:<index>": a stream's variant, sound track or subtitles (its module's).
+    void selectTrack(const std::string& id) override {
+        if (released_ || id.size() < 3 || id[1] != ':') return;
+        vp_select(id_, id[0], std::atoi(id.c_str() + 2));
+    }
+    void clearTrackSelection(TrackType type) override {
+        if (released_) return;
+        vp_select(id_, type == TrackType::VIDEO ? 'v' : type == TrackType::AUDIO ? 'a' : 't', -1);
+        if (type == TrackType::TEXT) listener_->onCues({});
+    }
     void setAudioEffects(float loudnessGainDb, const std::vector<EqualizerBand>& bands) override {
         if (released_) return;
         std::string list;
@@ -505,6 +547,39 @@ public:
         default: break;
         }
     }
+    // "<v|a|t>:<index>\tlabel\tlanguage\twidth\theight\tbitrate\tselected", one a line.
+    void tracks(const std::string& encoded) {
+        std::vector<MediaTrack> out;
+        size_t at = 0;
+        while (at < encoded.size()) {
+            size_t end = encoded.find('\n', at);
+            std::string line = encoded.substr(at, end == std::string::npos ? std::string::npos : end - at);
+            at = end == std::string::npos ? encoded.size() : end + 1;
+            std::vector<std::string> f;
+            for (size_t from = 0;;) {
+                size_t tab = line.find('\t', from);
+                f.push_back(line.substr(from, tab == std::string::npos ? std::string::npos : tab - from));
+                if (tab == std::string::npos) break;
+                from = tab + 1;
+            }
+            if (f.size() < 7 || f[0].size() < 3) continue;
+            TrackType type = f[0][0] == 'v' ? TrackType::VIDEO : f[0][0] == 'a' ? TrackType::AUDIO : TrackType::TEXT;
+            auto text = [](const std::string& t) { return t.empty() ? std::nullopt : std::optional<std::string>(t); };
+            out.emplace_back(f[0], type, text(f[1]), text(f[2]), std::atoi(f[3].c_str()), std::atoi(f[4].c_str()), std::atoi(f[5].c_str()), f[6] == "1");
+        }
+        listener_->onTracks(std::move(out));
+    }
+    void cues(const std::string& joined) {
+        std::vector<std::string> out;
+        for (size_t from = 0; !joined.empty();) {
+            size_t cut = joined.find('\x01', from);
+            out.push_back(joined.substr(from, cut == std::string::npos ? std::string::npos : cut - from));
+            if (cut == std::string::npos) break;
+            from = cut + 1;
+        }
+        listener_->onCues(std::move(out));
+    }
+    void metadata(TimedMetadata m) { listener_->onTimedMetadata(std::move(m)); }
     void error(int kind, const char* message) {
         std::string text = message;
         platform::log("kompoz: video: " + text);
@@ -554,6 +629,17 @@ EMSCRIPTEN_KEEPALIVE void kompoz_video_frame(int id, const uint8_t* rgba, int wi
 }
 EMSCRIPTEN_KEEPALIVE void kompoz_video_event(int id, int what, double value) {
     if (auto* s = session(id)) s->event(what, value);
+}
+EMSCRIPTEN_KEEPALIVE void kompoz_video_tracks(int id, const char* encoded) {
+    if (auto* s = session(id)) s->tracks(encoded);
+}
+EMSCRIPTEN_KEEPALIVE void kompoz_video_cues(int id, const char* joined) {
+    if (auto* s = session(id)) s->cues(joined);
+}
+EMSCRIPTEN_KEEPALIVE void kompoz_video_metadata(int id, const char* scheme, const char* value, const char* eventId, const char* data, double atMs,
+                                                double durationMs) {
+    if (auto* s = session(id))
+        s->metadata({.schemeIdUri = scheme, .value = value, .id = eventId, .data = data, .presentationTimeMs = int64_t(atMs), .durationMs = int64_t(durationMs)});
 }
 EMSCRIPTEN_KEEPALIVE void kompoz_video_error(int id, int kind, const char* message) {
     if (auto* s = session(id)) s->error(kind, message);

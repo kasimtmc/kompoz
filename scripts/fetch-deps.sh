@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Downloads the sources Kompoz builds itself on platforms without system packages
 # (Android, iOS, Windows without vcpkg): FreeType, HarfBuzz, zlib, libpng and the Vulkan
-# headers (and on Windows Edge WebView2's), at pinned versions, and applies the fixes in
+# headers (and on Windows Edge WebView2's; for the web's streaming modules hls.js and dash.js), at pinned versions, and applies the fixes in
 # scripts/patches/<name>-*.patch.
 # Usage: scripts/fetch-deps.sh
 set -euo pipefail
@@ -67,6 +67,16 @@ fetch libpng 1.6.59 \
 fetch Vulkan-Headers 1.4.363.0 \
     https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz \
     4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e
+
+# The video player's streaming modules on the web (kompoz::media_hls, media_dash,
+# media_smoothstreaming): hls.js and dash.js, as npm has them.
+fetch hlsjs 1.7.4 \
+    https://registry.npmjs.org/hls.js/-/hls.js-1.7.4.tgz \
+    e4ab3d5d13f7cca9ef241d098f39686e19fd451831ba07dc9943482fd5ff75c7
+
+fetch dashjs 5.3.0 \
+    https://registry.npmjs.org/dashjs/-/dashjs-5.3.0.tgz \
+    3dbcd4dd957cf0bb885d4059e66b87f56a17c90f00c697d21fbdad1273d8005c
 
 # WebView on Windows: Edge WebView2's headers and its loader (the Microsoft.Web.WebView2 package).
 case "$(uname -s)" in

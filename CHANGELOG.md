@@ -65,6 +65,16 @@
   picture is drawn again over the next frames until it settles (the browser can hand over a frame not decoded yet:
   the first one was sometimes black). With every platform's player a session of its own now, the older engine
   interface (`detail::VideoEngine`) is gone: a platform gives a `detail::PlaybackEngine`.
+- **Video player: streams** (stage 6, Nucleus's `media-hls`, `media-dash`, `media-smoothstreaming`): HLS, DASH and
+  Smooth Streaming. On the web the CMake targets `kompoz::media_hls`, `kompoz::media_dash` and
+  `kompoz::media_smoothstreaming` put hls.js 1.7.4 and dash.js 5.3.0 (`scripts/fetch-deps.sh`) and Kompoz's JS over them
+  before the app's code: the stream's variants, sound tracks and subtitles (their cues), its timed metadata, request
+  headers on every request, an HTTP 4xx final. On Android Media3's own modules, the app's dependencies; on Linux
+  GStreamer's adaptive demuxers, request headers through the loopback proxy now there too (an adaptive stream's
+  playlists and segments get them), a 4xx not retried (`max-retries`). Tested on HLS and DASH copies of the test movie
+  (tests/data/hls, tests/data/dash) on Linux, Windows, macOS (its DASH failing at once, as Nucleus's) and the web. The
+  showcase's playlist has Apple's BipBop HLS stream and the media's subtitles to choose. kompozc: `a ?: b ?: c`
+  where `b` is nullable (Kotlin's `?:` binds to the left).
 - **Video player: the audio effects** (stage 5, Nucleus's): `loudnessGainDb` and `equalizer` (`EqualizerBand`s: an
   RBJ peaking filter a band, Q 1.41) with the same processing on every platform
   (platform/common/audio_effects.hpp: GStreamer's float sound in a buffer probe, an audio effect of Kompoz's in every

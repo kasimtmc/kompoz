@@ -140,6 +140,7 @@ fun Collections() {
         val some: String? = "dört"
         Text(maybe?.length?.toString() ?: "yok")
         Text("var: ${some?.length ?: 0}")
+        Text("zincir: ${maybe ?: some ?: "hiç"} ${maybe ?: maybe ?: "hiç"}")
         for ((i, name) in names.withIndex()) {
             if (i == 2) Text("son: $name")
         }
@@ -152,6 +153,7 @@ TEST(kotlin_standard_functions) {
     CHECK(rule.onNodeWithTag("lengths").text() == "4+3+4");
     CHECK(rule.onNodeWithTag("indent").text() == "bir\n  iki");
     CHECK(rule.onNodeWithText("yok").exists() && rule.onNodeWithText("var: 4").exists() && rule.onNodeWithText("son: veli").exists());
+    CHECK(rule.onNodeWithText("zincir: dört hiç").exists());  // (a ?: b ?: c: (a ?: b) nullable, c its fallback)
 }
 
 @Kompozable

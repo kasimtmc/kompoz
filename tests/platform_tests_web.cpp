@@ -14,6 +14,7 @@
 
 #include "test_session_listener.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -229,6 +230,33 @@ void videoIsPlayedByTheBrowser() {
         std::printf("  level %.2f dB; +6 dB loudness %.2f, -12 dB at 440 Hz %.2f, at 5 kHz %.2f\n", flat, louder, cut, away);
         CHECK(flat > -40 && flat < 0);
         CHECK(std::abs(louder - flat - 6) < 0.5 && std::abs(cut - flat + 12) < 0.7 && std::abs(away - flat) < 0.5);
+        session->release();
+    }
+    // HLS through hls.js and DASH through dash.js (kompoz::media_hls, media_smoothstreaming), with
+    // request headers on every request: what is known of it, its first frame red, its variant a track,
+    // played to its end; a stream that isn't there, the source's error.
+    for (const char* manifest : {"hls/master.m3u8", "dash/red.mpd"}) {
+        auto heard = std::make_shared<SessionHeard>();
+        auto session = engine->open(beside(manifest), heard, {{"X-Kompoz", "1"}});
+        CHECK(until([&] { return (heard->info && heard->frames > 0) || heard->error; }, 10000));
+        if (heard->error) std::printf("  %s: %s\n", manifest, heard->error->second.c_str());
+        if (heard->info) {
+            std::printf("  %s: %dx%d, %lld ms\n", manifest, heard->info->width, heard->info->height, (long long)heard->info->durationMs);
+            CHECK(heard->info->width == 64 && heard->info->height == 48 && std::abs(heard->info->durationMs - 2000) < 150);
+        }
+        CHECK(until([&] { return session->lastFrame(rgba, w, h) && rgba.size() >= 4 && rgba[0] > 200 && rgba[1] < 60 && rgba[2] < 60; }, 3000));
+        CHECK(until([&] { return std::any_of(heard->tracks.begin(), heard->tracks.end(), [](const MediaTrack& t) { return t.id == "v:0" && t.width == 64; }); }, 3000));
+        session->play();
+        CHECK(until([&] { return heard->ends > 0; }, 6000));
+        CHECK(!heard->error);
+        session->release();
+    }
+    {
+        auto heard = std::make_shared<SessionHeard>();
+        auto session = engine->open(beside("hls/missing.m3u8"), heard, {});
+        CHECK(until([&] { return heard->error.has_value(); }, 10000));
+        CHECK(heard->error && heard->error->first == detail::SessionErrorKind::Source);
+        if (heard->error) std::printf("  a stream not there: %s\n", heard->error->second.c_str());
         session->release();
     }
     // Not media: the source's error (not recognised); not there (a file, a URL, a URL with headers):

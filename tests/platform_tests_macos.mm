@@ -313,6 +313,38 @@ void videoIsPlayedByAVFoundation() {
         CHECK(std::abs(louder - flat - 6) < 0.3 && std::abs(cut - flat + 12) < 0.5 && std::abs(away - flat) < 0.3);
         session->release();
     }
+    // HLS and DASH (tests/data/hls, tests/data/dash: red.mp4's movie in segments of a second) over
+    // HTTP with request headers (through the proxy: the playlists and the segments given them): what
+    // is known of it, its first frame red, played to its end. (AVFoundation plays no DASH: an .mpd
+    // fails at once, the source's error, as on Nucleus's macOS.)
+    {
+        auto files = TestHttpServer::folder(KOMPOZ_TEST_DATA "hls", "/hls");
+        files.merge(TestHttpServer::folder(KOMPOZ_TEST_DATA "dash", "/dash"));
+        TestHttpServer server(std::move(files));
+        for (const char* manifest : {"/hls/master.m3u8", "/dash/red.mpd"}) {
+            auto streamHeard = std::make_shared<SessionHeard>();
+            session = engine->open(server.url(manifest), streamHeard, {{"X-Kompoz", "1"}});
+            CHECK(until(*streamHeard, [&] { return (streamHeard->info && streamHeard->frames > 0) || streamHeard->error; }, 10));
+            if (streamHeard->error) std::printf("  %s: %s\n", manifest, streamHeard->error->second.c_str());
+            if (std::string(manifest).ends_with(".mpd")) {
+                CHECK(streamHeard->error && streamHeard->error->first == detail::SessionErrorKind::Source);
+                session->release();
+                continue;
+            }
+            if (streamHeard->info) {
+                std::printf("  %s: %dx%d, %lld ms\n", manifest, streamHeard->info->width, streamHeard->info->height, (long long)streamHeard->info->durationMs);
+                CHECK(streamHeard->info->width == 64 && streamHeard->info->height == 48 && std::abs(streamHeard->info->durationMs - 2000) < 150);
+            }
+            CHECK(until(*streamHeard, [&] { return session->lastFrame(rgba, w, h) && rgba.size() >= 4 && rgba[0] > 200 && rgba[1] < 60 && rgba[2] < 60; }, 3));
+            session->play();
+            CHECK(until(*streamHeard, [&] { return streamHeard->ends > 0; }, 6));
+            CHECK(!streamHeard->error);
+            session->release();
+        }
+        std::vector<std::string> paths = server.paths();
+        CHECK(std::count(paths.begin(), paths.end(), std::string("/hls/red1.ts")) > 0);
+        CHECK(server.header("x-kompoz") == "1");
+    }
     // Over HTTP with request headers: through the proxy, the server given them.
     {
         std::ifstream in(KOMPOZ_TEST_DATA "red.mp4", std::ios::binary);
