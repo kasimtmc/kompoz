@@ -300,6 +300,7 @@ void videoIsPlayedByAVFoundation() {
             pump(400);  // (buffers through the new ones)
             return session->outputLevelDb().value_or(-200);
         };
+        level();  // (the sound settled first: its first buffers start it)
         float flat = level();
         session->setAudioEffects(6, {});
         float louder = level();
