@@ -827,14 +827,20 @@ final class KompozVideoPlayer {
             return input;
         }
 
+        private ByteBuffer scratch;  // (the input taken first: the pipeline can hand this processor its own output buffer)
+
         @Override
         public void queueInput(ByteBuffer input) {
             int size = input.remaining();
-            ByteBuffer out = replaceOutputBuffer(size).order(ByteOrder.nativeOrder());
-            out.put(input);
-            out.flip();
-            nativeEffects(effects, out, size, inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT, inputAudioFormat.channelCount,
+            if (scratch == null || scratch.capacity() < size) scratch = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder());
+            scratch.clear();
+            scratch.put(input);
+            scratch.flip();
+            nativeEffects(effects, scratch, size, inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT, inputAudioFormat.channelCount,
                           inputAudioFormat.sampleRate);
+            ByteBuffer out = replaceOutputBuffer(size).order(ByteOrder.nativeOrder());
+            out.put(scratch);
+            out.flip();
         }
 
         @Override
