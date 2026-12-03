@@ -90,10 +90,10 @@ jobs:
             libxrandr-dev libegl1-mesa-dev libgles2-mesa-dev
           # GStreamer, the video player's engine; its base plugins and gst-launch-1.0 make and play the
           # platform tests' video (Theora, Vorbis, Ogg), the good ones its sound as an app's (scaletempo,
-          # autoaudiosink: no output here, its fakesink) and HLS and DASH (hlsdemux2, dashdemux2), libav
-          # their H.264 and AAC.
+          # autoaudiosink: no output here, its fakesink) and HLS and DASH (hlsdemux2, dashdemux2), the
+          # bad ones HLS's MPEG-TS segments (tsdemux), libav their H.264 and AAC.
           sudo apt-get install -y --no-install-recommends libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav gstreamer1.0-tools
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-tools
       - uses: actions/cache@v4
         with:
           path: third_party/.downloads
