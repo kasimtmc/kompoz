@@ -1,12 +1,15 @@
-// The video player's engine on the web (videoplayer.hpp): a <video> element of the browser's, not
-// in the page: it loads, decodes and plays the sound itself (the pitch kept at other speeds), and
-// each new picture is drawn into a canvas the surface's size and read back as RGBA, drawn as any
-// other content (as Nucleus's web player draws its video into the scene, not over it). The app's
-// own files (its assets, a picked file: in Emscripten's file system) are given to it as blobs.
+// The video player's engine on the web (media_playback.hpp's PlaybackEngine, as Nucleus's
+// WebPlaybackEngine): a session per source, each a <video> element of the browser's (an <audio> for
+// a sound-only player), never in the page: it loads, decodes and plays the sound itself, loops by
+// itself, and each new picture is drawn into a canvas the surface's size and read back as RGBA,
+// drawn as any other content (as Nucleus's web player draws its video into the scene, not over it).
+// The app's own files (its assets, a picked file: in Emscripten's file system) are given to it as
+// blobs; a file asked for with request headers is fetched with them first (an element sends none of
+// an app's) and played from a blob too.
 //
 // The browser lets a picture of another origin be read only where its server allows it (CORS):
-// such a video is asked for anonymously (crossOrigin), and one whose server doesn't allow it
-// can't be loaded so; the error says why.
+// such a video is asked for anonymously (crossOrigin), and one whose server doesn't allow it can't
+// be loaded so; the error says why.
 
 #include "video_html.hpp"
 
@@ -20,7 +23,6 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
-#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -35,29 +37,34 @@ EM_JS(void, vp_install, (), {
     Module.kompozVideos = {};
 });
 
-// A player: its <video>, the canvas its pictures are drawn into, what it tells (kompoz_video_event:
-// 1 opened, 2 more known of it, 3 waiting for the network, 4 going on, 5 a seek done, 6 at its end,
-// 7 time going on, 8 playing refused by the browser).
-EM_JS(void, vp_create, (int id), {
-    const v = document.createElement('video');
+// A session's element and the canvas its pictures are drawn into; what it says
+// (kompoz_video_event: 1 ready, 2 waiting for the network, 3 going on, 4 a seek of ours done (its
+// position), 5 at its end, 6 looped by itself, 7 paused by the browser, 8 the picture's new size).
+EM_JS(void, vp_create, (int id, int audioOnly), {
+    const v = document.createElement(audioOnly ? 'audio' : 'video');
     v.preload = 'auto';
+    v.autoplay = false;
+    v.loop = false;  // (setLooping's)
     v.playsInline = true;
     v.crossOrigin = 'anonymous';
     v.preservesPitch = true;
-    const p = {video: v, canvas: null, context: null, width: 0, height: 0, drawn: -1, frame: 0, ticked: 0, blob: null, opening: false,
-               failed: false, target: null};
+    const p = {video: v, audioOnly: !!audioOnly, canvas: null, context: null, width: 0, height: 0, drawn: -1, sum: -1, frame: 0, settling: 0,
+               blob: null, failed: false, ready: false, buffering: false, playing: false, ownSeeks: 0, released: false};
     Module.kompozVideos[id] = p;
-    const tell = what => { if (Module.kompozVideos[id] === p) _kompoz_video_event(id, what); };
-    const error = (kind, message) => {
-        if (Module.kompozVideos[id] !== p || p.failed) return;
+    const live = () => Module.kompozVideos[id] === p && !p.released;
+    const tell = (what, value) => { if (live()) _kompoz_video_event(id, what, value || 0); };
+    p.error = (kind, message) => {  // (kind: 0 source, 1 network, 2 coding, 3 unknown)
+        if (!live() || p.failed) return;
         p.failed = true;
         const text = stringToNewUTF8(message);
         _kompoz_video_error(id, kind, text);
         _free(text);
     };
-    // The picture now into the canvas (the asked size, not bigger than the picture's), to native code.
+    // The picture now into the canvas (the asked size, not bigger than the picture's), to native
+    // code: only when it is another (the browser may hand over a frame not decoded yet: drawn again
+    // on the next animation frames while it settles).
     p.draw = force => {
-        if (!v.videoWidth || v.readyState < 2) return;
+        if (p.audioOnly || !v.videoWidth || v.readyState < 2) return;
         if (!force && v.currentTime === p.drawn) return;
         p.drawn = v.currentTime;
         let w = v.videoWidth, h = v.videoHeight;
@@ -66,132 +73,169 @@ EM_JS(void, vp_create, (int id), {
             p.canvas = document.createElement('canvas');
             p.context = p.canvas.getContext('2d', {willReadFrequently: true});
         }
-        if (p.canvas.width !== w || p.canvas.height !== h) p.canvas.width = w, p.canvas.height = h;
+        if (p.canvas.width !== w || p.canvas.height !== h) p.canvas.width = w, p.canvas.height = h, p.sum = -1;
         p.context.drawImage(v, 0, 0, w, h);
         let pixels;
         try {
             pixels = p.context.getImageData(0, 0, w, h).data;
         } catch (e) {  // (another origin's, its server not allowing it to be read)
-            error(2, 'The video\'s pictures can\'t be read here: its server doesn\'t allow other sites to (CORS)');
+            p.error(0, 'The video\'s pictures can\'t be read here: its server doesn\'t allow other sites to (CORS)');
             return;
         }
+        let sum = w * 31 + h;
+        for (let i = 0; i < pixels.length; i += 4 * 97) sum = (sum * 31 + pixels[i] + 7 * pixels[i + 1] + 13 * pixels[i + 2]) | 0;
+        if (sum === p.sum) return;
+        p.sum = sum;
         const at = _malloc(pixels.length);
         HEAPU8.set(pixels, at);
         _kompoz_video_frame(id, at, w, h);
         _free(at);
     };
-    // While it plays: each new picture at the display's pace, time going on ten times a second.
+    // While it plays: each new picture at the display's pace; paused, a few frames after the
+    // picture changed (opened, sought, resized), until it settles.
     const loop = () => {
         p.frame = 0;
-        if (Module.kompozVideos[id] !== p || v.paused || v.ended) return;
-        p.draw(false);
-        const now = performance.now();
-        if (now - p.ticked >= 100) p.ticked = now, tell(7);
+        if (!live()) return;
+        const playing = !v.paused && !v.ended;
+        p.draw(!playing);
+        if (!playing && --p.settling <= 0) return;
         p.frame = requestAnimationFrame(loop);
     };
-    v.addEventListener('play', () => { if (!p.frame) p.frame = requestAnimationFrame(loop); });
-    v.addEventListener('loadeddata', () => {
-        if (!p.opening) return;
-        p.opening = false;
+    p.settle = () => {
+        p.settling = 12;
+        if (!p.frame) p.frame = requestAnimationFrame(loop);
+    };
+    const listen = (type, f) => v.addEventListener(type, e => { if (live()) f(e); });
+    const ready = () => {
+        if (p.ready) return;
+        p.ready = true;
         tell(1);
         p.draw(true);
+        p.settle();
+    };
+    const buffering = value => {
+        if (!p.ready || p.buffering === value) return;
+        p.buffering = value;
+        tell(value ? 2 : 3);
+    };
+    listen('loadeddata', ready);
+    listen('canplay', () => { ready(); buffering(false); p.settle(); });
+    listen('waiting', () => buffering(true));
+    listen('playing', () => { buffering(false); if (!p.frame) p.frame = requestAnimationFrame(loop); });
+    listen('seeked', () => {
+        p.settle();
+        if (!p.ready) return;
+        if (p.ownSeeks > 0) {
+            p.ownSeeks--;
+            tell(4, v.currentTime * 1000);
+        } else if (v.loop) {
+            tell(6);  // (the element's own loop seeks back to 0: a wrap, not a seek)
+        }
     });
-    v.addEventListener('durationchange', () => { if (!p.opening) tell(2); });
-    v.addEventListener('resize', () => { if (!p.opening) tell(2), p.draw(true); });
-    v.addEventListener('waiting', () => tell(3));
-    v.addEventListener('playing', () => tell(4));
-    v.addEventListener('canplay', () => tell(4));
-    // (a seek of ours once it is there: the browser seeks by itself too, its own seeked not ours)
-    v.addEventListener('seeked', () => {
-        p.draw(true);
-        if (p.target == null) return;
-        const target = isFinite(v.duration) ? Math.min(p.target, v.duration) : p.target;
-        if (Math.abs(v.currentTime - target) > 0.05) return;
-        p.target = null;
-        tell(5);
+    listen('ended', () => { if (p.ready) tell(5); });
+    listen('resize', () => { if (p.ready && v.videoWidth > 0) tell(8), p.settle(); });
+    listen('pause', () => {
+        // (ours were said first; the end of the media is "ended")
+        if (p.ready && p.playing && !v.ended) p.playing = false, tell(7);
     });
-    v.addEventListener('ended', () => tell(6));
-    // Why it failed: the network's; what isn't media the coding's; not there (or not allowed) the source's.
-    v.addEventListener('error', () => {
+    // Why it failed (Nucleus's contract): the network's; a decoder's the coding's; anything that
+    // fails before the metadata (a refused connection, an HTTP error, a container not known) is
+    // told apart by a HEAD request: answered, the source's; not, the network's.
+    listen('error', () => {
         const e = v.error;
-        if (!e || e.code === 1 || !v.getAttribute('src')) return;  // (aborted: another opened, or closed)
-        const message = e.message || ["", "aborted", "network error", "decoding failed", "not supported"][e.code];
-        if (e.code === 2) return error(1, 'Network error: ' + message);
-        if (e.code === 3 || p.blob) return error(0, 'Decoder error: ' + message);
-        fetch(v.src, {method: 'HEAD'})
-            .then(r => r.ok ? error(0, 'Not a video the browser plays: ' + message)
-                            : error(2, 'Not there: ' + r.status + ' ' + r.statusText))
-            .catch(() => error(/^https?:/.test(v.src) && new URL(v.src).origin !== location.origin ? 1 : 2,
-                               'Can\'t be loaded: the network, or its server not allowing other sites to read it (CORS)'));
+        if (!e || e.code === 1 || !v.getAttribute('src')) return;  // (aborted: released)
+        const message = e.message || ['', 'aborted', 'network error', 'decoding failed', 'not supported'][e.code];
+        if (e.code === 2) return p.error(1, 'Network error: ' + message);
+        if (e.code === 3) return p.error(2, 'Decoder error: ' + message);
+        if (e.code !== 4) return p.error(3, 'Playback error: ' + message);
+        if (p.blob || !/^https?:/.test(v.src)) return p.error(0, 'Not a media the browser plays: ' + message);
+        fetch(v.src, {method: 'HEAD', mode: 'no-cors', cache: 'no-store'})
+            .then(() => p.error(0, 'Not a media the browser plays, not there, or its server doesn\'t let other sites read it (CORS): ' + message),
+                  () => p.error(1, 'The server can\'t be reached: ' + message));
     });
 });
 EM_JS_DEPS(vp_create, "$stringToNewUTF8");
 
-EM_JS(void, vp_destroy, (int id), {
+EM_JS(void, vp_release, (int id), {
     const p = Module.kompozVideos[id];
     if (!p) return;
+    p.released = true;
     delete Module.kompozVideos[id];
     if (p.frame) cancelAnimationFrame(p.frame);
     p.video.pause();
+    // (detaching the source is what makes the browser let the connection and the decoder go)
     p.video.removeAttribute('src');
     p.video.load();
     if (p.blob) URL.revokeObjectURL(p.blob);
 });
 
-// A URL, or (`bytes`) the app's own file as a blob of its type.
-EM_JS(void, vp_open, (int id, const char* url, const uint8_t* bytes, int size, const char* type), {
+// A URL; (`bytes`) the app's own file as a blob of its type; (`headers`: "name\tvalue" lines) a
+// URL fetched with them, then played from a blob.
+EM_JS(void, vp_open, (int id, const char* url, const uint8_t* bytes, int size, const char* type, const char* headers), {
     const p = Module.kompozVideos[id];
     if (!p) return;
-    if (p.blob) URL.revokeObjectURL(p.blob);
-    p.blob = null;
-    p.opening = true;
-    p.failed = false;
-    p.drawn = -1;
-    p.target = null;
-    let source = UTF8ToString(url);
+    const source = UTF8ToString(url), lines = UTF8ToString(headers);
+    const attach = src => {
+        if (p.released) return;
+        p.video.src = src;
+        p.video.load();
+    };
     if (bytes) {
         p.blob = URL.createObjectURL(new Blob([HEAPU8.slice(bytes, bytes + size)], {type: UTF8ToString(type)}));
-        source = p.blob;
+        return attach(p.blob);
     }
-    p.video.src = source;
-    p.video.load();
+    if (!lines) return attach(source);
+    const h = {};
+    lines.split('\n').forEach(line => {
+        const i = line.indexOf('\t');
+        if (i > 0) h[line.substring(0, i)] = line.substring(i + 1);
+    });
+    fetch(source, {headers: h, cache: 'no-store'}).then(r => {
+        if (!r.ok) return p.error(0, 'HTTP ' + r.status + ' ' + r.statusText);
+        return r.blob().then(b => {
+            if (p.released) return;
+            p.blob = URL.createObjectURL(b);
+            attach(p.blob);
+        });
+    }, () => p.error(1, 'The server can\'t be reached, or it doesn\'t let other sites read it (CORS)'));
 });
 EM_JS_DEPS(vp_open, "$UTF8ToString");
 
 EM_JS(void, vp_play, (int id), {
     const p = Module.kompozVideos[id];
     if (!p) return;
-    // (refused without the user's gesture, the browser's autoplay policy: paused, it says so)
-    p.video.play().catch(e => { if (e.name === 'NotAllowedError' && Module.kompozVideos[id] === p) _kompoz_video_event(id, 8); });
+    p.playing = true;
+    // (refused without the user's gesture, the browser's autoplay policy: paused by it, said so)
+    p.video.play().catch(e => {
+        if (Module.kompozVideos[id] === p && p.playing && p.video.paused) p.playing = false, _kompoz_video_event(id, 7, 0);
+    });
 });
 EM_JS(void, vp_pause, (int id), {
     const p = Module.kompozVideos[id];
-    if (p) p.video.pause();
-});
-EM_JS(void, vp_close, (int id), {
-    const p = Module.kompozVideos[id];
     if (!p) return;
-    p.opening = false;
+    p.playing = false;
     p.video.pause();
-    p.video.removeAttribute('src');
-    p.video.load();
-    if (p.blob) URL.revokeObjectURL(p.blob);
-    p.blob = null;
 });
-EM_JS(void, vp_seek, (int id, double seconds), {
+// A seek of ours (its seeked said with where it landed); to the nearest key frame with fastSeek
+// where the browser has it (Firefox, Safari). Where it can't be sought (a server not giving ranges)
+// it is done at once, where it is.
+EM_JS(void, vp_seek, (int id, double seconds, int fast), {
     const p = Module.kompozVideos[id];
     if (!p) return;
-    // (where it can't be sought, a server not giving ranges: done at once, where it is)
     const v = p.video, ranges = v.seekable;
     let seekable = false;
     for (let i = 0; i < ranges.length; i++) seekable = seekable || (seconds >= ranges.start(i) && seconds <= ranges.end(i) + 0.05);
     if (!seekable && !(isFinite(v.duration) && seconds >= v.duration)) {
-        p.target = null;
-        setTimeout(() => { if (Module.kompozVideos[id] === p) _kompoz_video_event(id, 5); }, 0);
+        setTimeout(() => { if (Module.kompozVideos[id] === p) _kompoz_video_event(id, 4, v.currentTime * 1000); }, 0);
         return;
     }
-    p.target = seconds;
-    v.currentTime = seconds;
+    p.ownSeeks++;
+    if (fast && typeof v.fastSeek === 'function') v.fastSeek(seconds);
+    else v.currentTime = seconds;
+});
+EM_JS(int, vp_has_fast_seek, (int id), {
+    const p = Module.kompozVideos[id];
+    return p && typeof p.video.fastSeek === 'function' ? 1 : 0;
 });
 EM_JS(void, vp_volume, (int id, double volume), {
     const p = Module.kompozVideos[id];
@@ -201,9 +245,17 @@ EM_JS(void, vp_rate, (int id, double rate), {
     const p = Module.kompozVideos[id];
     if (p) p.video.defaultPlaybackRate = p.video.playbackRate = rate;
 });
+EM_JS(void, vp_pitch, (int id, int preserves), {
+    const p = Module.kompozVideos[id];
+    if (p) p.video.preservesPitch = !!preserves;
+});
+EM_JS(void, vp_loop, (int id, int looping), {
+    const p = Module.kompozVideos[id];
+    if (p) p.video.loop = !!looping;
+});
 EM_JS(double, vp_position, (int id), {
     const p = Module.kompozVideos[id];
-    return p ? p.video.currentTime : 0;
+    return p ? p.video.currentTime * 1000 : 0;
 });
 EM_JS(void, vp_output, (int id, int width, int height), {
     const p = Module.kompozVideos[id];
@@ -215,9 +267,30 @@ EM_JS(void, vp_output, (int id, int width, int height), {
 EM_JS(void, vp_info, (int id, int* width, int* height, double* duration), {
     const p = Module.kompozVideos[id];
     if (!p) return;
-    HEAP32[width >> 2] = p.video.videoWidth;
-    HEAP32[height >> 2] = p.video.videoHeight;
-    HEAPF64[duration >> 3] = isFinite(p.video.duration) ? p.video.duration : 0;
+    HEAP32[width >> 2] = p.audioOnly ? 0 : p.video.videoWidth;
+    HEAP32[height >> 2] = p.audioOnly ? 0 : p.video.videoHeight;
+    HEAPF64[duration >> 3] = isFinite(p.video.duration) && p.video.duration > 0 ? p.video.duration : 0;
+});
+// The element's own counts (an <audio> has none) and how far the buffered range holding the
+// position reaches past it (s).
+EM_JS(void, vp_stats, (int id, double* total, double* dropped, double* ahead), {
+    const p = Module.kompozVideos[id];
+    if (!p) return;
+    const v = p.video, q = !p.audioOnly && v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+    HEAPF64[total >> 3] = q ? q.totalVideoFrames : 0;
+    HEAPF64[dropped >> 3] = q ? q.droppedVideoFrames : 0;
+    let a = 0;
+    const t = v.currentTime, b = v.buffered;
+    for (let i = 0; i < b.length; i++)
+        if (b.start(i) <= t + 0.001 && t <= b.end(i)) a = b.end(i) - t;
+    HEAPF64[ahead >> 3] = a;
+});
+// A live stream's seekable window (s); -1 without one.
+EM_JS(void, vp_seekable, (int id, double* start, double* end), {
+    const p = Module.kompozVideos[id];
+    const s = p ? p.video.seekable : null;
+    HEAPF64[start >> 3] = s && s.length ? s.start(0) : -1;
+    HEAPF64[end >> 3] = s && s.length ? s.end(s.length - 1) : -1;
 });
 
 } // namespace
@@ -226,11 +299,14 @@ namespace kompoz::videohtml {
 
 namespace {
 
-using detail::VideoEngine;
+using detail::MediaInfo;
+using detail::PlaybackSession;
+using detail::SessionErrorKind;
+using detail::SessionListener;
 
-class Engine;
-std::map<int, Engine*>& engines() {
-    static std::map<int, Engine*> all;
+class Session;
+std::map<int, Session*>& sessions() {
+    static std::map<int, Session*> all;
     return all;
 }
 
@@ -248,139 +324,172 @@ std::string typeOf(const std::string& path) {
     return "";
 }
 
-class Engine final : public VideoEngine {
+class Session final : public PlaybackSession {
 public:
-    explicit Engine(Events events) : events_(std::move(events)) {
+    Session(const std::string& uri, std::shared_ptr<SessionListener> listener, const std::map<std::string, std::string>& headers, bool audioOnly)
+        : listener_(std::move(listener)) {
         static int next = 0;
         id_ = ++next;
-        engines()[id_] = this;
-        vp_create(id_);
-    }
-    ~Engine() override {
-        vp_destroy(id_);
-        engines().erase(id_);
-    }
-
-    void open(const std::string& uri) override {
-        frame_.clear();
-        // A URL as it is; a path the app's own file (in Emscripten's file system), given as a blob.
+        sessions()[id_] = this;
+        vp_create(id_, audioOnly);
+        // A URL as it is (fetched first with its headers); a path the app's own file (in
+        // Emscripten's file system), given as a blob.
         if (uri.find("://") != std::string::npos || uri.rfind("blob:", 0) == 0 || uri.rfind("data:", 0) == 0) {
-            vp_open(id_, uri.c_str(), nullptr, 0, "");
+            std::string lines;
+            bool http = uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0;
+            if (http)
+                for (const auto& [name, value] : headers) lines += name + "\t" + value + "\n";
+            vp_open(id_, uri.c_str(), nullptr, 0, "", lines.c_str());
             return;
         }
         std::vector<uint8_t> bytes = platform::readFile(uri);
         if (bytes.empty()) {
-            if (events_.error) events_.error(VideoPlayerError::SourceError{"No such file: " + uri});
+            error(0, ("No such file: " + uri).c_str());
             return;
         }
         std::string type = typeOf(uri);
-        vp_open(id_, "", bytes.data(), int(bytes.size()), type.c_str());
+        vp_open(id_, "", bytes.data(), int(bytes.size()), type.c_str(), "");
     }
-    void openAsset(const std::string& fileName) override { open(fileName); }  // (the app's assets: in its file system)
-    void play() override { vp_play(id_); }
-    void pause() override { vp_pause(id_); }
-    void close() override {
-        vp_close(id_);
-        frame_.clear();
+    ~Session() override { release(); }
+
+    void play() override {
+        if (!released_) vp_play(id_);
     }
-    void seek(double seconds) override {
-        seeking_ = true;
-        vp_seek(id_, std::max(0.0, seconds));
+    void pause() override {
+        if (!released_) vp_pause(id_);
     }
-    void setVolume(float volume) override { vp_volume(id_, volume); }
-    void setRate(float rate) override { vp_rate(id_, rate); }
-    double position() override { return vp_position(id_); }
-    void setOutputSize(int width, int height) override { vp_output(id_, width, height); }
+    void seekTo(int64_t positionMs) override {
+        if (!released_) vp_seek(id_, double(positionMs) / 1000, fastSeeks_);
+    }
+    void setSeekMode(SeekMode mode) override { fastSeeks_ = mode == SeekMode::CLOSEST_SYNC && seeksToKeyFrames(); }
+    bool seeksToKeyFrames() const override { return !released_ && vp_has_fast_seek(id_); }  // (Chrome has no fastSeek: it seeks exactly)
+    void setVolume(float volume) override {
+        if (!released_) vp_volume(id_, volume);
+    }
+    void setRate(float rate) override {
+        if (!released_) vp_rate(id_, rate);
+    }
+    void setPreservesPitch(bool preserves) override {
+        if (!released_) vp_pitch(id_, preserves);
+    }
+    bool loopsNatively() const override { return true; }
+    void setLooping(bool looping) override {
+        if (!released_) vp_loop(id_, looping);
+    }
+    int64_t positionMs() override { return released_ ? 0 : int64_t(vp_position(id_)); }
+    std::optional<std::pair<int64_t, int64_t>> seekableMs() override {
+        if (released_) return std::nullopt;
+        double start = -1, end = -1;
+        vp_seekable(id_, &start, &end);
+        if (start < 0 || end <= start) return std::nullopt;
+        return std::pair{int64_t(start * 1000), int64_t(end * 1000)};
+    }
+    // (no displayedFrameMs: paused, the element's currentTime is in the frame it shows)
+    PlaybackStats stats() override {
+        if (released_) return {};
+        double total = 0, dropped = 0, ahead = 0;
+        vp_stats(id_, &total, &dropped, &ahead);
+        return {.renderedFrames = std::max<int64_t>(0, int64_t(total - dropped)), .droppedFrames = int64_t(dropped), .bufferedAheadMs = int64_t(ahead * 1000)};
+    }
+    void setOutputSize(int width, int height) override {
+        if (!released_) vp_output(id_, width, height);
+    }
     bool lastFrame(std::vector<uint8_t>& rgba, int& width, int& height) override {
         if (frame_.empty()) return false;
         rgba = frame_;
         width = frameWidth_, height = frameHeight_;
         return true;
     }
+    void release() override {
+        if (released_) return;
+        released_ = true;
+        vp_release(id_);
+        sessions().erase(id_);
+    }
 
     // From the page.
     void frame(const uint8_t* rgba, int width, int height) {
         frame_.assign(rgba, rgba + size_t(width) * size_t(height) * 4);
         frameWidth_ = width, frameHeight_ = height;
-        if (events_.frame) events_.frame();
+        listener_->onFrame();
     }
-    void event(int what) {
+    void event(int what, double value) {
         switch (what) {
-        case 1:
-        case 2: {
-            Info info;
-            vp_info(id_, &info.width, &info.height, &info.duration);
-            if (events_.info) events_.info(info);
+        case 1: {
+            MediaInfo info;
+            double duration = 0;
+            vp_info(id_, &info.width, &info.height, &duration);
+            info.durationMs = int64_t(std::llround(duration * 1000));
+            listener_->onReady(info);
             break;
         }
-        case 3:
-            if (!seeking_ && !buffering_ && events_.buffering) events_.buffering(buffering_ = true);
+        case 2: listener_->onBuffering(true); break;
+        case 3: listener_->onBuffering(false); break;
+        case 4: listener_->onSeekCompleted(int64_t(std::llround(value))); break;
+        case 5: listener_->onEnded(); break;
+        case 6: listener_->onLooped(); break;
+        case 7: listener_->onPausedByEngine(); break;
+        case 8: {
+            MediaInfo info;
+            double duration = 0;
+            vp_info(id_, &info.width, &info.height, &duration);
+            listener_->onVideoSize(info.width, info.height);
             break;
-        case 4:
-            if (buffering_ && events_.buffering) events_.buffering(buffering_ = false);
-            break;
-        case 5:
-            if (seeking_) {
-                seeking_ = false;
-                if (events_.seeked) events_.seeked();
-            }
-            break;
-        case 6:
-            if (events_.ended) events_.ended();
-            break;
-        case 7:
-            if (events_.tick) events_.tick();
-            break;
-        case 8:
-            if (events_.playing) events_.playing(false);
-            break;
+        }
         default: break;
         }
     }
     void error(int kind, const char* message) {
-        seeking_ = buffering_ = false;
-        if (!events_.error) return;
         std::string text = message;
-        switch (kind) {
-        case 0: events_.error(VideoPlayerError::CodecError{text}); break;
-        case 1: events_.error(VideoPlayerError::NetworkError{text}); break;
-        case 2: events_.error(VideoPlayerError::SourceError{text}); break;
-        default: events_.error(VideoPlayerError::UnknownError{text}); break;
-        }
+        platform::log("kompoz: video: " + text);
+        listener_->onError(SessionErrorKind(kind), text);  // (Source 0, Network 1, Codec 2, Unknown 3)
     }
 
 private:
-    Events events_;
+    std::shared_ptr<SessionListener> listener_;
     int id_ = 0;
+    bool released_ = false, fastSeeks_ = false;
     std::vector<uint8_t> frame_;
     int frameWidth_ = 0, frameHeight_ = 0;
-    bool seeking_ = false, buffering_ = false;
 };
 
-Engine* engine(int id) {
-    auto it = engines().find(id);
-    return it == engines().end() ? nullptr : it->second;
+class Engine final : public detail::PlaybackEngine {
+public:
+    explicit Engine(bool audioOnly) : audioOnly_(audioOnly) {}
+    std::unique_ptr<PlaybackSession> open(const std::string& uri, std::shared_ptr<SessionListener> listener,
+                                          const std::map<std::string, std::string>& headers) override {
+        return std::make_unique<Session>(uri, std::move(listener), headers, audioOnly_);
+    }
+    std::optional<std::string> assetUri(const std::string& fileName) override { return fileName; }  // (the app's assets: in its file system)
+
+private:
+    bool audioOnly_;
+};
+
+Session* session(int id) {
+    auto it = sessions().find(id);
+    return it == sessions().end() ? nullptr : it->second;
 }
 
 } // namespace
 
 void init() {
     vp_install();
-    detail::setVideoEngineFactory([](VideoEngine::Options, VideoEngine::Events events, std::function<void(std::function<void()>)>)
-                                      -> std::unique_ptr<VideoEngine> { return std::make_unique<Engine>(std::move(events)); });
+    detail::setPlaybackEngineFactory(
+        [](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> { return std::make_unique<Engine>(options.audioOnly); });
 }
 
 } // namespace kompoz::videohtml
 
 extern "C" {
-using kompoz::videohtml::engine;
+using kompoz::videohtml::session;
 EMSCRIPTEN_KEEPALIVE void kompoz_video_frame(int id, const uint8_t* rgba, int width, int height) {
-    if (auto* e = engine(id)) e->frame(rgba, width, height);
+    if (auto* s = session(id)) s->frame(rgba, width, height);
 }
-EMSCRIPTEN_KEEPALIVE void kompoz_video_event(int id, int what) {
-    if (auto* e = engine(id)) e->event(what);
+EMSCRIPTEN_KEEPALIVE void kompoz_video_event(int id, int what, double value) {
+    if (auto* s = session(id)) s->event(what, value);
 }
 EMSCRIPTEN_KEEPALIVE void kompoz_video_error(int id, int kind, const char* message) {
-    if (auto* e = engine(id)) e->error(kind, message);
+    if (auto* s = session(id)) s->error(kind, message);
 }
 }

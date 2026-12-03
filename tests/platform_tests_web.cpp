@@ -12,10 +12,14 @@
 
 #include <emscripten.h>
 
+#include "test_session_listener.hpp"
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -125,92 +129,99 @@ void webViewShowsPages() {
 
 } // namespace
 
-// The video player's engine on the browser's <video>: a little H.264 and AAC movie (tests/data/red.mp4:
-// red, 64x48, two seconds) given from the app's file system (a blob) and by URL (beside the page):
-// opened (its size and duration, its first frame red), scaled, sought, played to its end at twice
-// the speed; a file that isn't media, and one that isn't there, said so.
+// The media player's engine on the browser's <video>: a little H.264 and AAC movie
+// (tests/data/red.mp4: red, 64x48, two seconds) given from the app's file system (a blob), by URL
+// (beside the page) and by URL with request headers (fetched with them, then a blob): opened (its
+// size and duration, its first frame red), scaled, sought, looped by the element, played to its end
+// at twice the speed; a file that isn't media, and ones that aren't there, said so.
 void videoIsPlayedByTheBrowser() {
     std::printf("video played by the browser\n");
     videohtml::init();
-    std::optional<detail::VideoEngine::Info> info;
-    std::optional<VideoPlayerError> error;
-    int frames = 0, seeked = 0, ended = 0;
-    detail::VideoEngine::Events events{
-        .frame = [&] { ++frames; },
-        .info = [&](detail::VideoEngine::Info i) { info = i; },
-        .seeked = [&] { ++seeked; },
-        .ended = [&] { ++ended; },
-        .error = [&](VideoPlayerError e) { error = e; },
-    };
-    auto engine = detail::makeVideoEngine({}, events, [](std::function<void()> f) { f(); });
+    std::unique_ptr<detail::PlaybackEngine> engine = detail::makePlaybackEngine({});
     CHECK(engine != nullptr);
     if (!engine) return;
-    std::vector<uint8_t> rgba;
-    int w = 0, h = 0;
-    for (int source = 0; source < 2; ++source) {
-        info.reset();
-        frames = seeked = ended = 0;
-        // Opened: paused on its first frame, what it is told.
-        char* page = static_cast<char*>(EM_ASM_PTR({ return stringToNewUTF8(new URL('red.mp4', location.href).href); }));
+    CHECK(engine->assetUri("v.mp4") == "v.mp4");
+    // (single-threaded: the session's events come from the browser's loop, waited for with it)
+    auto until = [&](const std::function<bool()>& done, int ms) { return pump(ms, done); };
+    auto beside = [](const char* name) {
+        char* page = static_cast<char*>(EM_ASM_PTR({ return stringToNewUTF8(new URL(UTF8ToString($0), location.href).href); }, name));
         std::string url = page;
         std::free(page);
-        engine->open(source == 0 ? std::string("/red.mp4") : url);
-        CHECK(pump(10000, [&] { return info && frames > 0; }));
-        if (info) {
-            std::printf("  %s: %dx%d, %.2f s\n", source == 0 ? "a blob" : "a URL", info->width, info->height, info->duration);
-            CHECK(info->width == 64 && info->height == 48 && std::abs(info->duration - 2.0) < 0.1);
+        return url;
+    };
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    for (int source = 0; source < 3; ++source) {
+        const char* how[] = {"a blob", "a URL", "a URL with headers"};
+        auto heard = std::make_shared<SessionHeard>();
+        std::unique_ptr<detail::PlaybackSession> session =
+            source == 0 ? engine->open("/red.mp4", heard, {}) : engine->open(beside("red.mp4"), heard, source == 2 ? std::map<std::string, std::string>{{"X-Kompoz", "1"}} : std::map<std::string, std::string>{});
+        // Opened: paused on its first frame (red, once the browser has it drawn), what it is told.
+        CHECK(until([&] { return heard->info && heard->frames > 0; }, 10000));
+        if (heard->info) {
+            std::printf("  %s: %dx%d, %lld ms\n", how[source], heard->info->width, heard->info->height, (long long)heard->info->durationMs);
+            CHECK(heard->info->width == 64 && heard->info->height == 48 && std::abs(heard->info->durationMs - 2000) < 100);
         }
-        CHECK(engine->lastFrame(rgba, w, h) && w == 64 && h == 48 && rgba.size() == 64u * 48 * 4);
-        if (rgba.size() >= 4) CHECK(rgba[0] > 200 && rgba[1] < 60 && rgba[2] < 60 && rgba[3] == 255);  // (red, opaque)
+        auto red = [&] { return session->lastFrame(rgba, w, h) && w == 64 && h == 48 && rgba[0] > 200 && rgba[1] < 60 && rgba[2] < 60 && rgba[3] == 255; };
+        CHECK(until(red, 2000));
         // Scaled down for a smaller surface, played: its frames that size.
-        engine->setOutputSize(32, 24);
-        engine->play();
-        CHECK(pump(3000, [&] { return engine->lastFrame(rgba, w, h) && w == 32 && h == 24; }));
-        // Sought: there once it says so (a blob's: emrun's server gives no ranges, a URL there can't be sought; its
-        // seek said done at once, where it is).
-        engine->pause();
-        engine->seek(1.0);
-        CHECK(pump(5000, [&] { return seeked > 0; }));
-        if (source == 0) CHECK(std::abs(engine->position() - 1.0) < 0.1);
-        // From the start at twice the speed: at its end in about a second.
-        engine->seek(0);
-        CHECK(pump(5000, [&] { return seeked > 1; }));
-        engine->setRate(2);
+        session->setOutputSize(32, 24);
+        session->play();
+        CHECK(until([&] { return session->lastFrame(rgba, w, h) && w == 32 && h == 24; }, 3000));
+        // Sought: there once it says so (emrun's server gives no ranges: a URL there can't be
+        // sought, its seek said done at once, where it is; a blob can).
+        session->pause();
+        session->seekTo(1000);
+        CHECK(until([&] { return heard->seeks > 0; }, 5000));
+        if (source != 1) CHECK(std::abs(session->positionMs() - 1000) < 100 && std::abs(heard->landed - 1000) < 100);
+        CHECK(!session->seeksToKeyFrames());  // (Chrome has no fastSeek: it seeks exactly)
+        if (source == 0) {
+            // Looped by the element: from near its end around to the start, said as a loop, not an end.
+            session->setLooping(true);
+            session->seekTo(1800);
+            CHECK(until([&] { return heard->seeks > 1; }, 5000));
+            session->play();
+            CHECK(until([&] { return heard->loops > 0; }, 5000));
+            CHECK(heard->ends == 0);
+            session->pause();
+            session->setLooping(false);
+            CHECK(session->stats().renderedFrames > 0);
+        }
+        // From the start at twice the speed, the pitch shifted: at its end in about a second.
+        int seeks = heard->seeks;
+        session->seekTo(0);
+        CHECK(until([&] { return heard->seeks > seeks; }, 5000));
+        session->setPreservesPitch(false);
+        session->setRate(2);
         double start = emscripten_get_now();
-        engine->play();
-        CHECK(pump(5000, [&] { return ended > 0; }));
+        session->play();
+        CHECK(until([&] { return heard->ends > 0; }, 5000));
         double took = (emscripten_get_now() - start) / 1000;
         std::printf("  at its end in %.2f s at twice the speed\n", took);
         CHECK(took < 1.6);
-        CHECK(!error);
-        engine->setRate(1);
-        engine->setOutputSize(0, 0);
+        CHECK(!heard->error);
+        if (heard->error) std::printf("  error: %s\n", heard->error->second.c_str());
+        session->release();
     }
-    // Not media: the coding's error; not there: the source's.
+    // Not media: the source's error (not recognised); not there (a file, a URL, a URL with headers):
+    // the source's too.
     {
         FILE* f = std::fopen("/notes.txt", "w");
         std::fputs("not a video at all, just some words", f);
         std::fclose(f);
     }
-    engine->open("/notes.txt");
-    CHECK(pump(5000, [&] { return error.has_value(); }));
-    CHECK(error && std::holds_alternative<VideoPlayerError::CodecError>(error->kompoz_value));
-    if (error) std::printf("  not media: %s\n", error->message().c_str());
-    error.reset();
-    engine->open("/missing.mp4");
-    CHECK(pump(5000, [&] { return error.has_value(); }));
-    CHECK(error && std::holds_alternative<VideoPlayerError::SourceError>(error->kompoz_value));
-    // A URL the server hasn't: the source's too.
-    error.reset();
-    char* page = static_cast<char*>(EM_ASM_PTR({ return stringToNewUTF8(new URL('missing.mp4', location.href).href); }));
-    std::string missing = page;
-    std::free(page);
-    error.reset();
-    engine->open(missing);
-    CHECK(pump(5000, [&] { return error.has_value(); }));
-    CHECK(error && std::holds_alternative<VideoPlayerError::SourceError>(error->kompoz_value));
-    if (error) std::printf("  not there: %s\n", error->message().c_str());
-    engine.reset();
+    auto failsAs = [&](const std::string& uri, std::map<std::string, std::string> headers, detail::SessionErrorKind kind, const char* what) {
+        auto heard = std::make_shared<SessionHeard>();
+        auto session = engine->open(uri, heard, headers);
+        CHECK(until([&] { return heard->error.has_value(); }, 5000));
+        CHECK(heard->error && heard->error->first == kind);
+        if (heard->error) std::printf("  %s: %s\n", what, heard->error->second.c_str());
+        session->release();
+    };
+    failsAs("/notes.txt", {}, detail::SessionErrorKind::Source, "not media");
+    failsAs("/missing.mp4", {}, detail::SessionErrorKind::Source, "not there");
+    failsAs(beside("missing.mp4"), {}, detail::SessionErrorKind::Source, "not on the server");
+    failsAs(beside("missing.mp4"), {{"X-Kompoz", "1"}}, detail::SessionErrorKind::Source, "not on the server (headers)");
 }
 
 int main() {

@@ -18382,7 +18382,6 @@ TEST(video_player_goes_into_picture_in_picture) {
 
 TEST(video_player_without_a_player_says_video_cant_be_played) {
     detail::setPlaybackEngineFactory({});
-    detail::setVideoEngineFactory({});
     std::optional<VideoPlayerState> state;
     KompozTestRule rule([&] {
         state = rememberVideoPlayerState();
@@ -18396,7 +18395,7 @@ TEST(video_player_without_a_player_says_video_cant_be_played) {
 
 
 TEST(video_player_previewable_state_says_what_it_is_given) {
-    detail::setVideoEngineFactory({});
+    detail::setPlaybackEngineFactory({});
     PreviewableVideoPlayerState preview;
     preview.isPlaying = false;
     preview.positionText = "00:42";

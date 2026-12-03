@@ -1,8 +1,7 @@
 // Playback with no UI (media_playback.hpp): Nucleus's MediaPlaybackState, the one state machine
 // every rule of its contract lives in, here on Kompoz's UI thread (its "serialized context": the
 // public calls record the intent and post a reconcile there, the sessions' events are posted there
-// in order). A platform gives a PlaybackEngine; one that gives only the simpler VideoEngine gets
-// sessions over it (LegacySession, below).
+// in order). A platform gives a PlaybackEngine.
 
 #include "media_playback_data.hpp"
 
@@ -519,119 +518,9 @@ void MediaPlaybackData::publishPosition(int64_t positionMs) {
     sliderPos.set(engineDurationMs > 0 ? std::clamp(float(pos) / float(engineDurationMs) * kSliderMax, 0.f, kSliderMax) : 0.f);
 }
 
-// ---- Sessions over the simpler VideoEngine ----
+// ---- The platform's engine ----
 
 namespace {
-struct LegacySession final : PlaybackSession {
-    std::unique_ptr<VideoEngine> engine;
-    std::shared_ptr<SessionListener> listener;
-    std::shared_ptr<std::atomic<bool>> released = std::make_shared<std::atomic<bool>>(false);
-    double seekTarget = 0;
-
-    LegacySession(const PlaybackOptions& options, const std::string& uri, std::shared_ptr<SessionListener> l) : listener(std::move(l)) {
-        auto told = std::make_shared<bool>(false);
-        auto gone = released;
-        std::weak_ptr<SessionListener> weak = listener;
-        auto say = [gone, weak](auto&& f) {
-            if (*gone) return;
-            if (auto l = weak.lock()) f(*l);
-        };
-        auto selfPtr = std::make_shared<VideoEngine*>(nullptr);
-        VideoEngine::Events events{
-            .frame = [say] { say([](SessionListener& l) { l.onFrame(); }); },
-            .info =
-                [say, told](VideoEngine::Info info) {
-                    say([&](SessionListener& l) {
-                        if (*told) return l.onVideoSize(info.width, info.height);
-                        *told = true;
-                        MediaInfo m;
-                        m.durationMs = int64_t(std::llround(info.duration * 1000));
-                        m.width = info.width, m.height = info.height;
-                        m.title = info.title, m.mimeType = info.mimeType;
-                        if (info.bitrate > 0) m.bitrate = info.bitrate;
-                        if (info.frameRate > 0) m.frameRate = info.frameRate;
-                        if (info.audioChannels > 0) m.audioChannels = info.audioChannels;
-                        if (info.audioSampleRate > 0) m.audioSampleRate = info.audioSampleRate;
-                        l.onReady(m);
-                    });
-                },
-            .buffering = [say](bool held) { say([&](SessionListener& l) { l.onBuffering(held); }); },
-            .seeked =
-                [say, selfPtr] {
-                    say([&](SessionListener& l) { l.onSeekCompleted(*selfPtr ? int64_t(std::llround((*selfPtr)->position() * 1000)) : 0); });
-                },
-            .ended = [say] { say([](SessionListener& l) { l.onEnded(); }); },
-            .error =
-                [say](VideoPlayerError e) {
-                    SessionErrorKind kind = std::visit(
-                        [](const auto& x) {
-                            using X = std::decay_t<decltype(x)>;
-                            if constexpr (std::is_same_v<X, VideoPlayerError::SourceError>) return SessionErrorKind::Source;
-                            else if constexpr (std::is_same_v<X, VideoPlayerError::NetworkError>) return SessionErrorKind::Network;
-                            else if constexpr (std::is_same_v<X, VideoPlayerError::CodecError>) return SessionErrorKind::Codec;
-                            else return SessionErrorKind::Unknown;
-                        },
-                        e.kompoz_value);
-                    say([&](SessionListener& l) { l.onError(kind, e.message()); });
-                },
-            .tick = {},
-            .playing = [say](bool playing) {
-                if (!playing) say([](SessionListener& l) { l.onPausedByEngine(); });
-            },
-        };
-        engine = makeVideoEngine({options.audioMode, options.cacheConfig}, std::move(events), [](std::function<void()> f) { runOnUiThread(std::move(f)); });
-        *selfPtr = engine.get();
-        if (!engine) {
-            if (auto l = listener) l->onError(SessionErrorKind::Unknown, "No media player on this platform");
-            return;
-        }
-        static const std::string asset = "kompoz-asset:";
-        if (uri.rfind(asset, 0) == 0) engine->openAsset(uri.substr(asset.size()));
-        else engine->open(uri);
-    }
-    ~LegacySession() override { release(); }
-    void play() override {
-        if (engine) engine->play();
-    }
-    void pause() override {
-        if (engine) engine->pause();
-    }
-    void seekTo(int64_t positionMs) override {
-        if (engine) engine->seek(double(positionMs) / 1000);
-    }
-    void setVolume(float volume) override {
-        if (engine) engine->setVolume(volume);
-    }
-    void setRate(float rate) override {
-        if (engine) engine->setRate(rate);
-    }
-    int64_t positionMs() override { return engine ? int64_t(std::llround(engine->position() * 1000)) : 0; }
-    void setOutputSize(int width, int height) override {
-        if (engine) engine->setOutputSize(width, height);
-    }
-    bool lastFrame(std::vector<uint8_t>& rgba, int& width, int& height) override { return engine && engine->lastFrame(rgba, width, height); }
-    void release() override {
-        if (released->exchange(true)) return;
-        if (engine) engine->close();
-        engine.reset();
-    }
-};
-
-struct LegacyEngine final : PlaybackEngine {
-    PlaybackOptions options;
-    explicit LegacyEngine(PlaybackOptions o) : options(std::move(o)) {}
-    std::unique_ptr<PlaybackSession> open(const std::string& uri, std::shared_ptr<SessionListener> listener,
-                                          const std::map<std::string, std::string>&) override {
-        return std::make_unique<LegacySession>(options, uri, std::move(listener));
-    }
-    std::optional<std::string> assetUri(const std::string& fileName) override { return "kompoz-asset:" + fileName; }
-    void clearCache() override {
-        // (the cache is the platform's: a session made only for it)
-        if (auto e = makeVideoEngine({options.audioMode, options.cacheConfig}, {}, [](std::function<void()> f) { runOnUiThread(std::move(f)); }))
-            e->clearCache();
-    }
-};
-
 PlaybackEngineFactory& playbackFactory() {
     static PlaybackEngineFactory factory;
     return factory;
@@ -640,9 +529,7 @@ PlaybackEngineFactory& playbackFactory() {
 
 void setPlaybackEngineFactory(PlaybackEngineFactory factory) { playbackFactory() = std::move(factory); }
 std::unique_ptr<PlaybackEngine> makePlaybackEngine(PlaybackOptions options) {
-    if (playbackFactory()) return playbackFactory()(std::move(options));
-    if (hasVideoEngineFactory()) return std::make_unique<LegacyEngine>(std::move(options));
-    return nullptr;
+    return playbackFactory() ? playbackFactory()(std::move(options)) : nullptr;
 }
 
 } // namespace detail

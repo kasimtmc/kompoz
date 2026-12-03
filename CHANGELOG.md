@@ -57,6 +57,14 @@
   players sending none of an app's. A source that isn't recognised (a text file) is a `SourceError` now, as Nucleus's
   contract says, on Linux too. Tested in the platform tests against two movies (tests/data/red.mp4,
   tests/data/tracks.mp4: two sound tracks and subtitles) and a little HTTP server checking the headers.
+- **Video player on the web: Nucleus's session** (stage 4): the browser's `<video>` (an `<audio>` for sound alone) as
+  Nucleus's web session: looping by the element, the pitch shifted with the speed, key-frame seeks with `fastSeek`
+  where the browser has it, live windows, the element's frame counts and what is buffered, a file asked for with
+  request headers fetched with them and played from a blob, the errors as Nucleus's contract says (what fails before
+  its metadata told apart by a request to its server: answered, the source's; not, the network's). A paused
+  picture is drawn again over the next frames until it settles (the browser can hand over a frame not decoded yet:
+  the first one was sometimes black). With every platform's player a session of its own now, the older engine
+  interface (`detail::VideoEngine`) is gone: a platform gives a `detail::PlaybackEngine`.
 - **Window placement** (Compose Desktop's `WindowPlacement`): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) asked of the compositor on Wayland and the window manager on
   X11 (EWMH), and read back as the user changes it.

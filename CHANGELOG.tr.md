@@ -59,6 +59,14 @@
   Nucleus'un sözleşmesinin dediği gibi `SourceError`'dır, Linux'ta da. Platform testlerinde iki filme
   (tests/data/red.mp4, tests/data/tracks.mp4: iki ses parçası ve altyazı) ve başlıkları denetleyen küçük bir HTTP
   sunucusuna karşı denendi.
+- **Web'de video oynatıcı: Nucleus'un oturumu** (4. aşama): tarayıcının `<video>`'su (yalnız ses için bir
+  `<audio>`), Nucleus'un web oturumu gibi: döngüyü öğenin kendisi yapar, perde hızla değişir, tarayıcıda varsa
+  `fastSeek` ile anahtar kareye sarılır, canlı pencereler, öğenin kare sayıları ve ara bellekteki süre, istek
+  başlıklarıyla istenen bir dosya onlarla indirilip bir blob'dan oynatılır, hatalar Nucleus'un sözleşmesinin dediği
+  gibidir (üst verisinden önce başarısız olan, sunucusuna yapılan bir istekle ayrılır: yanıt verdiyse kaynağın,
+  vermediyse ağın). Duraklatılmış bir resim oturana dek sonraki karelerde yeniden çizilir (tarayıcı henüz
+  çözülmemiş bir kare verebilir: ilki bazen siyahtı). Artık her platformun oynatıcısı kendi oturumu olduğundan eski
+  motor arayüzü (`detail::VideoEngine`) kaldırıldı: bir platform bir `detail::PlaybackEngine` verir.
 - **Pencere yerleşimi** (Compose Desktop'un `WindowPlacement`'ı): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) Wayland'de bileşikleştiriciye, X11'de pencere yöneticisine
   (EWMH) soruluyor ve kullanıcı değiştirdikçe geri okunuyor.

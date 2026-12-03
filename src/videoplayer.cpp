@@ -142,19 +142,6 @@ TextStyle defaultSubtitleTextStyle() {
 }
 
 namespace {
-VideoEngineFactory& engineFactory() {
-    static VideoEngineFactory factory;
-    return factory;
-}
-} // namespace
-void setVideoEngineFactory(VideoEngineFactory factory) { engineFactory() = std::move(factory); }
-bool hasVideoEngineFactory() { return bool(engineFactory()); }
-std::unique_ptr<VideoEngine> makeVideoEngine(VideoEngine::Options options, VideoEngine::Events events,
-                                             std::function<void(std::function<void()>)> post) {
-    return engineFactory() ? engineFactory()(std::move(options), std::move(events), std::move(post)) : nullptr;
-}
-
-namespace {
 PictureInPicture& pictureInPicture() {
     static PictureInPicture pip;
     return pip;

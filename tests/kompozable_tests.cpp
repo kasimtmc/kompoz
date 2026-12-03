@@ -4762,37 +4762,44 @@ fun PlayerParts() {
 }
 
 namespace {
-// A media player of the test's: what it was asked, and its events to send.
-struct MovieEngine final : detail::VideoEngine {
+// A media player of the test's: what it was asked; its session's listener, to say what happens.
+struct MovieSession final : detail::PlaybackSession {
     std::vector<std::string>* log;
-    Events events;
-    MovieEngine(std::vector<std::string>* log, Events events) : log(log), events(std::move(events)) {}
-    void open(const std::string& uri) override { log->push_back(uri); }
-    void openAsset(const std::string&) override {}
+    explicit MovieSession(std::vector<std::string>* log) : log(log) {}
     void play() override { log->push_back("play"); }
     void pause() override { log->push_back("pause"); }
-    void close() override {}
-    void seek(double s) override { log->push_back("seek " + std::to_string(int(s))); }
+    void seekTo(int64_t ms) override { log->push_back("seek " + std::to_string(ms / 1000)); }
     void setVolume(float) override {}
     void setRate(float) override {}
-    double position() override { return 30; }
-    bool lastFrame(std::vector<uint8_t>&, int&, int&) override { return false; }
+    int64_t positionMs() override { return 30000; }
+    void release() override {}
+};
+struct MovieEngine final : detail::PlaybackEngine {
+    std::vector<std::string>* log;
+    std::shared_ptr<detail::SessionListener> listener;
+    explicit MovieEngine(std::vector<std::string>* log) : log(log) {}
+    std::unique_ptr<detail::PlaybackSession> open(const std::string& uri, std::shared_ptr<detail::SessionListener> l,
+                                                  const std::map<std::string, std::string>&) override {
+        log->push_back(uri);
+        listener = std::move(l);
+        return std::make_unique<MovieSession>(log);
+    }
 };
 } // namespace
 
 TEST(video_player_as_compose_media_player_writes_it) {
     std::vector<std::string> log;
     MovieEngine* engine = nullptr;
-    detail::setVideoEngineFactory([&](detail::VideoEngine::Options, detail::VideoEngine::Events events, std::function<void(std::function<void()>)>) {
-        auto e = std::make_unique<MovieEngine>(&log, std::move(events));
+    detail::setPlaybackEngineFactory([&](detail::PlaybackOptions) {
+        auto e = std::make_unique<MovieEngine>(&log);
         engine = e.get();
         return e;
     });
     KompozTestRule rule([] { MoviePlayer(); }, {400, 800});
     CHECK(engine && (log == std::vector<std::string>{"https://media.w3.org/2010/05/sintel/trailer.mp4"}));
-    detail::VideoEngine::Info info;
-    info.width = 1280, info.height = 544, info.duration = 52;
-    engine->events.info(info);
+    detail::MediaInfo info;
+    info.width = 1280, info.height = 544, info.durationMs = 52000;
+    engine->listener->onReady(info);
     rule.waitForIdle();
     // Opened paused: its size and times told; played and paused by the button.
     CHECK(rule.onNodeWithTag("boyut").text() == "1280x544" && rule.onNodeWithTag("süre").text() == "00:00 / 00:52");
@@ -4801,13 +4808,13 @@ TEST(video_player_as_compose_media_player_writes_it) {
     rule.onNodeWithText("Duraklat").performClick();
     CHECK((std::vector<std::string>(log.begin() + 1, log.end()) == std::vector<std::string>{"play", "pause"}));
     // The end told; a network error told apart; fullscreen asked from the overlay.
-    engine->events.ended();
-    engine->events.error(VideoPlayerError::NetworkError{"bağlantı yok"});
+    engine->listener->onEnded();
+    engine->listener->onError(detail::SessionErrorKind::Network, "bağlantı yok");
     rule.waitForIdle();
     CHECK(rule.onNodeWithTag("bitti").text() == "bitti 1" && rule.onNodeWithTag("hata").text() == "Ağ: bağlantı yok");
     rule.onNodeWithText("Tam ekran").performClick();
     CHECK(rule.host().windowRequests().size() == 1);
-    detail::setVideoEngineFactory({});
+    detail::setPlaybackEngineFactory({});
 }
 
 TEST(video_player_parts_as_kotlin_writes_them) {

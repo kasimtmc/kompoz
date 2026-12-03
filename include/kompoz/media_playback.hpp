@@ -203,64 +203,6 @@ inline constexpr float MIN_PLAYBACK_SPEED = 0.25f, MAX_PLAYBACK_SPEED = 2.0f;
 inline constexpr float MAX_EQUALIZER_GAIN_DB = 15.f, MAX_LOUDNESS_GAIN_DB = 20.f;
 inline constexpr int64_t PREVIOUS_RESTARTS_AFTER_MS = 3000;  // previous(): the item before within this much of this one
 
-namespace detail {
-// A media player (one a platform has): it opens what it is told, plays its sound, gives its frames
-// (RGBA rows, opaque) and says how playback goes. Made on the UI thread; it calls back there
-// (through `post`).
-struct VideoEngine {
-    struct Info {  // what is known of the media once it is open, and as more is found out
-        int width = 0, height = 0;  // the picture's, px (0: none yet, or sound only)
-        double duration = 0;        // s (0: not known, a live stream)
-        float frameRate = 0;
-        std::optional<std::string> title, mimeType;
-        int64_t bitrate = 0;
-        int audioChannels = 0, audioSampleRate = 0;
-    };
-    // How the state was made (rememberVideoPlayerState's): the sound with other apps', the cache.
-    struct Options {
-        AudioMode audioMode;
-        CacheConfig cacheConfig;
-    };
-    struct Events {
-        std::function<void()> frame;           // a new frame (read it with lastFrame)
-        std::function<void(Info)> info;        // opened (ready to play), or more known of it
-        std::function<void(bool)> buffering;   // the network holds it up / it goes on
-        std::function<void()> seeked;          // a seek done (its frame shown)
-        std::function<void()> ended;           // played to the end
-        std::function<void(VideoPlayerError)> error;
-        std::function<void()> tick;            // time going on while it plays (some ten times a second)
-        // It stopped or went on by itself: another app took the sound, the headphones came out,
-        // the screen was locked (and unlocked).
-        std::function<void(bool)> playing;
-    };
-    virtual ~VideoEngine() = default;
-    // Opens a media (a URI: file://, http(s)://, ...; an asset: its relative path), paused on its
-    // first frame; Events::info says when it is ready, Events::error when it can't be.
-    virtual void open(const std::string& uri) = 0;
-    virtual void openAsset(const std::string& fileName) = 0;
-    virtual void play() = 0;
-    virtual void pause() = 0;
-    virtual void close() = 0;  // stops and lets the media go
-    virtual void seek(double seconds) = 0;
-    virtual void setVolume(float volume) = 0;  // 0..1
-    virtual void setRate(float rate) = 0;      // the speed, the sound's pitch kept
-    virtual double position() = 0;             // s
-    // The frames' largest size, px: the picture scaled down to it (aspect kept) before it is
-    // handed over (0: as it is).
-    virtual void setOutputSize(int width, int height) { (void)width, (void)height; }
-    // The latest frame: RGBA rows of width * 4 bytes; false when there is none yet.
-    virtual bool lastFrame(std::vector<uint8_t>& rgba, int& width, int& height) = 0;
-    virtual void clearCache() {}  // what CacheConfig kept on disk
-};
-// The platform's player maker (set by the platform layer as it starts: Linux's GStreamer when built
-// with it; a test's own): none set, a surface says video can't be played. `post` runs a call on the
-// UI thread (the player's events go through it).
-using VideoEngineFactory = std::function<std::unique_ptr<VideoEngine>(VideoEngine::Options options, VideoEngine::Events events,
-                                                                      std::function<void(std::function<void()>)> post)>;
-void setVideoEngineFactory(VideoEngineFactory factory);
-std::unique_ptr<VideoEngine> makeVideoEngine(VideoEngine::Options options, VideoEngine::Events events,
-                                             std::function<void(std::function<void()>)> post);
-} // namespace detail
 
 // ---- The platform's side: an engine opening a session per source ----
 
@@ -347,9 +289,10 @@ struct PlaybackEngine {
     virtual void clearCache() {}
 };
 using PlaybackEngineFactory = std::function<std::unique_ptr<PlaybackEngine>(PlaybackOptions options)>;
-// The platform's (set as it starts); without one, the simpler VideoEngine's below, sessions over it.
+// The platform's (set as it starts: GStreamer's on Linux when built with it, Media3's on Android,
+// Media Foundation's, AVFoundation's, the browser's; a test's own): none set, a surface says video
+// can't be played.
 void setPlaybackEngineFactory(PlaybackEngineFactory factory);
-bool hasVideoEngineFactory();
 std::unique_ptr<PlaybackEngine> makePlaybackEngine(PlaybackOptions options);
 
 // The position's clock: every 100 ms the states with media read it (a thread of Kompoz's posting to
