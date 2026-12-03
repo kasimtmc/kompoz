@@ -9,6 +9,7 @@
 #include "android_video.hpp"
 
 #include "android_ime.hpp"
+#include "../common/audio_effects.hpp"
 
 #include <kompoz/runtime.hpp>
 #include <kompoz/videoplayer.hpp>
@@ -40,7 +41,7 @@ std::string str(JNIEnv* e, jstring s) {
 
 jobject gActivity = nullptr;
 jclass gClass = nullptr;  // KompozVideoPlayer (none: the app isn't built with Media3)
-jmethodID gNew, gPlay, gPause, gSeek, gSeekMode, gSetVolume, gSetRate, gPitch, gLooping, gQueueNext, gClearNext, gSelect, gClearSelection,
+jmethodID gNew, gPlay, gPause, gSeek, gSeekMode, gSetVolume, gSetRate, gPitch, gSkipSilence, gLooping, gQueueNext, gClearNext, gSelect, gClearSelection,
     gPosition, gSeekable, gDisplayed, gStats, gSetOutputSize, gClearCache, gRelease;
 jmethodID gPipSupported, gEnterPip, gPipAuto;
 
@@ -67,7 +68,7 @@ public:
         }
         jstring juri = e->NewStringUTF(uri.c_str());
         jint interruption = jint(options.audioMode.interruptionMode);  // (DoNotMix 0, MixWithOthers 1, DuckOthers 2)
-        jobject local = e->NewObject(gClass, gNew, gActivity, jlong(reinterpret_cast<intptr_t>(this)), juri, pairs, interruption,
+        jobject local = e->NewObject(gClass, gNew, gActivity, jlong(reinterpret_cast<intptr_t>(this)), jlong(reinterpret_cast<intptr_t>(&effects_)), juri, pairs, interruption,
                                      jboolean(options.cacheConfig.enabled), jlong(options.cacheConfig.maxCacheSizeBytes), jboolean(options.audioOnly));
         e->DeleteLocalRef(juri);
         e->DeleteLocalRef(pairs);
@@ -89,6 +90,10 @@ public:
     void setVolume(float volume) override { call(gSetVolume, jfloat(volume)); }
     void setRate(float rate) override { call(gSetRate, jfloat(rate)); }
     void setPreservesPitch(bool preserves) override { call(gPitch, jboolean(preserves)); }
+    bool skipsSilence() const override { return true; }
+    void setSkipSilence(bool skip) override { call(gSkipSilence, jboolean(skip)); }
+    void setAudioEffects(float loudnessGainDb, const std::vector<EqualizerBand>& bands) override { effects_.set(loudnessGainDb, bands); }
+    std::optional<float> outputLevelDb() const override { return effects_.levelDb(); }
     bool loopsNatively() const override { return true; }
     void setLooping(bool looping) override { call(gLooping, jboolean(looping)); }
     bool queuesNext() const override { return true; }
@@ -179,6 +184,7 @@ private:
         return values;
     }
     std::shared_ptr<SessionListener> listener_;
+    platform::AudioEffects effects_;  // (ExoPlayer's playback thread processes through it: kept until the player is released)
     jobject java_ = nullptr;
     std::mutex frameLock_;
     std::vector<uint8_t> frame_;
@@ -263,7 +269,7 @@ void init(void* envPointer, void* activity) {
         }
         gClass = static_cast<jclass>(e->NewGlobalRef(local));
         e->DeleteLocalRef(local);
-        gNew = e->GetMethodID(gClass, "<init>", "(Ldev/kompoz/KompozActivity;JLjava/lang/String;[Ljava/lang/String;IZJZ)V");
+        gNew = e->GetMethodID(gClass, "<init>", "(Ldev/kompoz/KompozActivity;JJLjava/lang/String;[Ljava/lang/String;IZJZ)V");
         gPlay = e->GetMethodID(gClass, "play", "()V");
         gPause = e->GetMethodID(gClass, "pause", "()V");
         gSeek = e->GetMethodID(gClass, "seekTo", "(J)V");
@@ -271,6 +277,7 @@ void init(void* envPointer, void* activity) {
         gSetVolume = e->GetMethodID(gClass, "setVolume", "(F)V");
         gSetRate = e->GetMethodID(gClass, "setRate", "(F)V");
         gPitch = e->GetMethodID(gClass, "setPreservesPitch", "(Z)V");
+        gSkipSilence = e->GetMethodID(gClass, "setSkipSilence", "(Z)V");
         gLooping = e->GetMethodID(gClass, "setLooping", "(Z)V");
         gQueueNext = e->GetMethodID(gClass, "queueNext", "(Ljava/lang/String;)V");
         gClearNext = e->GetMethodID(gClass, "clearNext", "()V");
@@ -354,6 +361,18 @@ KOMPOZ_SESSION(nativeTimedMetadata, jstring scheme, jstring value, jstring id, j
     sessionOf(session)->listener().onTimedMetadata(
         {.schemeIdUri = str(env, scheme), .value = str(env, value), .id = str(env, id), .data = str(env, data),
          .presentationTimeMs = presentationMs, .durationMs = durationMs});
+}
+// (ExoPlayer's playback thread's: the sound processed in place)
+extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativeEffects(JNIEnv* env, jclass, jlong effects, jobject pcm, jint bytes,
+                                                                                jboolean isFloat, jint channels, jint rate) {
+    auto* fx = reinterpret_cast<kompoz::platform::AudioEffects*>(effects);
+    void* data = env->GetDirectBufferAddress(pcm);
+    if (!fx || !data || channels <= 0) return;
+    if (isFloat) fx->process(static_cast<float*>(data), size_t(bytes) / 4 / size_t(channels), channels, rate);
+    else fx->process(static_cast<int16_t*>(data), size_t(bytes) / 2 / size_t(channels), channels, rate);
+}
+extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozVideoPlayer_nativeEffectsReset(JNIEnv*, jclass, jlong effects) {
+    if (auto* fx = reinterpret_cast<kompoz::platform::AudioEffects*>(effects)) fx->reset();
 }
 KOMPOZ_SESSION(nativeError, jint kind, jstring message) {
     // (SOURCE 0, NETWORK 1, CODEC 2, UNKNOWN 3: SessionErrorKind's order)

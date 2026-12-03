@@ -784,6 +784,31 @@ void videoIsPlayedByMediaFoundation() {
     CHECK(took < 1.6);
     CHECK(!heard->error);
     session->release();
+    // The audio effects, on the movie's 440 Hz tone (looped meanwhile): its level measured after
+    // them; +6 dB of loudness 6 dB up, a -12 dB band on 440 Hz 12 dB down, the same band on 5 kHz nothing.
+    {
+        auto effectsHeard = std::make_shared<SessionHeard>();
+        session = engine->open(KOMPOZ_TEST_DATA "red.mp4", effectsHeard, {});
+        CHECK(effectsHeard->until([&] { return effectsHeard->info.has_value(); }, 10));
+        session->setLooping(true);
+        session->setAudioEffects(0, {});
+        session->play();
+        auto level = [&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));  // (buffers through the new ones)
+            return session->outputLevelDb().value_or(-200);
+        };
+        float flat = level();
+        session->setAudioEffects(6, {});
+        float louder = level();
+        session->setAudioEffects(0, {{440, -12}});
+        float cut = level();
+        session->setAudioEffects(0, {{5000, -12}});
+        float away = level();
+        std::printf("  level %.2f dB; +6 dB loudness %.2f, -12 dB at 440 Hz %.2f, at 5 kHz %.2f\n", flat, louder, cut, away);
+        CHECK(flat > -40 && flat < 0);
+        CHECK(std::abs(louder - flat - 6) < 0.3 && std::abs(cut - flat + 12) < 0.5 && std::abs(away - flat) < 0.3);
+        session->release();
+    }
     // Over HTTP with request headers: through the proxy, the server given them.
     {
         std::ifstream in(KOMPOZ_TEST_DATA "red.mp4", std::ios::binary);

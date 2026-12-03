@@ -1071,6 +1071,8 @@ struct ArtworkUri {};
 struct Headers {};
 struct StartIndex {};
 struct AudioOnly {};
+struct FrequencyHz {};
+struct GainDb {};
 struct Language {};
 } // namespace detail::names
 inline namespace args {
@@ -1868,6 +1870,8 @@ inline constexpr Param<detail::names::ArtworkUri> artworkUri;
 inline constexpr Param<detail::names::Headers> headers;
 inline constexpr Param<detail::names::StartIndex> startIndex;
 inline constexpr Param<detail::names::AudioOnly> audioOnly;
+inline constexpr Param<detail::names::FrequencyHz> frequencyHz;
+inline constexpr Param<detail::names::GainDb> gainDb;
 inline constexpr Param<detail::names::Language> language;
 } // namespace arg
 

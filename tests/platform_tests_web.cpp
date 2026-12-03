@@ -203,6 +203,34 @@ void videoIsPlayedByTheBrowser() {
         if (heard->error) std::printf("  error: %s\n", heard->error->second.c_str());
         session->release();
     }
+    // The audio effects, on the movie's 440 Hz tone (looped meanwhile): a WebAudio graph made on the
+    // first effect that isn't flat, the level measured after it; +6 dB of loudness 6 dB up, a -12 dB
+    // band on 440 Hz 12 dB down, the same band on 5 kHz nothing.
+    {
+        auto heard = std::make_shared<SessionHeard>();
+        auto session = engine->open("/red.mp4", heard, {});
+        CHECK(until([&] { return heard->info.has_value(); }, 10000));
+        session->setAudioEffects(0, {});
+        CHECK(!session->outputLevelDb());  // (flat: no graph)
+        session->setLooping(true);
+        session->play();
+        auto level = [&] {
+            pump(400);  // (the analyser's window through the new ones)
+            return session->outputLevelDb().value_or(-200);
+        };
+        session->setAudioEffects(6, {});
+        float louder = level();
+        session->setAudioEffects(0, {});
+        float flat = level();
+        session->setAudioEffects(0, {{440, -12}});
+        float cut = level();
+        session->setAudioEffects(0, {{5000, -12}});
+        float away = level();
+        std::printf("  level %.2f dB; +6 dB loudness %.2f, -12 dB at 440 Hz %.2f, at 5 kHz %.2f\n", flat, louder, cut, away);
+        CHECK(flat > -40 && flat < 0);
+        CHECK(std::abs(louder - flat - 6) < 0.5 && std::abs(cut - flat + 12) < 0.7 && std::abs(away - flat) < 0.5);
+        session->release();
+    }
     // Not media: the source's error (not recognised); not there (a file, a URL, a URL with headers):
     // the source's too.
     {

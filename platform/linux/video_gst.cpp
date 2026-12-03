@@ -7,11 +7,13 @@
 // takes them and tells its listener (which posts to the UI thread); controls are GStreamer's
 // calls made on the UI thread.
 
+#include "../common/audio_effects.hpp"
 #include "../common/system.hpp"
 
 #include <kompoz/media_playback.hpp>
 
 #include <gst/app/gstappsink.h>
+#include <gst/audio/audio.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
@@ -118,6 +120,7 @@ struct Shared {
         int64_t startMs, endMs;
         std::string text;
     };
+    AudioEffects effects;  // (the loudness and the equalizer, in the sound's way)
     std::mutex cueLock;
     std::vector<Cue> cues;
     std::vector<std::string> shown;
@@ -217,6 +220,30 @@ GstPadProbeReturn onFlush(GstPad*, GstPadProbeInfo* info, gpointer data) {
     received();
     GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
     if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP) static_cast<Shared*>(data)->flushSeqnum = gst_event_get_seqnum(event);
+    return GST_PAD_PROBE_OK;
+}
+// The sound on its way to the output (on a streaming thread): the effects applied in place, their
+// filters' history let go at a flush (a seek).
+GstPadProbeReturn onAudio(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
+    received();
+    auto& s = *static_cast<Shared*>(data);
+    if (info->type & GST_PAD_PROBE_TYPE_EVENT_FLUSH) {
+        if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_FLUSH_STOP) s.effects.reset();
+        return GST_PAD_PROBE_OK;
+    }
+    GstAudioInfo format;
+    GstCaps* caps = gst_pad_get_current_caps(pad);
+    bool known = caps && gst_audio_info_from_caps(&format, caps);
+    if (caps) gst_caps_unref(caps);
+    if (!known || GST_AUDIO_INFO_FORMAT(&format) != GST_AUDIO_FORMAT_F32LE || GST_AUDIO_INFO_CHANNELS(&format) <= 0) return GST_PAD_PROBE_OK;
+    GstBuffer* buffer = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(info));
+    GST_PAD_PROBE_INFO_DATA(info) = buffer;
+    GstMapInfo map;
+    if (gst_buffer_map(buffer, &map, GST_MAP_READWRITE)) {
+        int channels = GST_AUDIO_INFO_CHANNELS(&format);
+        s.effects.process(reinterpret_cast<float*>(map.data), map.size / sizeof(float) / size_t(channels), channels, GST_AUDIO_INFO_RATE(&format));
+        gst_buffer_unmap(buffer, &map);
+    }
     return GST_PAD_PROBE_OK;
 }
 // The request headers, given to the source as it is made (souphttpsrc's extra-headers, its user-agent).
@@ -455,6 +482,8 @@ public:
         int64_t at = shared_->frameMs;
         return at >= 0 ? std::optional<int64_t>(at) : std::nullopt;
     }
+    void setAudioEffects(float loudnessGainDb, const std::vector<EqualizerBand>& bands) override { shared_->effects.set(loudnessGainDb, bands); }
+    std::optional<float> outputLevelDb() const override { return shared_->effects.levelDb(); }
     PlaybackStats stats() override {
         PlaybackStats out;
         if (!playbin_) return out;
@@ -501,18 +530,27 @@ private:
         }
         if (!out_) return;
         convert_ = gst_element_factory_make("audioconvert", nullptr);
+        float_ = gst_element_factory_make("capsfilter", nullptr);
         tempo_ = gst_element_factory_make("scaletempo", nullptr);
         audio_ = gst_bin_new("kompoz-audio");
         gst_bin_add(GST_BIN(audio_), out_);
         GstElement* first = out_;
-        if (convert_ && tempo_) {
-            gst_bin_add_many(GST_BIN(audio_), convert_, tempo_, nullptr);
-            gst_element_link_many(convert_, tempo_, out_, nullptr);
+        if (convert_ && float_ && tempo_) {
+            // (32-bit float, interleaved: what the effects process in place, on float_'s way out)
+            GstCaps* caps = gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, "F32LE", "layout", G_TYPE_STRING, "interleaved", nullptr);
+            g_object_set(float_, "caps", caps, nullptr);
+            gst_caps_unref(caps);
+            gst_bin_add_many(GST_BIN(audio_), convert_, float_, tempo_, nullptr);
+            gst_element_link_many(convert_, float_, tempo_, out_, nullptr);
             first = convert_;
+            if (GstPad* pad = gst_element_get_static_pad(float_, "src")) {
+                gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_FLUSH), onAudio, shared_.get(), nullptr);
+                gst_object_unref(pad);
+            }
         } else {
-            if (convert_) gst_object_unref(convert_);
-            if (tempo_) gst_object_unref(tempo_);
-            convert_ = tempo_ = nullptr;
+            for (GstElement* e : {convert_, float_, tempo_})
+                if (e) gst_object_unref(e);
+            convert_ = float_ = tempo_ = nullptr;
         }
         GstPad* pad = gst_element_get_static_pad(first, "sink");
         gst_element_add_pad(audio_, gst_ghost_pad_new("sink", pad));
@@ -522,7 +560,7 @@ private:
     }
     // scaletempo in the sound's way or out of it, relinked once nothing flows through (an idle probe).
     void relinkTempo() {
-        GstPad* src = gst_element_get_static_pad(convert_, "src");
+        GstPad* src = gst_element_get_static_pad(float_, "src");
         handOver();
         gst_pad_add_probe(
             src, GST_PAD_PROBE_TYPE_IDLE,
@@ -530,12 +568,12 @@ private:
                 received();
                 auto* self = static_cast<GstSession*>(data);
                 if (self->pitchKept_) {
-                    gst_element_unlink(self->convert_, self->out_);
-                    gst_element_link_many(self->convert_, self->tempo_, self->out_, nullptr);
+                    gst_element_unlink(self->float_, self->out_);
+                    gst_element_link_many(self->float_, self->tempo_, self->out_, nullptr);
                     gst_element_sync_state_with_parent(self->tempo_);
                 } else {
-                    gst_element_unlink_many(self->convert_, self->tempo_, self->out_, nullptr);
-                    gst_element_link(self->convert_, self->out_);
+                    gst_element_unlink_many(self->float_, self->tempo_, self->out_, nullptr);
+                    gst_element_link(self->float_, self->out_);
                 }
                 return GST_PAD_PROBE_REMOVE;
             },
@@ -736,6 +774,7 @@ private:
     GstElement* audio_ = nullptr;
     GstElement* out_ = nullptr;      // (the sound's output, in audio_)
     GstElement* convert_ = nullptr;  // (in audio_)
+    GstElement* float_ = nullptr;    // (in audio_: its way out the effects')
     GstElement* tempo_ = nullptr;    // (in audio_)
     std::thread bus_;
     float rate_ = 1;

@@ -196,6 +196,17 @@ inline const std::string ID3_SCHEME = "id3";
 // One band of the equalizer: a peaking filter at frequencyHz (about an octave wide), gainDb up or down.
 struct EqualizerBand {
     float frequencyHz = 0, gainDb = 0;
+    constexpr EqualizerBand() = default;
+    constexpr EqualizerBand(float frequencyHz, float gainDb) : frequencyHz(frequencyHz), gainDb(gainDb) {}
+    template <class... A>
+        requires(detail::anyNamedArgument<A...>)
+    explicit EqualizerBand(A&&... args) {
+        namespace n = detail::names;
+        using P = detail::Params<n::FrequencyHz, n::GainDb>;
+        static_assert(P::template check<A...>());
+        frequencyHz = float(P::template arg<n::FrequencyHz>(args...));
+        gainDb = float(P::template arg<n::GainDb>(args...));
+    }
     friend bool operator==(const EqualizerBand&, const EqualizerBand&) = default;
 };
 

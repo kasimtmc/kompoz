@@ -11,6 +11,7 @@
 
 #include "video_av.hpp"
 
+#include "../common/audio_effects.hpp"
 #include "../common/header_proxy.hpp"
 #include "../common/system.hpp"
 
@@ -19,6 +20,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#import <MediaToolbox/MediaToolbox.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -188,6 +190,64 @@ int64_t millisUp(CMTime t) {  // (rounded up: the frame containing that millisec
     return CMTIME_IS_NUMERIC(t) ? CMTimeConvertScale(t, 1000, kCMTimeRoundingMethod_RoundAwayFromZero).value : -1;
 }
 
+// ---- The audio effects: an MTAudioProcessingTap on the item's audio mix (Nucleus's), on Core
+// Audio's thread; AVFoundation applies an audio mix to file-based assets only (not HLS) ----
+
+struct Tap {
+    std::shared_ptr<platform::AudioEffects> effects;
+    double rate = 0;  // (0: not 32-bit float PCM, passed as it is)
+};
+void tapInit(MTAudioProcessingTapRef, void* clientInfo, void** storage) {
+    *storage = new Tap{*static_cast<std::shared_ptr<platform::AudioEffects>*>(clientInfo)};
+}
+void tapFinalize(MTAudioProcessingTapRef tap) { delete static_cast<Tap*>(MTAudioProcessingTapGetStorage(tap)); }
+void tapPrepare(MTAudioProcessingTapRef tap, CMItemCount, const AudioStreamBasicDescription* format) {
+    auto* t = static_cast<Tap*>(MTAudioProcessingTapGetStorage(tap));
+    bool floats = format->mFormatID == kAudioFormatLinearPCM && (format->mFormatFlags & kAudioFormatFlagIsFloat) && format->mBitsPerChannel == 32;
+    t->rate = floats ? format->mSampleRate : 0;
+}
+void tapUnprepare(MTAudioProcessingTapRef) {}
+void tapProcess(MTAudioProcessingTapRef tap, CMItemCount frames, MTAudioProcessingTapFlags, AudioBufferList* buffers, CMItemCount* framesOut,
+                MTAudioProcessingTapFlags* flagsOut) {
+    if (MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nullptr, framesOut) != noErr) return;
+    auto* t = static_cast<Tap*>(MTAudioProcessingTapGetStorage(tap));
+    if (t->rate <= 0 || *framesOut <= 0) return;
+    int channels = 0;
+    for (UInt32 b = 0; b < buffers->mNumberBuffers; ++b) channels += int(std::max<UInt32>(1, buffers->mBuffers[b].mNumberChannels));
+    platform::AudioEffects& fx = *t->effects;
+    fx.begin(channels, t->rate);
+    double sum = 0;
+    size_t samples = 0;
+    int channel = 0;
+    for (UInt32 b = 0; b < buffers->mNumberBuffers; ++b) {
+        AudioBuffer& buffer = buffers->mBuffers[b];
+        size_t stride = std::max<UInt32>(1, buffer.mNumberChannels), n = buffer.mDataByteSize / sizeof(float) / stride;
+        for (size_t c = 0; c < stride; ++c, ++channel) {
+            sum += fx.channel(static_cast<float*>(buffer.mData) + c, n, stride, channel);
+            samples += n;
+        }
+    }
+    fx.end(sum, samples);
+}
+// An audio mix running the effects on `track`, or nil when the tap can't be made.
+AVAudioMix* effectsMix(std::shared_ptr<platform::AudioEffects>& effects, AVAssetTrack* track) {
+    MTAudioProcessingTapCallbacks callbacks = {.version = kMTAudioProcessingTapCallbacksVersion_0,
+                                               .clientInfo = &effects,
+                                               .init = tapInit,
+                                               .finalize = tapFinalize,
+                                               .prepare = tapPrepare,
+                                               .unprepare = tapUnprepare,
+                                               .process = tapProcess};
+    MTAudioProcessingTapRef tap = nullptr;
+    if (MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap) != noErr || !tap) return nil;
+    AVMutableAudioMixInputParameters* parameters = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:track];
+    parameters.audioTapProcessor = tap;
+    CFRelease(tap);
+    AVMutableAudioMix* mix = [AVMutableAudioMix audioMix];
+    mix.inputParameters = @[parameters];
+    return mix;
+}
+
 // Options a user would choose: not the machine-translated subtitles the system adds.
 NSArray<AVMediaSelectionOption*>* offered(AVMediaSelectionGroup* group) {
     NSMutableArray* out = [NSMutableArray array];
@@ -319,6 +379,12 @@ public:
     void setPreservesPitch(bool preserves) override {
         item_.audioTimePitchAlgorithm = preserves ? AVAudioTimePitchAlgorithmSpectral : AVAudioTimePitchAlgorithmVarispeed;
     }
+    void setAudioEffects(float loudnessGainDb, const std::vector<EqualizerBand>& bands) override {
+        effects_->set(loudnessGainDb, bands);
+        effectsWanted_ = true;  // (the tap installed on the first effect asked for)
+        installEffects();
+    }
+    std::optional<float> outputLevelDb() const override { return effects_->levelDb(); }
     bool loopsNatively() const override { return true; }
     void setLooping(bool looping) override {
         looping_ = looping;
@@ -428,6 +494,7 @@ public:
         [player_ removeObserver:observer_ forKeyPath:@"timeControlStatus"];
         [legibleOutput_ setDelegate:nil queue:nil];
         [metadataOutput_ setDelegate:nil queue:nil];
+        item_.audioMix = nil;
         [player_ pause];
         [item_ cancelPendingSeeks];
         [item_.asset cancelLoading];
@@ -611,8 +678,19 @@ private:
 #pragma clang diagnostic pop
         listener_->onReady(info);
         prepareTracks();
+        installEffects();
         // (its first picture shown: a seek to it gives it to the output)
         if (!audioOnly_) [player_ seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+    }
+
+    // The tap, once: on the sound's track of a file (an audio mix is applied to file-based assets
+    // only; not where the sound is a media selection's or an HLS stream's).
+    void installEffects() {
+        if (!effectsWanted_ || effectsInstalled_ || !ready_ || !audioTrack_ || audioOptions_.count > 0 || variants_.count > 0) return;
+        if (AVAudioMix* mix = effectsMix(effects_, audioTrack_)) {
+            item_.audioMix = mix;
+            effectsInstalled_ = true;
+        }
     }
 
     void prepareTracks() {
@@ -793,6 +871,8 @@ private:
 
     std::shared_ptr<SessionListener> listener_;
     std::shared_ptr<Frames> frames_;
+    std::shared_ptr<platform::AudioEffects> effects_ = std::make_shared<platform::AudioEffects>();  // (the tap keeps its own)
+    bool effectsWanted_ = false, effectsInstalled_ = false;
     bool audioOnly_;
     AVPlayer* player_ = nil;
     AVPlayerItem* item_ = nil;

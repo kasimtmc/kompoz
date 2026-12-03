@@ -9,6 +9,8 @@
 
 #include "video_mf.hpp"
 
+#include "audio_effect_mft.hpp"
+
 #include "../common/header_proxy.hpp"
 #include "../common/system.hpp"
 
@@ -271,6 +273,16 @@ public:
     void clearTrackSelection(TrackType type) override {
         if (type == TrackType::AUDIO) command([this] { selectAudio(defaultAudio_); });
     }
+    void setAudioEffects(float loudnessGainDb, const std::vector<EqualizerBand>& bands) override {
+        command([this, loudnessGainDb, bands] {
+            gainDb_ = loudnessGainDb, bands_ = bands;
+            if (effect_) effect_->effects.set(loudnessGainDb, bands);
+        });
+    }
+    std::optional<float> outputLevelDb() const override {
+        std::lock_guard lock(effectLock_);
+        return effectLevel_;
+    }
     int64_t positionMs() override { return position_; }
     std::optional<std::pair<int64_t, int64_t>> seekableMs() override {
         int64_t a = seekableStart_, b = seekableEnd_;
@@ -354,6 +366,7 @@ private:
         if (engine_) engine_->Shutdown();
         engineEx_.Reset();
         engine_.Reset();
+        effect_.Reset();
         bitmap_.Reset();
         wic_.Reset();
         if (notify_) notify_->Release();
@@ -384,6 +397,13 @@ private:
             return false;
         }
         engine_.As(&engineEx_);
+        // The audio effects (the loudness, the equalizer, the output's level) in every engine, before
+        // its source; optional: a source whose sound can't go through it plays without it.
+        if (engineEx_) {
+            effect_.Attach(new AudioEffectMft());
+            if (FAILED(engineEx_->InsertAudioEffect(effect_.Get(), TRUE))) effect_.Reset();
+            else effect_->effects.set(gainDb_, bands_);
+        }
         engine_->SetAutoPlay(FALSE);
         engine_->SetLoop(FALSE);  // (setLooping's)
         engine_->SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC);
@@ -503,6 +523,10 @@ private:
             }
         }
         bufferedAhead_ = ahead;
+        if (effect_) {
+            std::lock_guard lock(effectLock_);
+            effectLevel_ = effect_->effects.levelDb();
+        }
     }
 
     void onEvent(DWORD event, DWORD_PTR param1, DWORD param2) {
@@ -714,6 +738,8 @@ private:
     bool stopping_ = false;
     std::atomic<int64_t> position_{0}, presented_{-1}, rendered_{0}, dropped_{0}, bufferedAhead_{0}, seekableStart_{-1}, seekableEnd_{-1};
     std::atomic<int> outWidth_{0}, outHeight_{0};
+    mutable std::mutex effectLock_;
+    std::optional<float> effectLevel_;  // (the effect's last level, read on the engine's thread every 100 ms)
     std::atomic<bool> newSize_{false};
     std::mutex frameLock_;
     std::vector<uint8_t> frame_;
@@ -721,6 +747,9 @@ private:
     // (the engine's thread's)
     ComPtr<IMFMediaEngine> engine_;
     ComPtr<IMFMediaEngineEx> engineEx_;
+    ComPtr<AudioEffectMft> effect_;
+    float gainDb_ = 0;
+    std::vector<EqualizerBand> bands_;
     ComPtr<IWICImagingFactory> wic_;
     ComPtr<IWICBitmap> bitmap_;
     int bitmapWidth_ = 0, bitmapHeight_ = 0;

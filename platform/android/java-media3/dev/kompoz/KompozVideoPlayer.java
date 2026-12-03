@@ -35,6 +35,8 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.common.audio.BaseAudioProcessor;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DataSource;
@@ -49,6 +51,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.SeekParameters;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
@@ -107,7 +111,7 @@ final class KompozVideoPlayer {
     private boolean preservesPitch = true;
     private BroadcastReceiver screen;
 
-    KompozVideoPlayer(KompozActivity activity, long session, String uri, String[] headers, int interruptionMode, boolean cacheEnabled,
+    KompozVideoPlayer(KompozActivity activity, long session, long effects, String uri, String[] headers, int interruptionMode, boolean cacheEnabled,
                       long cacheBytes, boolean audioOnly) {
         this.session = session;
         this.context = activity.getApplicationContext();
@@ -115,7 +119,7 @@ final class KompozVideoPlayer {
         boolean manageFocus = interruptionMode == 0;  // InterruptionMode.DoNotMix (the others leave the focus to others)
         Map<String, String> requestHeaders = new HashMap<>();
         for (int i = 0; i + 1 < headers.length; i += 2) requestHeaders.put(headers[i], headers[i + 1]);
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(context);
+        DefaultRenderersFactory renderers = new EffectsRenderersFactory(context, new Effects(effects));
         renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
         renderers.setEnableDecoderFallback(true);
         AudioAttributes attributes = new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build();
@@ -240,6 +244,10 @@ final class KompozVideoPlayer {
 
     private void applySpeed() {
         if (player != null) player.setPlaybackParameters(new PlaybackParameters(rate, preservesPitch ? 1f : rate));
+    }
+
+    void setSkipSilence(boolean skip) {
+        if (player != null) player.setSkipSilenceEnabled(skip);
     }
 
     void setLooping(boolean looping) {
@@ -802,6 +810,58 @@ final class KompozVideoPlayer {
         else context.registerReceiver(screen, filter);
     }
 
+    // The audio effects (the loudness and the equalizer) in ExoPlayer's audio chain, processed by
+    // native code (platform/common/audio_effects.hpp: the same processing as every platform's, the
+    // output's level measured after it); 16-bit or float PCM, interleaved. Not the platform's
+    // Equalizer, which imposes the device's bands and runs past any measurement (Nucleus's).
+    private static final class Effects extends BaseAudioProcessor {
+        private final long effects;
+
+        Effects(long effects) {
+            this.effects = effects;
+        }
+
+        @Override
+        protected AudioFormat onConfigure(AudioFormat input) throws UnhandledAudioFormatException {
+            if (input.encoding != C.ENCODING_PCM_16BIT && input.encoding != C.ENCODING_PCM_FLOAT) throw new UnhandledAudioFormatException(input);
+            return input;
+        }
+
+        @Override
+        public void queueInput(ByteBuffer input) {
+            int size = input.remaining();
+            ByteBuffer out = replaceOutputBuffer(size).order(ByteOrder.nativeOrder());
+            out.put(input);
+            out.flip();
+            nativeEffects(effects, out, size, inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT, inputAudioFormat.channelCount,
+                          inputAudioFormat.sampleRate);
+        }
+
+        @Override
+        protected void onFlush() {
+            nativeEffectsReset(effects);
+        }
+    }
+
+    /** ExoPlayer's renderers, its audio sink's chain with the effects in it. */
+    private static final class EffectsRenderersFactory extends DefaultRenderersFactory {
+        private final Effects effects;
+
+        EffectsRenderersFactory(Context context, Effects effects) {
+            super(context);
+            this.effects = effects;
+        }
+
+        @Override
+        protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
+            return new DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(new AudioProcessor[] {effects})
+                .build();
+        }
+    }
+
     // The default policy, but an HTTP 4xx answer is final instead of being tried again (Nucleus's).
     private static final class NoRetryOnRefusal extends DefaultLoadErrorHandlingPolicy {
         @Override
@@ -851,4 +911,6 @@ final class KompozVideoPlayer {
     private static native void nativeTimedMetadata(long session, String scheme, String value, String id, String data, long presentationMs,
                                                    long durationMs);
     private static native void nativeError(long session, int kind, String message);
+    private static native void nativeEffects(long effects, ByteBuffer pcm, int bytes, boolean isFloat, int channels, int rate);
+    private static native void nativeEffectsReset(long effects);
 }

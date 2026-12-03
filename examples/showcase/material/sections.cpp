@@ -547,7 +547,8 @@ fun WebViewSection() {
 // Video (Nucleus's VideoPlayerSurface): a playlist of Sintel's and Big Buck Bunny's trailers from the
 // network, opened paused; the app's controls laid over the picture and under it (play and pause, the
 // item before and after, the slider seeking where the finger leaves it, the times, the volume, the
-// speed, repeating, the sound tracks the media has, Turkish subtitles from the app's assets),
+// speed, repeating, the sound tracks the media has, Turkish subtitles from the app's assets; the
+// sound louder, its bass, silences skipped where the player can, the output's level measured),
 // fullscreen in a window of its own; picture-in-picture where the phone has it (going in as the app
 // leaves, once enabled); what the player found out, and its errors.
 @Kompozable
@@ -555,6 +556,14 @@ fun VideoPlayerSection() {
     val playerState = rememberVideoPlayerState()
     val scope = rememberCoroutineScope()
     val subtitles = remember { SubtitleTrack(label = "Türkçe", language = "tr", src = "subtitles/sintel.tr.srt") }
+    // (the output's level is read, not observed: four times a second)
+    var outputLevel by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(playerState) {
+        while (true) {
+            delay(250)
+            outputLevel = playerState.playback.outputLevelDb
+        }
+    }
     LaunchedEffect(playerState) {
         playerState.availableSubtitleTracks.add(subtitles)
         // (in the browser Wikimedia Commons' copy, whose server lets other sites read its pictures; WebM, which
@@ -629,6 +638,21 @@ fun VideoPlayerSection() {
                     FilterChip(selected = track.selected, onClick = { playerState.selectTrack(track) },
                                label = { Text(track.language ?: track.id) })
                 }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Yükselt", style = MaterialTheme.typography.labelMedium)
+            Slider(value = playerState.playback.loudnessGainDb, onValueChange = { playerState.playback.loudnessGainDb = it },
+                   valueRange = 0f..12f, modifier = Modifier.width(120.dp))
+            Text(if (outputLevel != null) "${outputLevel!!.roundToInt()} dB" else "", style = MaterialTheme.typography.labelMedium)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            FilterChip(selected = playerState.playback.equalizer.isNotEmpty(),
+                       onClick = { playerState.playback.equalizer = if (playerState.playback.equalizer.isEmpty()) listOf(EqualizerBand(100f, 9f)) else listOf() },
+                       label = { Text("Bas") })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = playerState.playback.skipSilence, onCheckedChange = { playerState.playback.skipSilence = it })
+                Text("Sessizliği atla", modifier = Modifier.padding(start = 8.dp))
             }
         }
         if (playerState.isPipSupported) {

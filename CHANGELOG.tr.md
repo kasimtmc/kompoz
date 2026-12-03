@@ -67,6 +67,15 @@
   vermediyse ağın). Duraklatılmış bir resim oturana dek sonraki karelerde yeniden çizilir (tarayıcı henüz
   çözülmemiş bir kare verebilir: ilki bazen siyahtı). Artık her platformun oynatıcısı kendi oturumu olduğundan eski
   motor arayüzü (`detail::VideoEngine`) kaldırıldı: bir platform bir `detail::PlaybackEngine` verir.
+- **Video oynatıcı: ses efektleri** (5. aşama, Nucleus'unkiler): `loudnessGainDb` ve `equalizer` (`EqualizerBand`'ler:
+  bant başına bir RBJ tepe filtresi, Q 1,41), her platformda aynı işlemle (platform/common/audio_effects.hpp:
+  GStreamer'ın float sesi bir tampon yoklamasında, Kompoz'un her Media Foundation motorundaki bir ses efekti,
+  ExoPlayer'ın çıkışındaki bir AudioProcessor, AVFoundation'ın ses karışımındaki bir MTAudioProcessingTap; web'de
+  WebAudio'nun kendi biquad, kazanç ve analiz düğümleri), onlardan sonra ölçülen `outputLevelDb`, Android'de de
+  `skipSilence` (ExoPlayer'ınki). Linux, Windows, macOS ve web'de test filmlerinin 440 Hz'lik tonunda denendi: +6
+  dB yükseltme 6 dB yukarı, 440 Hz'de -12 dB'lik bir bant 12 dB aşağı, aynı bant 5 kHz'de hiçbir şey. GStreamer'ın
+  `gstreamer-audio-1.0`'ı da artık gerekir. Gösterimin videosunda yükseltme, bir bas bandı, sessizliği atlama ve
+  seviye var.
 - **Pencere yerleşimi** (Compose Desktop'un `WindowPlacement`'ı): `WindowState.placement` (`Floating`, `Maximized`,
   `Fullscreen`; `rememberWindowState(placement = …)`) Wayland'de bileşikleştiriciye, X11'de pencere yöneticisine
   (EWMH) soruluyor ve kullanıcı değiştirdikçe geri okunuyor.

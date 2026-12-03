@@ -167,6 +167,7 @@ EM_JS(void, vp_release, (int id), {
     p.video.removeAttribute('src');
     p.video.load();
     if (p.blob) URL.revokeObjectURL(p.blob);
+    if (p.graph) p.graph.context.close();
 });
 
 // A URL; (`bytes`) the app's own file as a blob of its type; (`headers`: "name\tvalue" lines) a
@@ -285,6 +286,61 @@ EM_JS(void, vp_stats, (int id, double* total, double* dropped, double* ahead), {
         if (b.start(i) <= t + 0.001 && t <= b.end(i)) a = b.end(i) - t;
     HEAPF64[ahead >> 3] = a;
 });
+// The audio effects (Nucleus's WebAudioGraph): the element routed through a WebAudio graph of its
+// own (its source, a peaking filter a band at Q 1.41, a gain, an analyser measuring the output),
+// made on the first effect asked for that isn't flat (routing an element through WebAudio silences
+// another origin's media without CORS); a context made outside a user's gesture starts suspended,
+// playing resumes it. `bands`: "hz,dB" separated by ';'.
+EM_JS(void, vp_effects, (int id, double gainDb, const char* bands), {
+    const p = Module.kompozVideos[id];
+    if (!p) return;
+    const list = UTF8ToString(bands);
+    if (!p.graph) {
+        if (gainDb === 0 && !list) return;
+        const Context = window.AudioContext || window.webkitAudioContext;
+        if (!Context) return;
+        const context = new Context();
+        const g = {context: context, source: context.createMediaElementSource(p.video), filters: [], gain: context.createGain(),
+                   analyser: context.createAnalyser()};
+        g.analyser.fftSize = 2048;
+        g.gain.connect(g.analyser);
+        g.analyser.connect(context.destination);
+        p.video.addEventListener('play', () => { if (context.state !== 'running') context.resume(); });
+        if (!p.video.paused) context.resume();
+        p.graph = g;
+    }
+    const g = p.graph;
+    g.source.disconnect();
+    g.filters.forEach(f => f.disconnect());
+    g.filters = [];
+    let node = g.source;
+    list.split(';').forEach(b => {
+        if (!b) return;
+        const [hz, db] = b.split(',').map(Number);
+        const f = g.context.createBiquadFilter();
+        f.type = 'peaking';
+        f.frequency.value = hz;
+        f.Q.value = 1.41;  // (about an octave)
+        f.gain.value = db;
+        node.connect(f);
+        node = f;
+        g.filters.push(f);
+    });
+    node.connect(g.gain);
+    g.gain.gain.value = Math.pow(10, gainDb / 20);
+});
+EM_JS_DEPS(vp_effects, "$UTF8ToString");
+// The RMS level of the graph's output now, in dBFS (-100 for silence); NaN without a graph.
+EM_JS(double, vp_level, (int id), {
+    const p = Module.kompozVideos[id];
+    if (!p || !p.graph) return NaN;
+    const a = p.graph.analyser, data = new Float32Array(a.fftSize);
+    a.getFloatTimeDomainData(data);
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+    const rms = Math.sqrt(sum / data.length);
+    return rms > 0 ? Math.max(-100, 20 * Math.log10(rms)) : -100;
+});
 // A live stream's seekable window (s); -1 without one.
 EM_JS(void, vp_seekable, (int id, double* start, double* end), {
     const p = Module.kompozVideos[id];
@@ -375,6 +431,16 @@ public:
     bool loopsNatively() const override { return true; }
     void setLooping(bool looping) override {
         if (!released_) vp_loop(id_, looping);
+    }
+    void setAudioEffects(float loudnessGainDb, const std::vector<EqualizerBand>& bands) override {
+        if (released_) return;
+        std::string list;
+        for (const EqualizerBand& b : bands) list += std::to_string(b.frequencyHz) + "," + std::to_string(b.gainDb) + ";";
+        vp_effects(id_, loudnessGainDb, list.c_str());
+    }
+    std::optional<float> outputLevelDb() const override {
+        double level = released_ ? NAN : vp_level(id_);
+        return std::isnan(level) ? std::nullopt : std::optional<float>(float(level));
     }
     int64_t positionMs() override { return released_ ? 0 : int64_t(vp_position(id_)); }
     std::optional<std::pair<int64_t, int64_t>> seekableMs() override {
