@@ -9,6 +9,11 @@
 #include "../platform/windows/uia_bridge.hpp"
 #include "../platform/windows/video_mf.hpp"
 #include "kompoz/videoplayer.hpp"
+
+#include "../platform/windows/audio_effect_mft.hpp"
+
+#include <mfapi.h>
+#include <mmdeviceapi.h>
 #if KOMPOZ_WEBVIEW2
 #include "../platform/windows/webview2.hpp"
 #include "kompoz/webview.hpp"
@@ -718,6 +723,17 @@ void webView2ShowsPages() {
 }
 #endif
 
+// Whether Windows has a sound output (a default render endpoint).
+bool hasSoundOutput() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> devices;
+    Microsoft::WRL::ComPtr<IMMDevice> device;
+    bool has = SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices))) &&
+               SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender, eConsole, &device));
+    CoUninitialize();
+    return has;
+}
+
 // The media player's engine on Media Foundation's Media Engine: a little H.264 and AAC movie
 // (tests/data/red.mp4: red, 64x48, 24 fps, two seconds, stereo at 44.1 kHz) opened (what is known
 // of it, its first frame red), scaled, sought, looped by the engine, played to its end at twice the
@@ -784,9 +800,55 @@ void videoIsPlayedByMediaFoundation() {
     CHECK(took < 1.6);
     CHECK(!heard->error);
     session->release();
-    // The audio effects, on the movie's 440 Hz tone (looped meanwhile): its level measured after
-    // them; +6 dB of loudness 6 dB up, a -12 dB band on 440 Hz 12 dB down, the same band on 5 kHz nothing.
+    // The audio effects, on a 440 Hz tone: the effect every engine carries, given the tone itself
+    // (it needs no sound output; CI's Windows has none), and a session's own on the movie's tone
+    // where there is one: the level measured after them; +6 dB of loudness 6 dB up, a -12 dB band
+    // on 440 Hz 12 dB down, the same band on 5 kHz nothing.
     {
+        MFStartup(MF_VERSION);
+        auto effectLevel = [](float gainDb, std::vector<EqualizerBand> bands) {
+            Microsoft::WRL::ComPtr<video_mf::AudioEffectMft> effect;
+            effect.Attach(new video_mf::AudioEffectMft());
+            effect->effects.set(gainDb, std::move(bands));
+            Microsoft::WRL::ComPtr<IMFMediaType> type;
+            MFCreateMediaType(&type);
+            type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+            type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
+            type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+            type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100);
+            type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 32);
+            type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 8);
+            type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 44100 * 8);
+            if (FAILED(effect->SetInputType(0, type.Get(), 0)) || FAILED(effect->SetOutputType(0, type.Get(), 0))) return -300.f;
+            for (int chunk = 0, at = 0; chunk < 10; ++chunk) {  // (a second, in tenths)
+                Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+                MFCreateMemoryBuffer(4410 * 8, &buffer);
+                BYTE* data = nullptr;
+                buffer->Lock(&data, nullptr, nullptr);
+                auto* s = reinterpret_cast<float*>(data);
+                for (int i = 0; i < 4410; ++i, ++at) s[2 * i] = s[2 * i + 1] = float(0.1 * std::sin(2 * 3.14159265358979 * 440 * at / 44100));
+                buffer->Unlock();
+                buffer->SetCurrentLength(4410 * 8);
+                Microsoft::WRL::ComPtr<IMFSample> sample;
+                MFCreateSample(&sample);
+                sample->AddBuffer(buffer.Get());
+                if (FAILED(effect->ProcessInput(0, sample.Get(), 0))) return -400.f;
+                MFT_OUTPUT_DATA_BUFFER output{};
+                DWORD status = 0;
+                if (FAILED(effect->ProcessOutput(0, 1, &output, &status))) return -500.f;
+                if (output.pSample) output.pSample->Release();
+            }
+            return effect->effects.levelDb().value_or(-200);
+        };
+        float flat = effectLevel(0, {}), louder = effectLevel(6, {}), cut = effectLevel(0, {{440, -12}}), away = effectLevel(0, {{5000, -12}});
+        std::printf("  the effect's level %.2f dB; +6 dB loudness %.2f, -12 dB at 440 Hz %.2f, at 5 kHz %.2f\n", flat, louder, cut, away);
+        CHECK(flat > -40 && flat < 0);
+        CHECK(std::abs(louder - flat - 6) < 0.3 && std::abs(cut - flat + 12) < 0.5 && std::abs(away - flat) < 0.3);
+        MFShutdown();
+    }
+    if (!hasSoundOutput()) {
+        std::printf("  (no sound output here: a session's effects not measured)\n");
+    } else {
         auto effectsHeard = std::make_shared<SessionHeard>();
         session = engine->open(KOMPOZ_TEST_DATA "red.mp4", effectsHeard, {});
         CHECK(effectsHeard->until([&] { return effectsHeard->info.has_value(); }, 10));

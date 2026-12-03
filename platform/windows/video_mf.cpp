@@ -9,12 +9,12 @@
 
 #include "video_mf.hpp"
 
-#include "audio_effect_mft.hpp"
-
 #include "../common/header_proxy.hpp"
 #include "../common/system.hpp"
 
 #include <kompoz/videoplayer.hpp>
+
+#include "audio_effect_mft.hpp"  // (after Kompoz's headers: rpcndr.h defines `small`)
 
 #include <mfapi.h>
 #include <mferror.h>

@@ -7,12 +7,15 @@
 #include "test_http_server.hpp"
 #include "test_session_listener.hpp"
 
+#include "../platform/common/audio_effects.hpp"
 #include "../platform/macos/video_av.hpp"
 #include "../platform/macos/webview_wk.hpp"
 #include "kompoz/videoplayer.hpp"
 #include "kompoz/webview.hpp"
 
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <CoreAudio/CoreAudio.h>
 #import <WebKit/WebKit.h>
 
 #include <algorithm>
@@ -170,6 +173,14 @@ void webViewShowsPages() {
     [window close];
 }
 
+// Whether the Mac has a sound output (a default output device).
+bool hasSoundOutput() {
+    AudioObjectPropertyAddress address{kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof device;
+    return AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) == noErr && device != kAudioObjectUnknown;
+}
+
 // The media player's engine on AVFoundation: a little H.264 and AAC movie (tests/data/red.mp4:
 // red, 64x48, 24 fps, two seconds, stereo at 44.1 kHz) opened (what is known of it, its first frame
 // red), scaled, sought (exactly, and to a key frame), looped by the player, played to its end at
@@ -239,9 +250,46 @@ void videoIsPlayedByAVFoundation() {
     CHECK(took < 1.6);
     CHECK(!heard->error);
     session->release();
-    // The audio effects, on the movie's 440 Hz tone (looped meanwhile): its level measured after
-    // them; +6 dB of loudness 6 dB up, a -12 dB band on 440 Hz 12 dB down, the same band on 5 kHz nothing.
+    // The audio effects, on the movie's 440 Hz tone: the tap a session's item gets, run by an
+    // AVAssetReader (it needs no sound output; CI's Macs have none), and the session's own where
+    // there is one: the level measured after them; +6 dB of loudness 6 dB up, a -12 dB band on
+    // 440 Hz 12 dB down, the same band on 5 kHz nothing.
     {
+        auto tapLevel = [](float gainDb, std::vector<EqualizerBand> bands) {
+            auto fx = std::make_shared<platform::AudioEffects>();
+            fx->set(gainDb, std::move(bands));
+            AVURLAsset* asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:@KOMPOZ_TEST_DATA "red.mp4"] options:nil];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            AVAssetTrack* track = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+#pragma clang diagnostic pop
+            AVAssetReader* reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+            if (!track || !reader) return -300.f;
+            AVAssetReaderAudioMixOutput* out = [AVAssetReaderAudioMixOutput
+                assetReaderAudioMixOutputWithAudioTracks:@[track]
+                                           audioSettings:@{AVFormatIDKey: @(kAudioFormatLinearPCM), AVLinearPCMBitDepthKey: @32, AVLinearPCMIsFloatKey: @YES,
+                                                           AVLinearPCMIsNonInterleaved: @NO, AVLinearPCMIsBigEndianKey: @NO}];
+            out.audioMix = video_av::effectsMix(fx, track);
+            if (!out.audioMix) return -400.f;
+            [reader addOutput:out];
+            [reader startReading];
+            // (the first second: the tone steady, before the end's padding)
+            while (CMSampleBufferRef buffer = [out copyNextSampleBuffer]) {
+                double at = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(buffer));
+                CFRelease(buffer);
+                if (at > 1) break;
+            }
+            [reader cancelReading];
+            return fx->levelDb().value_or(-200);
+        };
+        float flat = tapLevel(0, {}), louder = tapLevel(6, {}), cut = tapLevel(0, {{440, -12}}), away = tapLevel(0, {{5000, -12}});
+        std::printf("  the tap's level %.2f dB; +6 dB loudness %.2f, -12 dB at 440 Hz %.2f, at 5 kHz %.2f\n", flat, louder, cut, away);
+        CHECK(flat > -40 && flat < 0);
+        CHECK(std::abs(louder - flat - 6) < 0.3 && std::abs(cut - flat + 12) < 0.5 && std::abs(away - flat) < 0.3);
+    }
+    if (!hasSoundOutput()) {
+        std::printf("  (no sound output here: a session's effects not measured)\n");
+    } else {
         auto effectsHeard = std::make_shared<SessionHeard>();
         session = engine->open(KOMPOZ_TEST_DATA "red.mp4", effectsHeard, {});
         CHECK(until(*effectsHeard, [&] { return effectsHeard->info.has_value(); }, 10));

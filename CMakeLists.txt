@@ -550,7 +550,8 @@ if(KOMPOZ_BUILD_APP)
         set_source_files_properties(tests/platform_tests_macos.mm platform/macos/webview_wk.mm platform/macos/video_av.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
         target_compile_definitions(kompoz_platform_tests PRIVATE KOMPOZ_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/")
         target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core "-framework AppKit" "-framework WebKit" "-framework AVFoundation"
-                              "-framework CoreMedia" "-framework CoreVideo" "-framework QuartzCore" "-framework MediaToolbox" "-weak_framework UniformTypeIdentifiers")
+                              "-framework CoreMedia" "-framework CoreVideo" "-framework QuartzCore" "-framework MediaToolbox" "-framework CoreAudio"
+                              "-weak_framework UniformTypeIdentifiers")
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND EMSCRIPTEN)  # (WebView's engine, in the browser: emrun build-web/kompoz_platform_tests.html)
         add_executable(kompoz_platform_tests tests/platform_tests_web.cpp platform/web/webview_iframe.cpp platform/web/video_html.cpp
