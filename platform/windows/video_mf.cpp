@@ -606,6 +606,19 @@ private:
     std::pair<int, int> shownSize() {
         DWORD w = 0, h = 0;
         if (audioOnly_ || !engine_->HasVideo() || FAILED(engine_->GetNativeVideoSize(&w, &h)) || w == 0 || h == 0) return {0, 0};
+        // (an adaptive stream's decoder is made the largest size it may switch to: the selected video
+        // stream's own frame size, where it says it)
+        if (engineEx_) {
+            DWORD streams = 0;
+            engineEx_->GetNumberOfStreams(&streams);
+            for (DWORD i = 0; i < streams; ++i) {
+                BOOL selected = FALSE;
+                if (!isMajor(engineEx_.Get(), i, MFMediaType_Video) || FAILED(engineEx_->GetStreamSelection(i, &selected)) || !selected) continue;
+                uint64_t size = attributeNumber(engineEx_.Get(), i, MF_MT_FRAME_SIZE);
+                if (DWORD sw = DWORD(size >> 32), sh = DWORD(size); sw > 0 && sh > 0) w = sw, h = sh;
+                break;
+            }
+        }
         DWORD aspectX = 0, aspectY = 0;
         bool aspect = SUCCEEDED(engine_->GetVideoAspectRatio(&aspectX, &aspectY)) && aspectX > 0 && aspectY > 0;
         return {aspect ? int(std::lround(double(h) * aspectX / aspectY)) : int(w), int(h)};

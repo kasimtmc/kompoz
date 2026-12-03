@@ -872,6 +872,16 @@ void videoIsPlayedByMediaFoundation() {
         CHECK(std::abs(louder - flat - 6) < 0.3 && std::abs(cut - flat + 12) < 0.5 && std::abs(away - flat) < 0.3);
         session->release();
     }
+    // Over HTTP with request headers: through the proxy, the server given them.
+    {
+        std::ifstream in(KOMPOZ_TEST_DATA "red.mp4", std::ios::binary);
+        TestHttpServer server(std::string(std::istreambuf_iterator<char>(in), {}));
+        auto overHttp = std::make_shared<SessionHeard>();
+        session = engine->open(server.url("/movies/red.mp4"), overHttp, {{"Authorization", "Bearer k"}});
+        CHECK(overHttp->until([&] { return overHttp->info && overHttp->frames > 0; }, 10));
+        CHECK(server.header("authorization") == "Bearer k" && !overHttp->error);
+        session->release();
+    }
     // HLS and DASH (tests/data/hls, tests/data/dash: red.mp4's movie in segments of a second) over
     // HTTP with request headers (through the proxy: the playlists and the segments given them): what
     // is known of it, its first frame red, played to its end.
@@ -895,18 +905,9 @@ void videoIsPlayedByMediaFoundation() {
             session->release();
         }
         std::vector<std::string> paths = server.paths();
+        for (const std::string& path : paths) std::printf("  asked %s\n", path.c_str());
         CHECK(std::count(paths.begin(), paths.end(), std::string("/hls/red1.ts")) > 0);
         CHECK(server.header("x-kompoz") == "1");
-    }
-    // Over HTTP with request headers: through the proxy, the server given them.
-    {
-        std::ifstream in(KOMPOZ_TEST_DATA "red.mp4", std::ios::binary);
-        TestHttpServer server(std::string(std::istreambuf_iterator<char>(in), {}));
-        auto overHttp = std::make_shared<SessionHeard>();
-        session = engine->open(server.url("/movies/red.mp4"), overHttp, {{"Authorization", "Bearer k"}});
-        CHECK(overHttp->until([&] { return overHttp->info && overHttp->frames > 0; }, 10));
-        CHECK(server.header("authorization") == "Bearer k" && !overHttp->error);
-        session->release();
     }
     // Tracks: two sound tracks, the engine's default playing, the other chosen, then the default again.
     auto tracksHeard = std::make_shared<SessionHeard>();
