@@ -1,0 +1,7 @@
+# LeakSanitizer: what isn't Kompoz's own and isn't built with it.
+#
+# Ubuntu 24.04's gst-libav (1.24) keeps a reference to the buffers its H.264 decoder gave out (an
+# AVBufferRef allocated by libav, never freed): the buffers hold their pool and, through it, the
+# pipeline (playbin3, its decodebin3 and playsink: what LSan then calls indirect leaks). GStreamer
+# 1.28's frees them, the same code letting the pipeline go. Kompoz never calls av_malloc.
+leak:av_malloc

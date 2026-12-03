@@ -132,6 +132,8 @@ jobs:
           # and their locks among it (tests/tsan.supp's `race:` would match the streaming threads' starts in GLib,
           # and hide those too).
           TSAN_OPTIONS: ${{ env.TSAN_OPTIONS }}:ignore_noninstrumented_modules=1
+          # (tests/lsan.supp: gst-libav 1.24's own leak, the ASan job's)
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp
         run: build/kompoz_platform_tests
       # Vulkan on lavapipe (Mesa's, on the CPU), which LeakSanitizer can't follow into, with the
       # validation layers: an error they report fails the test.
