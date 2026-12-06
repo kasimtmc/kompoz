@@ -133,6 +133,7 @@ final class KompozVideoPlayer {
                            .setUpstreamDataSourceFactory(upstream)
                            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
         }
+        upstream = KompozMediaDownloads.readThrough(context, upstream);  // (MediaDownloads' stored copies first)
         player = new ExoPlayer.Builder(context)
                      .setRenderersFactory(renderers)
                      .setHandleAudioBecomingNoisy(manageFocus)

@@ -214,6 +214,8 @@ struct Store {
     std::mutex mutex;
     std::condition_variable changed;  // a job queued or finished
     MediaDownloadsPlatform platform;
+    detail::MediaDownloader downloader;  // (a platform's own: everything goes to it)
+    bool downloaderStarted = false;
     bool scanned = false;
     std::deque<std::shared_ptr<DownloadJob>> queue;
     std::map<std::string, std::shared_ptr<DownloadJob>> jobs;  // each URI's latest
@@ -527,8 +529,14 @@ MediaDownloadList::MediaDownloadList() : StateFlow(static_cast<const StateFlow<s
 
 void MediaDownloadList::start() const {
     Store& s = store();
-    std::lock_guard lock(s.mutex);
-    scan(s);
+    std::function<void()> own;
+    {
+        std::lock_guard lock(s.mutex);
+        if (!s.downloader.start) return scan(s);
+        if (!s.downloaderStarted) own = s.downloader.start;
+        s.downloaderStarted = true;
+    }
+    if (own) own();  // (outside the lock: it may publish at once)
 }
 
 std::vector<MediaDownload> MediaDownloadList::value() const {
@@ -558,9 +566,19 @@ void setMediaDownloadsPlatform(MediaDownloadsPlatform platform) {
     }
 }
 
+void setMediaDownloader(MediaDownloader downloader) {
+    Store& s = store();
+    std::lock_guard lock(s.mutex);
+    s.downloader = std::move(downloader);
+    s.downloaderStarted = false;
+}
+
+void publishMediaDownloads(std::vector<MediaDownload> downloads) { store().state.setValue(std::move(downloads)); }
+
 std::optional<std::string> storedMediaUri(const std::string& uri) {
     Store& s = store();
     std::lock_guard lock(s.mutex);
+    if (s.downloader.start) return std::nullopt;
     scan(s);
     std::vector<MediaDownload> list = s.state.value();
     auto it = std::find_if(list.begin(), list.end(), [&](const MediaDownload& d) { return d.uri == uri; });
@@ -583,6 +601,12 @@ const detail::MediaDownloadList downloads;
 
 void download(const std::string& uri, const std::map<std::string, std::string>& headers) {
     Store& s = store();
+    std::function<void(const std::string&, const std::map<std::string, std::string>&)> own;
+    {
+        std::lock_guard lock(s.mutex);
+        own = s.downloader.download;
+    }
+    if (own) return (void)downloads.value(), own(uri, headers);  // (started first: its list read)
     {
         std::lock_guard lock(s.mutex);
         scan(s);
@@ -606,6 +630,12 @@ void download(const std::string& uri, const std::map<std::string, std::string>& 
 
 void remove(const std::string& uri) {
     Store& s = store();
+    std::function<void(const std::string&)> own;
+    {
+        std::lock_guard lock(s.mutex);
+        own = s.downloader.remove;
+    }
+    if (own) return (void)downloads.value(), own(uri);
     std::lock_guard lock(s.mutex);
     scan(s);
     if (auto it = s.jobs.find(uri); it != s.jobs.end()) it->second->cancelled = true;  // (its worker clears its ".part")

@@ -11,6 +11,7 @@
 #include "android_ime.hpp"
 #include "../common/audio_effects.hpp"
 
+#include <kompoz/media_downloads.hpp>
 #include <kompoz/runtime.hpp>
 #include <kompoz/videoplayer.hpp>
 
@@ -44,6 +45,24 @@ jclass gClass = nullptr;  // KompozVideoPlayer (none: the app isn't built with M
 jmethodID gNew, gPlay, gPause, gSeek, gSeekMode, gSetVolume, gSetRate, gPitch, gSkipSilence, gLooping, gQueueNext, gClearNext, gSelect, gClearSelection,
     gPosition, gSeekable, gDisplayed, gStats, gSetOutputSize, gClearCache, gRelease;
 jmethodID gPipSupported, gEnterPip, gPipAuto;
+jclass gDownloads = nullptr;  // KompozMediaDownloads (MediaDownloads: Media3's DownloadManager)
+jmethodID gDownloadsStart, gDownloadsDownload, gDownloadsRemove;
+
+// A map as a Java String[] of its names and values in turn.
+jobjectArray pairsOf(JNIEnv* e, const std::map<std::string, std::string>& map) {
+    jclass stringClass = e->FindClass("java/lang/String");
+    jobjectArray pairs = e->NewObjectArray(jsize(map.size() * 2), stringClass, nullptr);
+    jsize i = 0;
+    for (const auto& [name, value] : map) {
+        for (const std::string* text : {&name, &value}) {
+            jstring s = e->NewStringUTF(text->c_str());
+            e->SetObjectArrayElement(pairs, i++, s);
+            e->DeleteLocalRef(s);
+        }
+    }
+    e->DeleteLocalRef(stringClass);
+    return pairs;
+}
 
 using detail::MediaInfo;
 using detail::PlaybackSession;
@@ -56,23 +75,13 @@ public:
                    const detail::PlaybackOptions& options)
         : listener_(std::move(listener)) {
         JNIEnv* e = env();
-        jclass stringClass = e->FindClass("java/lang/String");
-        jobjectArray pairs = e->NewObjectArray(jsize(headers.size() * 2), stringClass, nullptr);
-        jsize i = 0;
-        for (const auto& [name, value] : headers) {
-            for (const std::string* text : {&name, &value}) {
-                jstring s = e->NewStringUTF(text->c_str());
-                e->SetObjectArrayElement(pairs, i++, s);
-                e->DeleteLocalRef(s);
-            }
-        }
+        jobjectArray pairs = pairsOf(e, headers);
         jstring juri = e->NewStringUTF(uri.c_str());
         jint interruption = jint(options.audioMode.interruptionMode);  // (DoNotMix 0, MixWithOthers 1, DuckOthers 2)
         jobject local = e->NewObject(gClass, gNew, gActivity, jlong(reinterpret_cast<intptr_t>(this)), jlong(reinterpret_cast<intptr_t>(&effects_)), juri, pairs, interruption,
                                      jboolean(options.cacheConfig.enabled), jlong(options.cacheConfig.maxCacheSizeBytes), jboolean(options.audioOnly));
         e->DeleteLocalRef(juri);
         e->DeleteLocalRef(pairs);
-        e->DeleteLocalRef(stringClass);
         if (!failed(e) && local) {
             java_ = e->NewGlobalRef(local);
             e->DeleteLocalRef(local);
@@ -299,6 +308,45 @@ void init(void* envPointer, void* activity) {
     detail::setPlaybackEngineFactory([](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> {
         return std::make_unique<AndroidEngine>(std::move(options));
     });
+    // MediaDownloads: Media3's DownloadManager (KompozMediaDownloads), the players reading its cache.
+    if (!gDownloads) {
+        jclass local = e->FindClass("dev/kompoz/KompozMediaDownloads");
+        if (!local || e->ExceptionCheck()) {
+            e->ExceptionClear();
+            return;
+        }
+        gDownloads = static_cast<jclass>(e->NewGlobalRef(local));
+        e->DeleteLocalRef(local);
+        gDownloadsStart = e->GetStaticMethodID(gDownloads, "start", "(Ldev/kompoz/KompozActivity;)V");
+        gDownloadsDownload = e->GetStaticMethodID(gDownloads, "download", "(Ldev/kompoz/KompozActivity;Ljava/lang/String;[Ljava/lang/String;)V");
+        gDownloadsRemove = e->GetStaticMethodID(gDownloads, "remove", "(Ldev/kompoz/KompozActivity;Ljava/lang/String;)V");
+        if (failed(e)) {
+            e->DeleteGlobalRef(gDownloads);
+            gDownloads = nullptr;
+            return;
+        }
+    }
+    detail::setMediaDownloader({[] {
+                                    JNIEnv* e = env();
+                                    e->CallStaticVoidMethod(gDownloads, gDownloadsStart, gActivity);
+                                    failed(e);
+                                },
+                                [](const std::string& uri, const std::map<std::string, std::string>& headers) {
+                                    JNIEnv* e = env();
+                                    jstring juri = e->NewStringUTF(uri.c_str());
+                                    jobjectArray pairs = pairsOf(e, headers);
+                                    e->CallStaticVoidMethod(gDownloads, gDownloadsDownload, gActivity, juri, pairs);
+                                    failed(e);
+                                    e->DeleteLocalRef(juri);
+                                    e->DeleteLocalRef(pairs);
+                                },
+                                [](const std::string& uri) {
+                                    JNIEnv* e = env();
+                                    jstring juri = e->NewStringUTF(uri.c_str());
+                                    e->CallStaticVoidMethod(gDownloads, gDownloadsRemove, gActivity, juri);
+                                    failed(e);
+                                    e->DeleteLocalRef(juri);
+                                }});
 }
 
 } // namespace kompoz::android_video
@@ -381,4 +429,32 @@ KOMPOZ_SESSION(nativeError, jint kind, jstring message) {
 // The activity into picture-in-picture or out of it: the player that went in follows.
 extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozActivity_nativePip(JNIEnv*, jclass, jboolean active) {
     kompoz::detail::pictureInPictureChanged(active);
+}
+
+// KompozMediaDownloads' list (on the main thread): MediaDownloads.downloads.
+extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozMediaDownloads_nativeDownloads(JNIEnv* env, jclass, jobjectArray uris, jintArray states, jlongArray bytes,
+                                                                                    jlongArray totals, jobjectArray errors) {
+    jsize n = env->GetArrayLength(uris);
+    std::vector<jint> state(size_t(n), 0);
+    std::vector<jlong> got(size_t(n), 0), total(size_t(n), 0);
+    if (n > 0) {
+        env->GetIntArrayRegion(states, 0, n, state.data());
+        env->GetLongArrayRegion(bytes, 0, n, got.data());
+        env->GetLongArrayRegion(totals, 0, n, total.data());
+    }
+    std::vector<kompoz::MediaDownload> list;
+    for (jsize i = 0; i < n; ++i) {
+        kompoz::MediaDownload d;
+        auto uri = static_cast<jstring>(env->GetObjectArrayElement(uris, i));
+        d.uri = str(env, uri);
+        env->DeleteLocalRef(uri);
+        d.state = kompoz::DownloadState(state[size_t(i)]);  // (QUEUED 0, DOWNLOADING 1, COMPLETED 2, FAILED 3)
+        d.bytesDownloaded = got[size_t(i)], d.totalBytes = total[size_t(i)];
+        if (auto error = static_cast<jstring>(env->GetObjectArrayElement(errors, i))) {
+            d.error = str(env, error);
+            env->DeleteLocalRef(error);
+        }
+        list.push_back(std::move(d));
+    }
+    kompoz::detail::publishMediaDownloads(std::move(list));
 }

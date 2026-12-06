@@ -18390,6 +18390,21 @@ TEST(media_downloads_store_files_and_hls_streams_for_offline_playback) {
     CHECK(left == 0);
     detail::setMediaDownloadsPlatform({});
     vfs::remove_all(root), vfs::remove_all(other);
+    // A platform's own downloader (Android's Media3): started on the first read, asked to download and
+    // remove, its list what it says; its players read the stored copy under the URI itself.
+    std::vector<std::string> told;
+    detail::setMediaDownloader({[&] { told.push_back("start"), detail::publishMediaDownloads({{"https://h/a.mpd", DownloadState::COMPLETED, 5, 5}}); },
+                                [&](const std::string& uri, const std::map<std::string, std::string>& headers) {
+                                    told.push_back("download " + uri + " " + headers.at("Authorization"));
+                                },
+                                [&](const std::string& uri) { told.push_back("remove " + uri); }});
+    MediaDownloads::download("https://h/b.mpd", {{"Authorization", "Bearer k"}});
+    CHECK((MediaDownloads::downloads.value() == std::vector<MediaDownload>{{"https://h/a.mpd", DownloadState::COMPLETED, 5, 5}}));
+    MediaDownloads::remove("https://h/a.mpd");
+    CHECK((told == std::vector<std::string>{"start", "download https://h/b.mpd Bearer k", "remove https://h/a.mpd"}));
+    CHECK(!detail::storedMediaUri("https://h/a.mpd"));
+    detail::setMediaDownloader({});
+    detail::publishMediaDownloads({});
 }
 
 TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_cues_and_overlay) {

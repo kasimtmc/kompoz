@@ -73,9 +73,12 @@
   `MediaDownloads.downloads` (bir `MediaDownload` `StateFlow`'u: `DownloadState`, kaydedilen baytlar, boyut, hata)
   onları listeler, bir sonraki çalışmada da. Linux, Windows ve macOS'ta Kompoz'un indiricisi (ikişer ikişer,
   platformun HTTP istemcisi, uygulamanın veri dizini, `KOMPOZ_MEDIA_DOWNLOADS`), kaydedilmiş bir akışı yerel sunucu
-  sunar (bayt aralıklarıyla); DASH ve Smooth Streaming orada indirilmez, masaüstündeki Nucleus'ta olduğu gibi. Birim
+  sunar (bayt aralıklarıyla); DASH ve Smooth Streaming orada indirilmez, masaüstündeki Nucleus'ta olduğu gibi.
+  Android'de Media3'ün `DownloadManager`'ı (DASH ve Smooth Streaming de), oynatıcılar onun önbelleğinden okur. Birim
   testlerinde (Nucleus'un çalma listesi durumları, kaydedilen bir akış ve bir dosya, hatalar, bir sonraki çalışma,
-  indirme sürerken silme) ve Linux'ta HLS kopyası ile test filmi indirilip sunucu kapanmışken oynatılarak denendi.
+  indirme sürerken silme) ve Linux'ta HLS kopyası ile test filmi indirilip sunucu kapanmışken oynatılarak denendi;
+  14 Ultra'da Sintel'in fragmanı indirildi, uygulama yeniden açılınca da listelendi, 25 sn'de ağdan 28 KB ile
+  oynatıldı, sonra silindi.
   Gösterim oynayan öğeyi indirir.
 - **Video oynatıcı: akışlar** (6. aşama, Nucleus'un `media-hls`, `media-dash`, `media-smoothstreaming`'i): HLS, DASH
   ve Smooth Streaming. Web'de `kompoz::media_hls`, `kompoz::media_dash` ve `kompoz::media_smoothstreaming` CMake

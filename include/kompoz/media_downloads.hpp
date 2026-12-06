@@ -15,7 +15,8 @@
 // ~/Library/Application Support/<app>, each under media-downloads; KOMPOZ_MEDIA_DOWNLOADS names
 // another); a stored file plays from its path, a stored stream from a loopback server of Kompoz's.
 // DASH and Smooth Streaming manifests aren't downloaded there (as Nucleus's desktop: a failed
-// download says so).
+// download says so). Android: Media3's DownloadManager (platform/android/java-media3), DASH and
+// Smooth Streaming too, the players reading its cache.
 
 #include "flow.hpp"
 
@@ -86,8 +87,19 @@ struct MediaDownloadsPlatform {
 };
 void setMediaDownloadsPlatform(MediaDownloadsPlatform platform);
 
-// What a player opens for `uri` when it is stored whole: the stored file's path, or the URL its
-// stream is served at.
+// A platform's own downloader instead of Kompoz's (Android's: Media3's DownloadManager, its players
+// reading the stored copy under the same URI): it is asked to list its downloads (on the first read),
+// to start one and to remove one, and says its list with publishMediaDownloads (from any thread).
+struct MediaDownloader {
+    std::function<void()> start;
+    std::function<void(const std::string& uri, const std::map<std::string, std::string>& headers)> download;
+    std::function<void(const std::string& uri)> remove;
+};
+void setMediaDownloader(MediaDownloader downloader);
+void publishMediaDownloads(std::vector<MediaDownload> downloads);
+
+// What a player opens for `uri` when it is stored whole by Kompoz's downloader: the stored file's
+// path, or the URL its stream is served at (none with a platform's own downloader).
 std::optional<std::string> storedMediaUri(const std::string& uri);
 
 // Reading and rewriting HLS playlists (Nucleus's HlsPlaylists), resolving their URLs as a browser
