@@ -606,8 +606,9 @@ private:
     std::pair<int, int> shownSize() {
         DWORD w = 0, h = 0;
         if (audioOnly_ || !engine_->HasVideo() || FAILED(engine_->GetNativeVideoSize(&w, &h)) || w == 0 || h == 0) return {0, 0};
-        // (an adaptive stream's decoder is made the largest size it may switch to: the selected video
-        // stream's own frame size, where it says it)
+        // (an adaptive stream's decoder is made the largest size it may switch to, its aspect ratio
+        // that size's, 16:9 for 1920x1080: the selected video stream's own frame size and pixel aspect,
+        // where it says them)
         if (engineEx_) {
             DWORD streams = 0;
             engineEx_->GetNumberOfStreams(&streams);
@@ -615,7 +616,11 @@ private:
                 BOOL selected = FALSE;
                 if (!isMajor(engineEx_.Get(), i, MFMediaType_Video) || FAILED(engineEx_->GetStreamSelection(i, &selected)) || !selected) continue;
                 uint64_t size = attributeNumber(engineEx_.Get(), i, MF_MT_FRAME_SIZE);
-                if (DWORD sw = DWORD(size >> 32), sh = DWORD(size); sw > 0 && sh > 0) w = sw, h = sh;
+                if (DWORD sw = DWORD(size >> 32), sh = DWORD(size); sw > 0 && sh > 0) {
+                    uint64_t pixel = attributeNumber(engineEx_.Get(), i, MF_MT_PIXEL_ASPECT_RATIO);
+                    DWORD px = DWORD(pixel >> 32), py = DWORD(pixel);
+                    return {px > 0 && py > 0 ? int(std::lround(double(sw) * px / py)) : int(sw), int(sh)};
+                }
                 break;
             }
         }
