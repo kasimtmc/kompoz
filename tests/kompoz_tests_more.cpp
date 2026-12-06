@@ -18233,11 +18233,13 @@ TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_cues_and_overla
     std::vector<FakeSession*> sessions;
     useFakeEngine(log, sessions);
     auto scale = mutableStateOf(ContentScale::Fit);
+    auto upright = mutableStateOf(false);  // (the box as a phone's screen upright: 50x100)
     std::optional<VideoPlayerState> state;
     KompozTestRule rule([&] {
         KompozitionLocalProvider({LocalDensity.provides(Density{2})}, [&] {
             state = rememberVideoPlayerState();
-            VideoPlayerSurface(*state, Modifier().size(100, 50).testTag("video"), scale.get(), [] { Text("Kontroller"); });
+            VideoPlayerSurface(*state, Modifier().size(upright.get() ? 50 : 100, upright.get() ? 100 : 50).testTag("video"), scale.get(),
+                               [] { Text("Kontroller"); });
         });
     });
     VideoPlayerState& s = *state;
@@ -18267,6 +18269,25 @@ TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_cues_and_overla
     testing::RecordingCanvas cropped;
     rule.host().draw(cropped);
     CHECK(cropped.drawnImages.size() == 1 && sameRect(cropped.imageSources[0], {0, 2, 64, 32}) && sameRect(cropped.imageDestinations[0], {0, 0, 100, 50}));
+    // FillWidth: its width, the middle of its height; FillHeight: its height, centered (narrower).
+    auto drawn = [&](ContentScale mode, bool tall, Rect source, Rect destination) {
+        scale.set(mode);
+        upright.set(tall);
+        rule.waitForIdle();
+        testing::RecordingCanvas c;
+        rule.host().draw(c);
+        return c.drawnImages.size() == 1 && sameRect(c.imageSources[0], source) && sameRect(c.imageDestinations[0], destination);
+    };
+    CHECK(drawn(ContentScale::FillWidth, false, {0, 2, 64, 32}, {0, 0, 100, 50}));
+    CHECK(drawn(ContentScale::FillHeight, false, {0, 0, 64, 36}, {5.56f, 0, 88.89f, 50}));
+    // Upright (as fullscreen on a phone held upright), never stretched: Fit across its width, in the
+    // middle of its height; FillHeight the middle of it; FillWidth as Fit there.
+    CHECK(drawn(ContentScale::Fit, true, {0, 0, 64, 36}, {0, 35.94f, 50, 28.13f}));
+    CHECK(drawn(ContentScale::FillHeight, true, {23, 0, 18, 36}, {0, 0, 50, 100}));
+    CHECK(drawn(ContentScale::FillWidth, true, {0, 0, 64, 36}, {0, 35.94f, 50, 28.13f}));
+    scale.set(ContentScale::Crop);
+    upright.set(false);
+    rule.waitForIdle();
     // The app's subtitles: an SRT file's, at the playback's time.
     vfs::path srt = vfs::temp_directory_path() / "kompoz-video-test.srt";
     { std::ofstream(srt) << "1\n00:00:10,000 --> 00:00:20,000\nMerhaba\ndünya\n\n2\n00:01:00,000 --> 00:01:05,000\nSon\n"; }

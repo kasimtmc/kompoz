@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="static" mediaPresentationDuration="PT2S" minBufferTime="PT2S">
   <Period id="0" start="PT0S">
-    <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1" frameRate="24">
-      <Representation id="0" codecs="avc1.42c00a" width="64" height="48" bandwidth="10112">
+    <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1" frameRate="24" par="4:3">
+      <Representation id="0" codecs="avc1.42c00a" width="64" height="48" sar="1:1" bandwidth="10112">
         <SegmentList timescale="1000" duration="1000">
           <Initialization sourceURL="init-0.m4s"/>
           <SegmentURL media="chunk-0-1.m4s"/>

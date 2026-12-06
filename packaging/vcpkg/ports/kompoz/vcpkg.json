@@ -67,7 +67,7 @@
       "description": "WebView shows pages with Edge WebView2 on Windows",
       "dependencies": [
         {
-          "name": "webview2",
+          "name": "webview2-sdk",
           "platform": "windows"
         }
       ]

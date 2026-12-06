@@ -694,13 +694,16 @@ void ComposeSubtitleLayer(int64_t currentTimeMs, int64_t durationMs, bool isPlay
 
 namespace {
 
-// The picture's own box in the surface, as the library's toCanvasModifier makes it.
+// The picture's own box in the surface: for Fit the largest of the picture's shape the surface
+// holds (fillMaxHeight first, as the library's toCanvasModifier has it, stretched the picture where
+// the surface is narrower than that: a phone's screen upright); for the fills and Crop all of it,
+// the frame drawn into it at its scale.
 Modifier canvasModifier(ContentScale scale, float aspectRatio, std::optional<int> width, std::optional<int> height) {
     switch (scale) {
     case ContentScale::Fit:
-    case ContentScale::Inside: return Modifier().fillMaxHeight().aspectRatio(aspectRatio);
-    case ContentScale::FillWidth: return Modifier().fillMaxWidth().aspectRatio(aspectRatio);
-    case ContentScale::FillHeight: return Modifier().fillMaxHeight().aspectRatio(aspectRatio);
+    case ContentScale::Inside: return Modifier().aspectRatio(aspectRatio);
+    case ContentScale::FillWidth:
+    case ContentScale::FillHeight:
     case ContentScale::Crop:
     case ContentScale::FillBounds: return Modifier().fillMaxSize();
     case ContentScale::None: return Modifier().width(float(width.value_or(0))).height(float(height.value_or(0)));
@@ -708,16 +711,20 @@ Modifier canvasModifier(ContentScale scale, float aspectRatio, std::optional<int
     return Modifier();
 }
 
-// The frame into the picture's box: all of it (the box has its shape), or for Crop the middle
-// of it that covers the box.
+// The frame into the picture's box: all of it (Fit's box has its shape; FillBounds stretches it
+// as asked), or at its scale, Crop's covering the box, FillWidth's its width, FillHeight's its
+// height: the middle of it where it is bigger than the box, centered where it is smaller.
 void drawScaledFrame(DrawScope& d, const ImageBitmap& image, ContentScale scale) {
     Size box = d.size();
     if (image.empty() || box.width <= 0 || box.height <= 0) return;
-    if (scale == ContentScale::Crop) {
-        float k = std::max(box.width / image.width(), box.height / image.height());
-        int srcW = std::min(image.width(), int(box.width / k)), srcH = std::min(image.height(), int(box.height / k));
+    if (scale == ContentScale::Crop || scale == ContentScale::FillWidth || scale == ContentScale::FillHeight) {
+        float kw = box.width / image.width(), kh = box.height / image.height();
+        float k = scale == ContentScale::Crop ? std::max(kw, kh) : scale == ContentScale::FillWidth ? kw : kh;
+        int srcW = std::min(image.width(), int(std::lround(box.width / k))), srcH = std::min(image.height(), int(std::lround(box.height / k)));
         int srcX = std::max(0, (image.width() - srcW) / 2), srcY = std::max(0, (image.height() - srcH) / 2);
-        d.drawImage(image, IntOffset{srcX, srcY}, IntSize{srcW, srcH}, Offset{}, box, 1, Fill, std::nullopt, BlendMode::Src);
+        Size shown{srcW * k, srcH * k};
+        Offset at{(box.width - shown.width) / 2, (box.height - shown.height) / 2};
+        d.drawImage(image, IntOffset{srcX, srcY}, IntSize{srcW, srcH}, at, shown, 1, Fill, std::nullopt, BlendMode::Src);
     } else {
         d.drawImage(image, IntOffset{0, 0}, IntSize{image.width(), image.height()}, Offset{}, box, 1, Fill, std::nullopt, BlendMode::Src);
     }

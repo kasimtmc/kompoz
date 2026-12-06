@@ -5,7 +5,7 @@
 ## Yayımlanmadı
 
 - **Video oynatıcı** (kdroidFilter'ın ComposeMediaPlayer API'si; Compose'da yok): `rememberVideoPlayerState`,
-  `VideoPlayerSurface` (resmi `contentScale`'e göre ölçeklenir, üstünde uygulamanın `overlay`'i, kendi penceresinde
+  `VideoPlayerSurface` (resmi `contentScale`'e göre, biçimi korunarak ölçeklenir: Fit sığan en büyük boyutta, doldurmalar ve Crop kutudan taşanı keser; üstünde uygulamanın `overlay`'i, kendi penceresinde
   tam ekran), `VideoPlayerState` (bir adresi, dosyayı ya da varlığı oynayarak ya da duraklatılmış açmak; oynatma,
   duraklatma, durdurma, sarma, `seekStart`/`seekFinished` ile sürgünün 0..1000'i, ses düzeyi, hız, döngü,
   `onPlaybackEnded`/`onRestart`, zamanlar, metadata, türüne göre hatalar), `PreviewableVideoPlayerState`, SRT ve
@@ -107,7 +107,7 @@
   çizdiği görüntüye yakalanır (Windows.Graphics.Capture); fare ona gönderilir, sayfa odaktayken klavye ve giriş
   yöntemi kendi penceresinindir; JS köprüsü, konsol, çerezler, istek yakalayıcı (her gezinme başlamadan önce),
   ayarlar, açılır pencereler ve saklanan durum (sayfa ve kaydırması: WebView2 geçmiş saklamaz). Başlıklarıyla
-  derlenir (`KOMPOZ_WITH_WEBVIEW2`, `scripts/fetch-deps.sh`'ten ya da vcpkg'nin `webview2`'sinden, paketin `webview`
+  derlenir (`KOMPOZ_WITH_WEBVIEW2`, `scripts/fetch-deps.sh`'ten ya da vcpkg'nin `webview2-sdk`'sından, paketin `webview`
   özelliği); yükleyicisi `WebView2Loader.dll` programın yanında. Fare imleci sayfanın istediği görünümü alır ve
   sayfa, tuşa basılmadan üzerinde gezinen fareyi duyar (bağlantılarının üzerine gelme; Linux'ta da, eskiden duymuyordu). `windows.h`'ın `STRICT` makrosu artık `Cookie.HTTPCookieSameSitePolicy`'yi bozmuyor.
 - **Android'de WebView**: sistemin WebView'u, bileşenin olduğu yere yerleştirilir (klavyesi, seçim tutamaçları ve
