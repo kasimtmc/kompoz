@@ -74,9 +74,12 @@
   onları listeler, bir sonraki çalışmada da. Linux, Windows ve macOS'ta Kompoz'un indiricisi (ikişer ikişer,
   platformun HTTP istemcisi, uygulamanın veri dizini, `KOMPOZ_MEDIA_DOWNLOADS`), kaydedilmiş bir akışı yerel sunucu
   sunar (bayt aralıklarıyla); DASH ve Smooth Streaming orada indirilmez, masaüstündeki Nucleus'ta olduğu gibi.
-  Android'de Media3'ün `DownloadManager`'ı (DASH ve Smooth Streaming de), oynatıcılar onun önbelleğinden okur. Birim
+  Android'de Media3'ün `DownloadManager`'ı (DASH ve Smooth Streaming de), oynatıcılar onun önbelleğinden okur. Web'de
+  Cache Storage (liste `localStorage`'da), kaydedilmiş bir medya nesne URL'lerinden oynar, bir HLS akışının çalma
+  listeleri onlara yeniden yazılır. Birim
   testlerinde (Nucleus'un çalma listesi durumları, kaydedilen bir akış ve bir dosya, hatalar, bir sonraki çalışma,
   indirme sürerken silme) ve Linux'ta HLS kopyası ile test filmi indirilip sunucu kapanmışken oynatılarak denendi;
+  başsız Chrome'da aynı ikisi kaydedilip sunucuya hiç istek yapılmadan oynatıldı;
   14 Ultra'da Sintel'in fragmanı indirildi, uygulama yeniden açılınca da listelendi, 25 sn'de ağdan 28 KB ile
   oynatıldı, sonra silindi.
   Gösterim oynayan öğeyi indirir.

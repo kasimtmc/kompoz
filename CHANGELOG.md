@@ -72,9 +72,11 @@
   and macOS Kompoz's downloader (two at a time, the platform's HTTP client, the app's data directory,
   `KOMPOZ_MEDIA_DOWNLOADS`), a stored stream served by the loopback server (byte ranges); DASH and Smooth Streaming
   not downloaded there, as Nucleus's desktop. On Android Media3's `DownloadManager` (DASH and Smooth Streaming too),
-  the players reading through its cache. Tested in the unit tests (Nucleus's playlist cases, a stream and a file
+  the players reading through its cache. On the web Cache Storage (the list in `localStorage`), a stored media played
+  from object URLs, an HLS stream's playlists rewritten to them. Tested in the unit tests (Nucleus's playlist cases, a stream and a file
   stored, failures, the next run, removal during a download) and on Linux downloading the HLS copy and the test movie
-  and playing them with the server gone; on the 14 Ultra Sintel's trailer downloaded, still listed after the app
+  and playing them with the server gone; in headless Chrome the same two stored and played with no request to the
+  server; on the 14 Ultra Sintel's trailer downloaded, still listed after the app
   restarted, played with 28 KB of the network in 25 s, then removed. The showcase downloads the item playing.
 - **Video player: streams** (stage 6, Nucleus's `media-hls`, `media-dash`, `media-smoothstreaming`): HLS, DASH and
   Smooth Streaming. On the web the CMake targets `kompoz::media_hls`, `kompoz::media_dash` and

@@ -15,6 +15,7 @@
 
 #include "../common/system.hpp"
 
+#include "kompoz/media_downloads.hpp"
 #include "kompoz/videoplayer.hpp"
 
 #include <emscripten.h>
@@ -169,6 +170,7 @@ EM_JS(void, vp_release, (int id), {
     p.video.removeAttribute('src');
     p.video.load();
     if (p.blob) URL.revokeObjectURL(p.blob);
+    if (p.downloaded) p.downloaded.forEach(u => URL.revokeObjectURL(u));
     if (p.graph) p.graph.context.close();
 });
 
@@ -187,6 +189,19 @@ EM_JS(void, vp_open, (int id, const char* url, const uint8_t* bytes, int size, c
         p.blob = URL.createObjectURL(new Blob([HEAPU8.slice(bytes, bytes + size)], {type: UTF8ToString(type)}));
         return attach(p.blob);
     }
+    // A stored download (MediaDownloads) plays from the device: its object URLs, no request made.
+    const downloads = Module.kompozDownloads;
+    if (downloads && downloads.stored(source)) {
+        downloads.source(source).then(stored => {
+            if (stored && p.released) return stored.urls.forEach(u => URL.revokeObjectURL(u));
+            if (stored) p.downloaded = stored.urls;
+            open(stored ? stored.url : source, stored ? '' : lines);
+        });
+        return;
+    }
+    open(source, lines);
+    // `src` the URL played, `source`'s own (a stored stream's playlist: an object URL).
+    function open(src, lines) {
     // A stream a module plays (platform/web/streaming_*.js: hls.js, dash.js), its requests given the
     // headers; natively where the browser can't run it.
     const streaming = (Module.kompozStreaming || []).find(s => s.handles(source));
@@ -198,8 +213,8 @@ EM_JS(void, vp_open, (int id, const char* url, const uint8_t* bytes, int size, c
             f(...made);
             made.forEach(_free);
         };
-        p.stream = streaming.attach(p.video, source, pairs, {
-            unsupported: () => attach(source),
+        p.stream = streaming.attach(p.video, src, pairs, {
+            unsupported: () => attach(src),
             error: (kind, message) => p.error(kind, message),
             tracks: encoded => { if (live()) text(t => _kompoz_video_tracks(id, t), encoded); },
             cues: texts => { if (live()) text(t => _kompoz_video_cues(id, t), texts.join('\x01')); },
@@ -212,7 +227,7 @@ EM_JS(void, vp_open, (int id, const char* url, const uint8_t* bytes, int size, c
         });
         return;
     }
-    if (!lines) return attach(source);
+    if (!lines) return attach(src);
     const h = {};
     lines.split('\n').forEach(line => {
         const i = line.indexOf('\t');
@@ -226,8 +241,255 @@ EM_JS(void, vp_open, (int id, const char* url, const uint8_t* bytes, int size, c
             attach(p.blob);
         });
     }, () => p.error(1, 'The server can\'t be reached, or it doesn\'t let other sites read it (CORS)'));
+    }
 });
 EM_JS_DEPS(vp_open, "$UTF8ToString,$stringToNewUTF8");
+
+// MediaDownloads on the web (as Nucleus's): each media's files in Cache Storage (the cache
+// "kompoz-media-downloads", keyed https://kompoz-offline.invalid/<id>/<name>), the list in
+// localStorage; two downloads at a time, an HLS stream's playlists and resources stored under local
+// names (p<n>.m3u8, r<n><ext>) with its playlists rewritten to them. A stored media plays from object
+// URLs (source(uri)): the file's, or a stream's playlists rewritten to the object URLs of what they
+// name. The list goes to Kompoz (_kompoz_media_downloads: a line per download, "state\tbytes\ttotal
+// \terror\turi", state 0 queued, 1 downloading, 2 completed, 3 failed).
+EM_JS(void, md_install, (), {
+    if (Module.kompozDownloads) return;
+    const CACHE = 'kompoz-media-downloads', INDEX = 'kompoz-media-downloads', ORIGIN = 'https://kompoz-offline.invalid';
+    const ENTRY = 'index.m3u8';
+    const storage = () => { try { return typeof localStorage === 'undefined' ? null : localStorage; } catch (e) { return null; } };
+    const pathOf = url => url.split('#')[0].split('?')[0];
+    // (no regular expression literals here: the C preprocessor that hands this code over mangles them)
+    const isHls = url => pathOf(url).toLowerCase().endsWith('.m3u8');
+    const smooth = new RegExp('^.*\\.isml?(/manifest(\\(.+\\))?)?$');
+    const unstorable = url => { const p = pathOf(url).toLowerCase(); return p.endsWith('.mpd') || smooth.test(p); };
+    const lines = text => text.split('\r\n').join('\n').split('\r').join('\n').split('\n');
+    const oneLine = t => lines(t || '').join(' ').split('\t').join(' ');
+    const uriAttribute = () => new RegExp('URI="([^"]*)"', 'g');
+    const extensionOf = url => {
+        const segment = pathOf(url).split('/').pop(), dot = segment.lastIndexOf('.');
+        const ext = dot < 0 ? '' : segment.substring(dot);
+        const alnum = c => (c >= '0' && c <= '9') || (c.toLowerCase() >= 'a' && c.toLowerCase() <= 'z');
+        return ext.length >= 2 && ext.length <= 6 && Array.from(ext.substring(1)).every(alnum) ? ext.toLowerCase() : '';
+    };
+    const idOf = uri => {  // (FNV-1a, 64 bits, over the URI's UTF-8: the desktops' directory name)
+        let h = 0xcbf29ce484222325n;
+        for (const b of new TextEncoder().encode(uri)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n);
+        return h.toString(16).padStart(16, '0');
+    };
+    const keyOf = (id, name) => ORIGIN + '/' + id + '/' + name;
+    // The URIs a playlist names (Nucleus's HlsPlaylists): variants and renditions, init segments, keys, segments.
+    const references = text => {
+        const out = [];
+        let variantNext = false;
+        for (const raw of lines(text)) {
+            const line = raw.trim();
+            if (!line) continue;
+            if (line.startsWith('#EXT-X-STREAM-INF')) { variantNext = true; continue; }
+            if (line.startsWith('#')) {
+                const m = uriAttribute().exec(line);
+                if (!m || m[1].startsWith('skd:') || m[1].startsWith('data:')) continue;
+                if (line.startsWith('#EXT-X-MEDIA:') || line.startsWith('#EXT-X-I-FRAME-STREAM-INF:')) out.push({uri: m[1], playlist: true});
+                else if (line.startsWith('#EXT-X-MAP:') || line.startsWith('#EXT-X-KEY:') || line.startsWith('#EXT-X-SESSION-KEY:')) out.push({uri: m[1], playlist: false});
+                continue;
+            }
+            out.push({uri: line, playlist: variantNext || isHls(line)});
+            variantNext = false;
+        }
+        return out;
+    };
+    const rewrite = (text, replace) => lines(text).map(raw => {
+        const line = raw.trim();
+        if (!line) return raw;
+        if (line.startsWith('#')) return raw.replace(uriAttribute(), (all, uri) => 'URI="' + replace(uri) + '"');
+        return replace(line);
+    }).join('\n');
+    const d = Module.kompozDownloads = {list: [], entries: {}, running: new Map(), queue: [], active: 0, started: false};
+    const publish = () => {
+        const text = d.list.map(x => [x.state, x.bytes, x.total, oneLine(x.error), x.uri].join('\t')).join('\n');
+        const made = stringToNewUTF8(text);
+        _kompoz_media_downloads(made);
+        _free(made);
+    };
+    const save = () => {
+        const s = storage();
+        if (!s) return;
+        try {
+            s.setItem(INDEX, d.list.filter(x => x.state >= 2).map(x => [x.state, x.bytes, x.total, d.entries[x.uri] || '', oneLine(x.error), x.uri].join('\t')).join('\n'));
+        } catch (e) {}
+    };
+    const put = x => {
+        const i = d.list.findIndex(y => y.uri === x.uri);
+        if (i < 0) d.list.push(x); else d.list[i] = x;
+        if (x.state !== 1) save();
+        publish();
+    };
+    const find = uri => d.list.find(x => x.uri === uri);
+    const deleteStored = id => caches.open(CACHE).then(c => c.keys().then(keys =>
+        Promise.all(keys.filter(k => k.url.startsWith(keyOf(id, ''))).map(k => c.delete(k))))).catch(() => {});
+    // MediaDownloads.downloads' first read: the list of earlier runs (one that was running: failed).
+    d.start = () => {
+        if (d.started) return;
+        d.started = true;
+        const s = storage(), text = s ? s.getItem(INDEX) : null;
+        for (const line of (text || '').split('\n')) {
+            const f = line.split('\t');
+            if (f.length < 6) continue;
+            const stored = f[0] === '2';
+            if (stored) d.entries[f[5]] = f[3];
+            d.list.push({uri: f[5], state: stored ? 2 : 3, bytes: Number(f[1]) || 0, total: stored ? Number(f[2]) : -1, error: stored ? null : (f[4] || 'interrupted')});
+        }
+        publish();
+    };
+    const run = job => {
+        const {uri, headers} = job, id = idOf(uri);
+        const current = () => d.running.get(uri) === job && !job.cancelled;
+        let stored = 0, total = -1, counter = 0, reported = 0;
+        const progress = force => {
+            const now = Date.now();
+            if (!current() || (!force && now - reported < 100)) return;
+            reported = now;
+            put({uri, state: 1, bytes: stored, total, error: null});
+        };
+        const get = url => fetch(url, {headers, signal: job.abort.signal, cache: 'no-store'}).then(r => {
+            if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + url);
+            return r;
+        }, e => { throw job.cancelled ? e : new Error('couldn\'t reach ' + url); });
+        const store = (url, name, file) => get(url).then(r => {
+            const length = Number(r.headers.get('Content-Length'));
+            if (file && length > 0) total = length;
+            const reader = r.body.getReader(), chunks = [];
+            const pump = () => reader.read().then(({done, value}) => {
+                if (done) return;
+                chunks.push(value);
+                stored += value.length;
+                progress(false);
+                return pump();
+            });
+            return pump().then(() => caches.open(CACHE)).then(c => {
+                const blob = new Blob(chunks, {type: r.headers.get('Content-Type') || 'application/octet-stream'});
+                return c.put(keyOf(id, name), new Response(blob, {headers: {'Content-Type': blob.type}}));
+            });
+        });
+        const putText = (name, text) => caches.open(CACHE).then(c => c.put(keyOf(id, name), new Response(text, {headers: {'Content-Type': 'application/vnd.apple.mpegurl'}})));
+        const playlist = (url, name) => get(url).then(r => r.text()).then(text => {
+            const names = {};
+            let chain = Promise.resolve();
+            for (const ref of references(text)) {
+                if (names[ref.uri] !== undefined) continue;
+                const absolute = new URL(ref.uri, url).href;
+                const local = ref.playlist ? 'p' + (++counter) + '.m3u8' : 'r' + (++counter) + extensionOf(absolute);
+                names[ref.uri] = local;
+                chain = chain.then(() => ref.playlist ? playlist(absolute, local) : store(absolute, local, false));
+            }
+            return chain.then(() => putText(name, rewrite(text, u => names[u] || u)));
+        });
+        const media = () => {
+            if (unstorable(uri)) return Promise.reject(new Error('DASH and Smooth Streaming downloads need the platform\'s downloader (Android\'s)'));
+            const absolute = new URL(uri, location.href).href;
+            if (!isHls(uri)) {
+                const name = 'media' + extensionOf(uri);
+                return store(absolute, name, true).then(() => name);
+            }
+            return playlist(absolute, ENTRY).then(() => ENTRY);
+        };
+        return deleteStored(id).then(() => {
+            if (!current()) return;
+            put({uri, state: 1, bytes: 0, total: -1, error: null});
+            return media().then(entry => {
+                if (!current()) return deleteStored(id);
+                d.entries[uri] = entry;
+                put({uri, state: 2, bytes: stored, total: stored, error: null});
+            }, e => {
+                if (!current()) return deleteStored(id);
+                return deleteStored(id).then(() => put({uri, state: 3, bytes: 0, total: -1, error: e.message || String(e)}));
+            });
+        });
+    };
+    const next = () => {
+        while (d.active < 2 && d.queue.length) {
+            const job = d.queue.shift();
+            if (job.cancelled) continue;
+            d.active++;
+            run(job).catch(() => {}).then(() => {
+                d.active--;
+                if (d.running.get(job.uri) === job) d.running.delete(job.uri);
+                next();
+            });
+        }
+    };
+    // (headers: "name\tvalue" lines)
+    d.download = (uri, lines) => {
+        d.start();
+        const existing = find(uri);
+        if (existing && existing.state !== 3) return;
+        const headers = {};
+        lines.split('\n').forEach(l => { const i = l.indexOf('\t'); if (i > 0) headers[l.substring(0, i)] = l.substring(i + 1); });
+        const job = {uri, headers, cancelled: false, abort: new AbortController()};
+        d.running.set(uri, job);
+        d.queue.push(job);
+        put({uri, state: 0, bytes: 0, total: -1, error: null});
+        next();
+    };
+    d.remove = uri => {
+        d.start();
+        const job = d.running.get(uri);
+        if (job) {
+            job.cancelled = true;
+            job.abort.abort();
+            d.running.delete(uri);
+        }
+        delete d.entries[uri];
+        d.list = d.list.filter(x => x.uri !== uri);
+        save();
+        publish();
+        deleteStored(idOf(uri));
+    };
+    d.stored = uri => { d.start(); const x = find(uri); return !!(x && x.state === 2 && d.entries[uri]); };
+    // A stored media's object URL ({url, urls: every one made, to revoke}), or null where its files
+    // are gone: the file's; a stream's playlists bottom up, each rewritten to what it names' URLs.
+    d.source = uri => {
+        const id = idOf(uri), entry = d.entries[uri], urls = [];
+        const blobUrl = (name, type) => caches.open(CACHE).then(c => c.match(keyOf(id, name))).then(r => r ? r.blob() : null).then(b => {
+            if (!b) return null;
+            const url = URL.createObjectURL(b.type ? b : new Blob([b], {type}));
+            urls.push(url);
+            return url;
+        });
+        const playlistUrl = name => caches.open(CACHE).then(c => c.match(keyOf(id, name))).then(r => r ? r.text() : null).then(text => {
+            if (text === null) return null;
+            const made = {};
+            let chain = Promise.resolve(true);
+            for (const ref of references(text)) {
+                if (made[ref.uri] !== undefined) continue;
+                made[ref.uri] = null;
+                chain = chain.then(ok => ok && (ref.playlist ? playlistUrl(ref.uri) : blobUrl(ref.uri, 'application/octet-stream')).then(url => {
+                    made[ref.uri] = url;
+                    return url !== null;
+                }));
+            }
+            return chain.then(ok => {
+                if (!ok) return null;
+                const url = URL.createObjectURL(new Blob([rewrite(text, u => made[u] || u)], {type: 'application/vnd.apple.mpegurl'}));
+                urls.push(url);
+                return url;
+            });
+        });
+        const made = entry === ENTRY ? playlistUrl(ENTRY) : blobUrl(entry, 'video/mp4');
+        return made.then(url => {
+            if (url) return {url, urls};
+            urls.forEach(u => URL.revokeObjectURL(u));
+            return null;
+        }, () => { urls.forEach(u => URL.revokeObjectURL(u)); return null; });
+    };
+});
+EM_JS_DEPS(md_install, "$stringToNewUTF8");
+
+EM_JS(void, md_start, (), { Module.kompozDownloads.start(); });
+EM_JS(void, md_download, (const char* uri, const char* headers), { Module.kompozDownloads.download(UTF8ToString(uri), UTF8ToString(headers)); });
+EM_JS(void, md_remove, (const char* uri), { Module.kompozDownloads.remove(UTF8ToString(uri)); });
+EM_JS_DEPS(md_download, "$UTF8ToString");
+EM_JS_DEPS(md_remove, "$UTF8ToString");
+
 
 EM_JS(void, vp_play, (int id), {
     const p = Module.kompozVideos[id];
@@ -618,6 +880,15 @@ void init() {
     vp_install();
     detail::setPlaybackEngineFactory(
         [](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> { return std::make_unique<Engine>(options.audioOnly); });
+    // MediaDownloads: the page's downloader (Cache Storage), the sessions playing what it stored.
+    md_install();
+    detail::setMediaDownloader({[] { md_start(); },
+                                [](const std::string& uri, const std::map<std::string, std::string>& headers) {
+                                    std::string lines;
+                                    for (const auto& [name, value] : headers) lines += name + "\t" + value + "\n";
+                                    md_download(uri.c_str(), lines.c_str());
+                                },
+                                [](const std::string& uri) { md_remove(uri.c_str()); }});
 }
 
 } // namespace kompoz::videohtml
@@ -643,5 +914,27 @@ EMSCRIPTEN_KEEPALIVE void kompoz_video_metadata(int id, const char* scheme, cons
 }
 EMSCRIPTEN_KEEPALIVE void kompoz_video_error(int id, int kind, const char* message) {
     if (auto* s = session(id)) s->error(kind, message);
+}
+// The page's downloads (md_install's lines): MediaDownloads.downloads.
+EMSCRIPTEN_KEEPALIVE void kompoz_media_downloads(const char* encoded) {
+    std::vector<kompoz::MediaDownload> list;
+    std::string text = encoded;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? text.size() : end + 1;
+        std::vector<std::string> f;
+        for (size_t from = 0, tab; f.size() < 4 && (tab = line.find('\t', from)) != std::string::npos; from = tab + 1) f.push_back(line.substr(from, tab - from));
+        if (f.size() < 4) continue;
+        size_t uriAt = 0;
+        for (int i = 0; i < 4; ++i) uriAt = line.find('\t', uriAt) + 1;
+        kompoz::MediaDownload d;
+        d.uri = line.substr(uriAt);
+        d.state = kompoz::DownloadState(std::atoi(f[0].c_str()));
+        d.bytesDownloaded = std::atoll(f[1].c_str()), d.totalBytes = std::atoll(f[2].c_str());
+        if (!f[3].empty()) d.error = f[3];
+        list.push_back(std::move(d));
+    }
+    kompoz::detail::publishMediaDownloads(std::move(list));
 }
 }

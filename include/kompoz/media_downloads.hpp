@@ -16,7 +16,8 @@
 // another); a stored file plays from its path, a stored stream from a loopback server of Kompoz's.
 // DASH and Smooth Streaming manifests aren't downloaded there (as Nucleus's desktop: a failed
 // download says so). Android: Media3's DownloadManager (platform/android/java-media3), DASH and
-// Smooth Streaming too, the players reading its cache.
+// Smooth Streaming too, the players reading its cache. The web: the page's downloader into Cache
+// Storage, the list in localStorage, a stored media played from object URLs.
 
 #include "flow.hpp"
 

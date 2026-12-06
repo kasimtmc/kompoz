@@ -7,6 +7,7 @@
 
 #include "../platform/web/video_html.hpp"
 #include "../platform/web/webview_iframe.hpp"
+#include "kompoz/media_downloads.hpp"
 #include "kompoz/videoplayer.hpp"
 #include "kompoz/webview.hpp"
 
@@ -250,6 +251,48 @@ void videoIsPlayedByTheBrowser() {
         CHECK(until([&] { return heard->ends > 0; }, 6000));
         CHECK(!heard->error);
         session->release();
+    }
+    // Offline (MediaDownloads: Cache Storage): red.mp4 and the HLS copy downloaded with request
+    // headers, listed, kept in localStorage's index; then played from the device, the server asked for
+    // nothing more; removed.
+    {
+        std::string file = beside("red.mp4"), stream = beside("hls/master.m3u8");
+        auto requests = [] { return EM_ASM_INT({ return performance.getEntriesByType('resource').filter(e => e.name.includes('red.mp4') || e.name.includes('/hls/')).length; }); };
+        auto state = [](const std::string& uri) {
+            for (const MediaDownload& d : MediaDownloads::downloads.value())
+                if (d.uri == uri) return std::optional<MediaDownload>(d);
+            return std::optional<MediaDownload>();
+        };
+        MediaDownloads::download(file, {{"X-Kompoz", "2"}});
+        MediaDownloads::download(stream, {{"X-Kompoz", "2"}});
+        CHECK(until([&] {
+            auto a = state(file), b = state(stream);
+            return a && b && a->state >= DownloadState::COMPLETED && b->state >= DownloadState::COMPLETED;
+        }, 10000));
+        for (const std::string& uri : {file, stream}) {
+            auto d = state(uri);
+            if (d) std::printf("  downloaded %s: %lld bytes %s\n", uri.c_str(), (long long)d->bytesDownloaded, d->error.value_or("").c_str());
+            CHECK(d && d->state == DownloadState::COMPLETED && d->bytesDownloaded > 0 && d->bytesDownloaded == d->totalBytes);
+        }
+        CHECK(EM_ASM_INT({ return (localStorage.getItem('kompoz-media-downloads') || '').split('\n').filter(l => l.startsWith('2\t')).length; }) == 2);
+        int before = requests();
+        for (const std::string& uri : {file, stream}) {
+            auto heard = std::make_shared<SessionHeard>();
+            auto session = engine->open(uri, heard, {});
+            CHECK(until([&] { return (heard->info && heard->frames > 0) || heard->error; }, 10000));
+            if (heard->error) std::printf("  stored %s: %s\n", uri.c_str(), heard->error->second.c_str());
+            CHECK(until([&] { return session->lastFrame(rgba, w, h) && rgba.size() >= 4 && rgba[0] > 200 && rgba[1] < 60 && rgba[2] < 60; }, 3000));
+            session->play();
+            CHECK(until([&] { return heard->ends > 0; }, 6000));
+            CHECK(!heard->error);
+            session->release();
+        }
+        std::printf("  requests to the server while playing the stored copies: %d\n", requests() - before);
+        CHECK(requests() == before);
+        MediaDownloads::remove(file);
+        MediaDownloads::remove(stream);
+        CHECK(MediaDownloads::downloads.value().empty());
+        CHECK(until([] { return EM_ASM_INT({ return (localStorage.getItem('kompoz-media-downloads') || '') === '' ? 1 : 0; }) == 1; }, 2000));
     }
     {
         auto heard = std::make_shared<SessionHeard>();
