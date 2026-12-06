@@ -4,6 +4,17 @@
 
 ## Yayımlanmadı
 
+- **Grafikler** (patrykandpatrick'in Vico API'si, 6 aşamanın 1.'si; Compose'da yok): bir
+  `CartesianChartModelProducer`'ın beslediği (`runTransaction { lineModel { series(…) } }`, `extras`) ya da bir
+  model verilen `CartesianChartHost`; `rememberCartesianChart`, katmanları `VerticalAxis.rememberStart`/`rememberEnd`
+  ile `HorizontalAxis.rememberTop`/`rememberBottom` arasında (etiketleri bir `CartesianValueFormatter` yazar, bir
+  `ItemPlacer` yerleştirir: step, count, aligned, segmented, extremes; çentikler, kesikli kılavuz çizgileri, başlıklar,
+  boyutlar); `rememberLineCartesianLayer` (dolguları, çizgi biçimleri, alan dolguları, noktaları ve değer etiketleriyle
+  çizgiler; keskin, kübik ve Catmull-Rom eğrileri; otomatik, sabit ve verinin kendi aralıkları); Vico'nun bileşenleri
+  (`rememberLineComponent`, `rememberShapeComponent`, `rememberTextComponent`, `DashedShape`) ve `VicoTheme`.
+  `<kompoz/vico.hpp>`'de, `kompoz::vico` ad alanında. kompozc `runTransaction`'ın ve `lineModel`'ın lambdalarına
+  alıcılarını verir. Birim testlerinde sınandı: Vico'nunki gibi biçimlenen değerler, aralıklar, modeller, bir
+  taşıyıcının çizimi.
 - **Video oynatıcı** (kdroidFilter'ın ComposeMediaPlayer API'si; Compose'da yok): `rememberVideoPlayerState`,
   `VideoPlayerSurface` (resmi `contentScale`'e göre, biçimi korunarak ölçeklenir: Fit sığan en büyük boyutta, doldurmalar ve Crop kutudan taşanı keser; üstünde uygulamanın `overlay`'i, kendi penceresinde
   tam ekran), `VideoPlayerState` (bir adresi, dosyayı ya da varlığı oynayarak ya da duraklatılmış açmak; oynatma,

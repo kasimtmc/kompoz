@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+- **Charts** (patrykandpatrick's Vico API, stage 1 of 6; Compose has none): `CartesianChartHost` fed by a
+  `CartesianChartModelProducer` (`runTransaction { lineModel { series(…) } }`, `extras`) or given a model;
+  `rememberCartesianChart`, its layers between `VerticalAxis.rememberStart`/`rememberEnd` and
+  `HorizontalAxis.rememberTop`/`rememberBottom` (labels written by a `CartesianValueFormatter` and placed by an
+  `ItemPlacer`: step, count, aligned, segmented, extremes; ticks, dashed guidelines, titles, sizes);
+  `rememberLineCartesianLayer` (lines with their fills, strokes, area fills, points and data labels; sharp, cubic and
+  Catmull-Rom curves; auto, fixed and intrinsic ranges); Vico's components (`rememberLineComponent`,
+  `rememberShapeComponent`, `rememberTextComponent`, `DashedShape`) and `VicoTheme`. In `<kompoz/vico.hpp>`, the
+  namespace `kompoz::vico`. kompozc gives `runTransaction`'s and `lineModel`'s lambdas their receivers. Tested in the
+  unit tests: values formatted as Vico's, ranges, models, a host's drawing.
 - **Video player** (kdroidFilter's ComposeMediaPlayer API; Compose has none): `rememberVideoPlayerState`,
   `VideoPlayerSurface` (its picture scaled by `contentScale`, its shape kept: Fit the largest that fits, the fills and Crop cutting what is past the box; the app's `overlay` over it, fullscreen in a window of
   its own), `VideoPlayerState` (open a URL, file or asset playing or paused; play, pause, stop, seek, the slider's

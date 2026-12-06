@@ -30,6 +30,16 @@ enum class TextDecoration;
 class GraphicsLayer;
 class DrawScope;
 class DisplayList;
+struct Outline;
+
+namespace graphics {
+class Canvas;
+}
+// Text laid out drawn on a Canvas, its top left at the canvas's origin (Compose's TextPainter):
+// a chart's labels into its layers' bitmaps.
+namespace TextPainter {
+void paint(graphics::Canvas& canvas, const TextLayoutResult& textLayoutResult);
+}
 
 // How a Paint paints a shape (Compose's PaintingStyle): filled, or outlined.
 enum class PaintingStyle { Fill, Stroke };
@@ -122,6 +132,8 @@ public:
     void drawArc(float left, float top, float right, float bottom, float startAngle, float sweepAngle, bool useCenter, const Paint& paint);
     void drawArcRad(const Rect& rect, float startAngleRad, float sweepAngleRad, bool useCenter, const Paint& paint);
     void drawPath(const Path& path, const Paint& paint);
+    // A shape's outline (Compose's drawOutline): its rect, rounded rect or path.
+    void drawOutline(const Outline& outline, const Paint& paint);
     void drawImage(const ImageBitmap& image, Offset topLeftOffset, const Paint& paint);
     void drawImageRect(const ImageBitmap& image, IntOffset srcOffset, IntSize srcSize, IntOffset dstOffset, IntSize dstSize, const Paint& paint);
     void drawImageRect(const ImageBitmap& image, const Paint& paint);  // all of it at its size
@@ -141,6 +153,7 @@ public:
 
 private:
     friend class kompoz::DrawScope;
+    friend void TextPainter::paint(Canvas& canvas, const TextLayoutResult& textLayoutResult);
     struct Saved {
         enum class Kind : uint8_t { Save, Layer, Transform, Clip } kind;
         bool filtered = false, blended = false;  // a layer's color filter and blend mode

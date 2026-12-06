@@ -576,6 +576,68 @@ Sistemin medya denetimleri, Nucleus'un `media-session`'ı gibi: `MediaSessionEff
 
 Yalnızca ses, Nucleus'un `audio-player`'ı gibi: `AudioPlayer()` sesi video oynatıcıyla aynı motorlarla çalar (yalnızca sesli bir `MediaPlaybackState` üzerinde, `player.playback`); bu yüzden aynı kaynakları açar ve aynı biçimde davranır; MP3, AAC (M4A), WAV ve FLAC her yerde çalar. `play(url, loop = false)` bir URL'yi ya da yolu açıp çalar, `play(items, startIndex)` bir çalma listesini; `play()`, `pause()`, `stop()`, `seekTo(ms)`, `next()`, `previous()`, `skipTo(i)`, `setVolume` (0..1, sistemin sesi değil) ve `setRate` (0,25..2; ikisi de sınırlanır) onu sürer; `repeatMode`, `shuffle`, `onItemChanged`, `tracks` ve `selectTrack` oynatmanınkilerdir. `state` bir `AudioPlayerState`'tir (`PLAYING`, `PAUSED`: yüklü ve duruyor, `BUFFERING`: açılıyor ya da veri bekliyor, `IDLE`: medya yok); `isPlaying`, `positionMs`, `durationMs`, `error`, `volume`, `rate`, `isLive` gözlenir; `currentPosition()` ve `currentDuration()` medya yokken null'dır. `setOnErrorListener` her hatanın iletisini dinler; `release()` onu bırakır. `rememberAudioPlayerLiveState()` çağıran kompozisyondan çıkınca bırakılan bir tane yapar ve `state`'ini, `volume`'unu, `position`'ını ve `duration`'ını verir (`ComposeAudioPlayerLiveState`, içindeki `player` ile).
 
+### Grafikler
+
+Compose'da grafik yoktur; Kompoz'da Vico'nunkiler vardır (patrykandpatrick'in `vico`'su, Compose Multiplatform modülü): `<kompoz/vico.hpp>`'de, `kompoz::vico` ad alanında (Vico'nun paketi). Bir grafiğin verisini `CartesianChartModelProducer` tutar: `runTransaction` (bir askıya alınan işlev) onu ayarlar ve onu gösteren her `CartesianChartHost` ona uyar. Grafik, eksenlerinin arasındaki katmanlarıdır:
+
+```kotlin
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+@Kompozable
+fun Temperatures() {
+    val modelProducer = remember { CartesianChartModelProducer() }
+    LaunchedEffect(Unit) {
+        modelProducer.runTransaction { lineModel { series(0, 2, 6, 11, 16, 20, 24, 24, 19, 13, 7, 2) } }
+    }
+    CartesianChartHost(
+        rememberCartesianChart(
+            rememberLineCartesianLayer(),
+            startAxis = VerticalAxis.rememberStart(),
+            bottomAxis = HorizontalAxis.rememberBottom(),
+        ),
+        modelProducer,
+    )
+}
+```
+
+Bir işlemde `lineModel { … }` bir çizgi katmanına serilerini verir: `series(y…)` (x değerleri 0, 1, 2…), `series(y)` onların bir listesini, `series(x, y)` iki listeyi; her `series` bir çizgi. `extras { it[key] = value }` verinin yanında değerler tutar (her biri bir `ExtraStore.Key<T>()`); grafiğin lambdaları `ExtraStore`'u alır. Bir öncekiyle aynı bir işlem hiçbir şeyi değiştirmez. `CartesianChartHost(chart, model)` ise doğrudan verilen bir `CartesianChartModel`'i gösterir. Yüksekliği ayarlanmadığında taşıyıcı, katman alanı için `chartAreaHeight` (192 dp) artı eksenlerin gerektirdiği yer kadardır; ilk işleme kadar `placeholder` görünür. İçerik taşıyıcıdan darsa genişliğe yayılır (Vico'nun varsayılan yakınlaştırması); kaydırma, yakınlaştırma ve canlandırmaları sonra geliyor.
+
+Bir çizgi katmanı her seriyi bir `Line` olarak çizer; sağlayıcının çizgileri sırayla alınır (varsayılan olarak temanın üç rengi):
+
+```kotlin body
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+#! val modelProducer = remember { CartesianChartModelProducer() }
+val primary = MaterialTheme.colorScheme.primary
+val dot = rememberShapeComponent(fill = Fill(primary), shape = CircleShape)
+CartesianChartHost(
+    rememberCartesianChart(
+        rememberLineCartesianLayer(
+            LineCartesianLayer.LineProvider.series(
+                LineCartesianLayer.rememberLine(
+                    fill = LineCartesianLayer.LineFill.single(Fill(primary)),
+                    areaFill = LineCartesianLayer.AreaFill.single(
+                        Fill(Brush.verticalGradient(listOf(primary.copy(alpha = 0.4f), Color.Transparent)))
+                    ),
+                    pointProvider = LineCartesianLayer.PointProvider.single(LineCartesianLayer.Point(dot, size = 6.dp)),
+                    interpolator = LineCartesianLayer.Interpolator.cubic(),
+                    dataLabel = rememberTextComponent(),
+                ),
+                LineCartesianLayer.rememberLine(stroke = LineCartesianLayer.LineStroke.Dashed(thickness = 2.dp)),
+            ),
+            rangeProvider = CartesianLayerRangeProvider.fixed(minY = 0.0, maxY = 30.0),
+        ),
+        startAxis = VerticalAxis.rememberStart(valueFormatter = CartesianValueFormatter.decimal(decimalCount = 0, suffix = " °C")),
+        bottomAxis = HorizontalAxis.rememberBottom(itemPlacer = HorizontalAxis.ItemPlacer.aligned(spacing = { 2 })),
+    ),
+    modelProducer,
+)
+```
+
+Bir `Line`'ın `fill`'i çizgiyi boyar (`LineFill.single(fill)` ya da bir y'nin üstünde ve altında `LineFill.double(topFill, bottomFill, splitY)`), `stroke`'u `LineStroke.Continuous(thickness, cap)` ya da `LineStroke.Dashed(thickness, cap, dashLength, gapLength)`'tir, `areaFill`'i onunla y = 0 arasını doldurur (`AreaFill.single(fill, splitY)`, `AreaFill.double(…)`), `pointProvider`'ı her değerin üstüne bir `Point` koyar (bir bileşen, `size` genişliğinde), `interpolator`'ı değerleri birleştirir (`Interpolator.Sharp`, `cubic(curvature)`, `catmullRom(alpha)`), `dataLabel`'ı her değeri noktasının üstüne yazar (`dataLabelPosition`, `dataLabelValueFormatter`, `dataLabelRotationDegrees`). Bir `Fill` bir renk ya da bir fırçadır. Kompoz'un kendine ait bir `Fill`'i de vardır, DrawScope'un biçemi; o hiç çağrılmayan bir değerdir: kompozc `Fill(…)`'i, `Fill.Black`'i ve `Fill.Transparent`'ı Vico'nunki olarak yazar, C++'ta `vico::Fill` denir. Katmanın `pointSpacing`'i iki x değeri arasındaki yerdir (32 dp, noktaların boyu eklenir), `rangeProvider`'ı gösterdiği y aralığıdır: `CartesianLayerRangeProvider.auto()` (varsayılan: 0'dan ya da altından en büyük değerin yukarı yuvarlanmışına), `fixed(minX, maxX, minY, maxY)` ya da `Intrinsic`; `verticalAxisPosition = Axis.Position.Vertical.End` onu bitiş ekseninin ölçeğine koyar.
+
+Eksenler, `VerticalAxis.rememberStart()` ve `rememberEnd()`, `HorizontalAxis.rememberTop()` ve `rememberBottom()`, varsayılan olarak temanın bileşenleriyle çizilir (`rememberAxisLineComponent()`, `rememberAxisTickComponent()`, `rememberAxisGuidelineComponent()`: kesikli, `rememberAxisLabelComponent()`); `line`, `tick`, `guideline` ve `label` başkalarını ya da `null` alır. `valueFormatter` etiketleri yazar (`CartesianValueFormatter.decimal(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix)`, `yPercent()` ya da kendi yazdığınız: `CartesianValueFormatter { context, value, verticalAxisPosition -> … }`), `itemPlacer` hangi değerlerin etiketi olacağını söyler: `VerticalAxis.ItemPlacer.step(step)` ve `count(count)`, `HorizontalAxis.ItemPlacer.aligned(spacing, offset)`, `segmented()` (etiketler x değerlerinin arasında) ve `extremes()`. `size` (`BaseAxis.Size.Auto(min, max)`, `Fixed`, `Text`), `labelRotationDegrees`, `tickLength`, `tickPosition`, `lineDrawingOrder`, `titleComponent` ve `title` (`titlePosition` ile), dikey eksenlerin `horizontalLabelPosition`'ı ve `verticalLabelPosition`'ı da Vico'nunkilerdir. Bileşenler: `rememberLineComponent`, `rememberShapeComponent` (`fill`, `shape`, `margins`, `strokeFill`, `strokeThickness`) ve `rememberTextComponent` (`style`, `lineCount`, `overflow`, `margins`, `padding`, `background`, `minWidth`). `ProvideVicoTheme(VicoTheme(…))` varsayılanların aldığı renkleri ayarlar (`VicoTheme.Light()` ve `Dark()`: varsayılan olarak sistemin).
+
 ## Diğer bileşenler
 
 Rozetler (`BadgedBox`, `Badge`), ayırıcılar (`HorizontalDivider`, `VerticalDivider`), carousel'ler (bkz. [Listeler ve ızgaralar](lists.md#carouseller)), çekip yenileme, kaydırarak kapatma (`SwipeToDismissBox`), yüzen araç çubukları ve daha fazlası. Tam listesi [API sayfasında](api.md).

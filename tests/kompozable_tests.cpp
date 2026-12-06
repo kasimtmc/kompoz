@@ -4826,6 +4826,17 @@ TEST(video_player_parts_as_kotlin_writes_them) {
     CHECK(rule.onAllNodesWithText("Merhaba").size() == 2);  // (and the subtitle shown at 1.5 s)
 }
 
+// Vico's chart written in Kotlin (kompozable_tests_other.cpp): the transaction's model drawn, the bottom axis's labels
+// by its formatter, the start axis's title from the extras.
+TEST(vico_chart_as_its_samples_write_it) {
+    KompozTestRule rule([] { TemperatureChart(); }, {360, 640});
+    rule.waitForIdle();
+    std::vector<std::string> texts = rule.drawnTexts();
+    auto has = [&](const std::string& t) { return std::find(texts.begin(), texts.end(), t) != texts.end(); };
+    CHECK(has("G0") && has("G6") && has("Ankara"));
+    CHECK(rule.onNodeWithTag("grafik").node()->contentBounds().height > 192);  // (the axes' room added)
+}
+
 int main(int argc, char** argv) {
     for (auto& [name, fn] : registry()) {
         if (argc > 1 && std::string_view(name).find(argv[1]) == std::string_view::npos) continue;

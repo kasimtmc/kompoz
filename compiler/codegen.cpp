@@ -51,7 +51,8 @@ const std::set<std::string, std::less<>> kValueLambdas = {
     "dragAndDropSource", "update", "LifecycleResumeEffect", "LifecycleStartEffect", "flatMapLatest", "mapLatest", "flatMapConcat",
     "removeIf", "removeAll", "ifEmpty", "ifBlank", "byValue", "rememberScrollableState", "rememberScrollable2DState",
     "staticKompozitionLocalOf", "CustomAccessibilityAction", "setProgress", "onKeyEvent", "onPreviewKeyEvent", "mediaQuery",
-    "derivedMediaQuery", "SubkompozLayout", "rememberPagerState", "rememberCarouselState", "contentReceiver", "consume"};
+    "derivedMediaQuery", "SubkompozLayout", "rememberPagerState", "rememberCarouselState", "contentReceiver", "consume",
+    "CartesianValueFormatter"};  // (Vico's: CartesianValueFormatter { context, value, position -> … })
 
 // Functions whose lambda gives a nullable of what it is given (Compose's contentReceiver { content ->
 // gives what it left of it, null for nothing}): its returns of the two kinds made one type.
@@ -89,6 +90,8 @@ const std::map<std::string, std::string, std::less<>> kObjectProperties = {
     {"LocalAutofillManager.current", "::kompoz::autofillManager()"},
     {"LocalFocusManager.current", "::kompoz::focusManager()"},
     {"MaterialTheme.motionScheme", "::kompoz::motionScheme()"},
+    // (Vico's Fill.Black and Fill.Transparent: Kompoz's own Fill, the DrawScope's style, has no members)
+    {"Fill.Black", "::kompoz::vico::Fill::Black"}, {"Fill.Transparent", "::kompoz::vico::Fill::Transparent"},
     // (Compose's insets are properties: WindowInsets.systemBars)
     {"WindowInsets.statusBars", "::kompoz::WindowInsets::statusBars()"},
     {"WindowInsets.navigationBars", "::kompoz::WindowInsets::navigationBars()"},
@@ -125,7 +128,12 @@ const std::set<std::string, std::less<>> kValueArguments = {"key", "contentType"
                                                             "initialOffsetX", "initialOffsetY", "targetOffsetX", "targetOffsetY",
                                                             "sourceCenter", "magnifierCenter", "amplitude",
                                                             "onSubmit",  // (ChipTextField's makes a chip; a TextField's gives nothing, as void takes)
-                                                            "currentStep"};  // (KotStep's: the step, a Float)
+                                                            "currentStep",  // (KotStep's: the step, a Float)
+                                                            // ("callee.name": that call's alone; Vico's: an axis's title, the
+                                                            // item placers' step, count, spacing and offset, the fills' splitY)
+                                                            "rememberStart.title", "rememberEnd.title", "rememberTop.title", "rememberBottom.title",
+                                                            "step.step", "count.count", "aligned.spacing", "aligned.offset", "single.splitY",
+                                                            "double.splitY", "rememberCartesianChart.layerPadding", "rememberCartesianChart.getXStep"};
 
 // Properties of a class's own that are functions here, read by their bare name in its body (Kotlin's
 // viewModelScope in a ViewModel).
@@ -223,7 +231,11 @@ const std::map<std::string, std::string, std::less<>> kReceiverLambdas = {
     // ("Type.function": a member of a receiver's, its lambda's receiver: an OverflowRowScope's items' is the item's
     // scope (isOverflow), a LazyListScope's no such one)
     // (", it": the lambda takes a parameter after the receiver, `it` when it names none: items' index)
-    {"OverflowRowScope.items", "const OverflowRowItemScope, it"}, {"OverflowRowScope.item", "const OverflowRowItemScope"}};
+    {"OverflowRowScope.items", "const OverflowRowItemScope, it"}, {"OverflowRowScope.item", "const OverflowRowItemScope"},
+    // (Vico's: modelProducer.runTransaction { lineModel { series(…) } }, LineCartesianLayerModel.build { series(…) })
+    {"runTransaction", "vico::CartesianChartModelProducer::Transaction"},
+    {"vico::CartesianChartModelProducer::Transaction.lineModel", "vico::LineCartesianLayerModel::BuilderScope"},
+    {"LineCartesianLayerModel.build", "vico::LineCartesianLayerModel::BuilderScope"}};
 
 // Calls whose arguments by name are the fields of one C++ struct they take (Compose's parameters are
 // its fields): addPath(pathData = …, fill = …) is addPath(VectorPath{.pathData = …, .fill = …}).
@@ -3640,6 +3652,11 @@ private:
             out_->text(superObject_ + "::" + cppName(callee.text));
             return arguments(c, calleeName, false);
         }
+        if (callee.kind == Node::Name && callee.text == "Fill" && !lookup("Fill") && c.kids.size() > 1) {
+            // Fill(color): Vico's (vico.hpp); Kompoz's Fill, the DrawScope's style, is a value, never called
+            out_->text("::kompoz::vico::Fill");
+            return arguments(c, calleeName, false);
+        }
         if (callee.kind == Node::Name && !lookup(callee.text))  // a class's own function, or one it inherits: before a top-level one
             if (auto m = classMethods_.find(callee.text); m != classMethods_.end())
                 if (auto own = withoutReceiver(m->second); !own.empty()) return overloadCall(c, own, nullptr, true);
@@ -3932,7 +3949,8 @@ private:
                 const std::string& n = c.names[i];
                 if (!n.empty() && !positional) out_->text("::kompoz::arg::" + cppName(n) + " = ");  // (default = …: arg::default_)
                 auto receiver = kReceiverArguments.find(calleeName + "." + n);
-                if (c.kids[i + 1]->kind == Node::Lambda && kValueArguments.contains(n) && receiver == kReceiverArguments.end()) lambda(*c.kids[i + 1], true);
+                bool gives = kValueArguments.contains(n) || kValueArguments.contains(calleeName + "." + n);
+                if (c.kids[i + 1]->kind == Node::Lambda && gives && receiver == kReceiverArguments.end()) lambda(*c.kids[i + 1], true);
                 else if (c.kids[i + 1]->kind == Node::Lambda && receiver != kReceiverArguments.end())
                     lambda(*c.kids[i + 1], kValueArguments.contains(n), false, false, &receiver->second, calleeName);
                 else expr(*c.kids[i + 1]);
@@ -3949,6 +3967,9 @@ private:
                         if (t.starts_with(prefix)) t.remove_prefix(prefix.size());
                     if (auto m = kReceiverLambdas.find(std::string(t) + "." + calleeName); m != kReceiverLambdas.end()) type = &m->second;
                 }
+            if (const Node& callee = companionless(*c.kids[0]); !type && callee.kind == Node::Member && callee.kids[0]->kind == Node::Name)
+                if (auto m = kReceiverLambdas.find(callee.kids[0]->text + "." + calleeName); m != kReceiverLambdas.end())
+                    type = &m->second;  // a type's own (LineCartesianLayerModel.build { … })
             // layout: Modifier.layout { measurable, constraints -> … } measures (its value the size),
             // layout(width, height) { … } in it places.
             static const std::string measureScope = "MeasureScope", placementScope = "PlacementScope";

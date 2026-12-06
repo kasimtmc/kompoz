@@ -6,7 +6,7 @@ set(showcase_sources main.cpp common.cpp home/home.cpp list/list.cpp places/plac
     components/components.cpp components/state.cpp components/layout.cpp components/scroll.cpp components/graphics.cpp
     components/drawing.cpp components/input.cpp components/text.cpp
     material/material.cpp material/sections.cpp material/text_fields.cpp material/controls.cpp material/containers.cpp
-    material/navigation.cpp)
+    material/navigation.cpp material/charts.cpp)
 if(ANDROID)
     add_library(main SHARED ${showcase_sources})
     target_include_directories(main PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

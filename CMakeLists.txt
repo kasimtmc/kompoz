@@ -93,6 +93,11 @@ add_library(kompoz_core STATIC
     src/media_downloads.cpp
     src/media_session.cpp
     src/audio_player.cpp
+    src/vico/vico_common.cpp
+    src/vico/vico_data.cpp
+    src/vico/vico_axis.cpp
+    src/vico/vico_line.cpp
+    src/vico/vico_chart.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp

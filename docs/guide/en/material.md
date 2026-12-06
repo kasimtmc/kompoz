@@ -576,6 +576,68 @@ The system's media controls, as Nucleus's `media-session`: `MediaSessionEffect(p
 
 Sound only, as Nucleus's `audio-player`: `AudioPlayer()` plays audio with the same engines as the video player (on a sound-only `MediaPlaybackState`, `player.playback`), so it opens the same sources and behaves the same way; MP3, AAC (M4A), WAV and FLAC play everywhere. `play(url, loop = false)` opens and plays a URL or a path, `play(items, startIndex)` a playlist; `play()`, `pause()`, `stop()`, `seekTo(ms)`, `next()`, `previous()`, `skipTo(i)`, `setVolume` (0..1, not the system's) and `setRate` (0.25..2, both clamped) drive it, `repeatMode`, `shuffle`, `onItemChanged`, `tracks` and `selectTrack` are the playback's. `state` is an `AudioPlayerState` (`PLAYING`, `PAUSED`: loaded and still, `BUFFERING`: opening or waiting for data, `IDLE`: no media), with `isPlaying`, `positionMs`, `durationMs`, `error`, `volume`, `rate`, `isLive` observed; `currentPosition()` and `currentDuration()` are null without media. `setOnErrorListener` hears each failure's message; `release()` lets it go. `rememberAudioPlayerLiveState()` makes one released as the caller leaves the composition and gives its `state`, `volume`, `position` and `duration` (`ComposeAudioPlayerLiveState`, the `player` in it).
 
+### Charts
+
+Compose has no charts; Kompoz has Vico's (patrykandpatrick's `vico`, its Compose Multiplatform module), in `<kompoz/vico.hpp>`, in the namespace `kompoz::vico` (Vico's package). A `CartesianChartModelProducer` holds a chart's data: `runTransaction` (a suspend function) sets it, and every `CartesianChartHost` showing it follows. The chart is its layers between its axes:
+
+```kotlin
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+@Kompozable
+fun Temperatures() {
+    val modelProducer = remember { CartesianChartModelProducer() }
+    LaunchedEffect(Unit) {
+        modelProducer.runTransaction { lineModel { series(0, 2, 6, 11, 16, 20, 24, 24, 19, 13, 7, 2) } }
+    }
+    CartesianChartHost(
+        rememberCartesianChart(
+            rememberLineCartesianLayer(),
+            startAxis = VerticalAxis.rememberStart(),
+            bottomAxis = HorizontalAxis.rememberBottom(),
+        ),
+        modelProducer,
+    )
+}
+```
+
+In a transaction, `lineModel { … }` gives a line layer its series: `series(y…)` (the x-values 0, 1, 2…), `series(y)` a list of them, `series(x, y)` two lists; one `series` a line. `extras { it[key] = value }` keeps values beside the data (an `ExtraStore.Key<T>()` each) for the chart's lambdas, which get the `ExtraStore`. A transaction the same as the last changes nothing. `CartesianChartHost(chart, model)` shows a `CartesianChartModel` given directly instead. Where its height isn't set, the host is `chartAreaHeight` (192 dp) for the layer area and the room the axes need on top; `placeholder` shows until the first transaction. The host fits the content to its width where it is narrower (Vico's default zoom); scrolling, zooming and their animation come next.
+
+A line layer draws each series as a `Line`, the provider's lines taken in turn (the theme's three colors by default):
+
+```kotlin body
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+#! val modelProducer = remember { CartesianChartModelProducer() }
+val primary = MaterialTheme.colorScheme.primary
+val dot = rememberShapeComponent(fill = Fill(primary), shape = CircleShape)
+CartesianChartHost(
+    rememberCartesianChart(
+        rememberLineCartesianLayer(
+            LineCartesianLayer.LineProvider.series(
+                LineCartesianLayer.rememberLine(
+                    fill = LineCartesianLayer.LineFill.single(Fill(primary)),
+                    areaFill = LineCartesianLayer.AreaFill.single(
+                        Fill(Brush.verticalGradient(listOf(primary.copy(alpha = 0.4f), Color.Transparent)))
+                    ),
+                    pointProvider = LineCartesianLayer.PointProvider.single(LineCartesianLayer.Point(dot, size = 6.dp)),
+                    interpolator = LineCartesianLayer.Interpolator.cubic(),
+                    dataLabel = rememberTextComponent(),
+                ),
+                LineCartesianLayer.rememberLine(stroke = LineCartesianLayer.LineStroke.Dashed(thickness = 2.dp)),
+            ),
+            rangeProvider = CartesianLayerRangeProvider.fixed(minY = 0.0, maxY = 30.0),
+        ),
+        startAxis = VerticalAxis.rememberStart(valueFormatter = CartesianValueFormatter.decimal(decimalCount = 0, suffix = " °C")),
+        bottomAxis = HorizontalAxis.rememberBottom(itemPlacer = HorizontalAxis.ItemPlacer.aligned(spacing = { 2 })),
+    ),
+    modelProducer,
+)
+```
+
+A `Line`'s `fill` paints the line (`LineFill.single(fill)`, or `LineFill.double(topFill, bottomFill, splitY)` above and below a y), its `stroke` is `LineStroke.Continuous(thickness, cap)` or `LineStroke.Dashed(thickness, cap, dashLength, gapLength)`, its `areaFill` fills between it and y = 0 (`AreaFill.single(fill, splitY)`, `AreaFill.double(…)`), its `pointProvider` puts a `Point` (a component, `size` across) on each value, its `interpolator` joins the values (`Interpolator.Sharp`, `cubic(curvature)`, `catmullRom(alpha)`), its `dataLabel` writes each value over its point (`dataLabelPosition`, `dataLabelValueFormatter`, `dataLabelRotationDegrees`). A `Fill` is a color or a brush. Kompoz has a `Fill` of its own too, the DrawScope's style, a value that is never called: kompozc writes `Fill(…)`, `Fill.Black` and `Fill.Transparent` as Vico's, and C++ says `vico::Fill`. The layer's `pointSpacing` is the room between two x-values (32 dp, the points' size added), its `rangeProvider` the y-range it shows: `CartesianLayerRangeProvider.auto()` (the default: from 0, or below it, to the largest value rounded up), `fixed(minX, maxX, minY, maxY)` or `Intrinsic`; `verticalAxisPosition = Axis.Position.Vertical.End` puts it on the end axis's scale.
+
+The axes, `VerticalAxis.rememberStart()` and `rememberEnd()`, `HorizontalAxis.rememberTop()` and `rememberBottom()`, are drawn with the theme's components by default (`rememberAxisLineComponent()`, `rememberAxisTickComponent()`, `rememberAxisGuidelineComponent()`: dashed, `rememberAxisLabelComponent()`); `line`, `tick`, `guideline` and `label` take others or `null`. `valueFormatter` writes the labels (`CartesianValueFormatter.decimal(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix)`, `yPercent()`, or your own: `CartesianValueFormatter { context, value, verticalAxisPosition -> … }`), `itemPlacer` says which values have one: `VerticalAxis.ItemPlacer.step(step)` and `count(count)`, `HorizontalAxis.ItemPlacer.aligned(spacing, offset)`, `segmented()` (labels between the x-values) and `extremes()`. `size` (`BaseAxis.Size.Auto(min, max)`, `Fixed`, `Text`), `labelRotationDegrees`, `tickLength`, `tickPosition`, `lineDrawingOrder`, `titleComponent` and `title` (with `titlePosition`), and the vertical axes' `horizontalLabelPosition` and `verticalLabelPosition`, are Vico's too. Components: `rememberLineComponent`, `rememberShapeComponent` (`fill`, `shape`, `margins`, `strokeFill`, `strokeThickness`) and `rememberTextComponent` (`style`, `lineCount`, `overflow`, `margins`, `padding`, `background`, `minWidth`). `ProvideVicoTheme(VicoTheme(…))` sets the colors the defaults take (`VicoTheme.Light()` and `Dark()`: the system's, by default).
+
 ## Other components
 
 Badges (`BadgedBox`, `Badge`), dividers (`HorizontalDivider`, `VerticalDivider`), carousels (see [Lists and grids](lists.md#carousels)), pull to refresh, swipe to dismiss (`SwipeToDismissBox`), floating toolbars, and more. The [API page](api.md) has the complete list.

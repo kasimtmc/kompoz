@@ -18837,3 +18837,87 @@ TEST(window_state_placement) {
     maximized->setPlacement(WindowPlacement::Fullscreen);
     CHECK(maximized->placement() == WindowPlacement::Fullscreen);
 }
+
+// ---- Charts (Vico's API: vico.hpp) ----------------------------------------------------------
+
+#include <kompoz/vico.hpp>
+
+TEST(vico_values_are_formatted_as_vicos) {
+    using vico::formatVicoValue;
+    CHECK(formatVicoValue(1.005, 2) == "1.01");  // (the decimal it stands for: 1.005, not 1.00499…)
+    CHECK(formatVicoValue(0.1 + 0.2) == "0.3");
+    CHECK(formatVicoValue(100) == "100" && formatVicoValue(2.5, 0) == "3");
+    CHECK(formatVicoValue(-0.001) == "0");  // (no minus where nothing is left)
+    CHECK(formatVicoValue(-12.5, 1, ",", "", "", " °C") == "\xe2\x88\x92" "12,5 °C");
+    CHECK(formatVicoValue(1234567.5, 0, ".", ",") == "1,234,568");
+    CHECK(formatVicoValue(1e-7, 2) == "0" && formatVicoValue(123456789012.25, 1) == "123456789012.3");
+    CHECK(vico::CartesianValueFormatter::decimal(arg::decimalCount = 0, arg::suffix = std::string(" °C")) ==
+          vico::CartesianValueFormatter::decimal(0, ".", "", "", " °C"));
+}
+
+TEST(vico_ranges_round_as_vicos_auto) {
+    vico::CartesianLayerRangeProvider a = vico::CartesianLayerRangeProvider::auto_();
+    vico::ExtraStore none;
+    CHECK(a.getMinY(3, 127, none) == 0 && a.getMaxY(3, 127, none) == 130);    // a tenth of the larger's magnitude, up
+    CHECK(a.getMinY(-23, 47, none) == -23 && a.getMaxY(-23, 47, none) == 47);
+    CHECK(a.getMinY(-230, -40, none) == -230 && a.getMaxY(-230, -40, none) == 0);
+    CHECK(a.getMinY(0, 0, none) == 0 && a.getMaxY(0, 0, none) == 1);
+    vico::CartesianLayerRangeProvider f = vico::CartesianLayerRangeProvider::fixed(arg::minY = 0.0, arg::maxY = 50.0);
+    CHECK(f.getMinY(-5, 7, none) == 0 && f.getMaxY(-5, 7, none) == 50 && f.getMinX(1, 9, none) == 1);
+    vico::CartesianChartRanges ranges;
+    ranges.tryUpdate(0, 6, 0, 15, std::nullopt);
+    ranges.tryUpdate(-1, 4, 2, 30, vico::AxisPosition::End);
+    CHECK(ranges.minX == -1 && ranges.maxX == 6 && ranges.getYRange(std::nullopt).maxY == 30 &&
+          ranges.getYRange(vico::AxisPosition::End).minY == 2 && ranges.getYRange(vico::AxisPosition::Start).minY == 0);
+}
+
+TEST(vico_models_sort_and_space_their_entries) {
+    vico::LineCartesianLayerModel::BuilderScope b;
+    b.series(std::vector<double>{2, 0, 0.5}, std::vector<double>{7, 3, 5});
+    b.series(4, 1, 6);
+    vico::LineCartesianLayerModel m(b.built);
+    CHECK(m.series()[0][0].x == 0 && m.series()[0][0].y == 3 && m.series()[0][2].x == 2);  // by x
+    CHECK(m.series()[1][2].seriesIndex == 1 && m.minX() == 0 && m.maxX() == 2 && m.minY() == 1 && m.maxY() == 7);
+    CHECK(m.getXDeltaGcd() == 0.5);
+    bool threw = false;
+    try {
+        vico::LineCartesianLayerModel({{}});
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);  // (a series can't be empty)
+}
+
+TEST(vico_chart_host_draws_a_producers_lines_between_its_axes) {
+    vico::CartesianChartModelProducer producer;
+    auto data = mutableStateOf(std::vector<int>{13, 8, 7, 12, 0, 1, 15});
+    KompozTestRule rule([&] {
+        std::vector<int> y = data.get();
+        LaunchedEffect(y, [=]() -> Task { co_await producer.runTransaction([=](vico::CartesianChartModelProducer::Transaction& t) {
+            t.lineModel([=](vico::LineCartesianLayerModel::BuilderScope& s) { s.series(y); });
+        }); });
+        vico::CartesianChartHost(vico::rememberCartesianChart(vico::rememberLineCartesianLayer(), arg::startAxis = vico::VerticalAxis::rememberStart(),
+                                                              arg::bottomAxis = vico::HorizontalAxis::rememberBottom()),
+                                 producer, arg::modifier = Modifier().testTag("chart"));
+    }, {360, 640});
+    rule.waitForIdle();
+    std::optional<vico::CartesianChartModel> model = producer.model();
+    CHECK(model && model->lineModels.size() == 1 && model->lineModels[0].maxY() == 15);
+    testing::RecordingCanvas canvas;
+    rule.host().draw(canvas);
+    Rect bounds = rule.onNodeWithTag("chart").node()->contentBounds();
+    // The axes' labels: the x-values; y every 3 (15's first divisor a step over the room a 23 dp label needs in 192 dp).
+    CHECK((canvas.texts == std::vector<std::string>{"0", "1", "2", "3", "4", "5", "6", "3", "6", "9", "12", "15", "0"}));
+    // 192 dp of layer area, 12 above it (half a label), 28 below (a 23 dp label, the 1 dp line, the 4 dp tick).
+    CHECK(near(bounds.height, 232) && near(bounds.width, 360));
+    // The line: from the start axis's 25 dp and half the first label's 14 to half the last's before the end; 15 at the
+    // top of the layer area, 0 at its bottom.
+    const Rect& line = canvas.paths.back();
+    CHECK(near(line.x, 32) && near(line.right(), 353) && near(line.y, 12) && near(line.bottom(), 204));
+    data.set({0, 5, 10});  // (a new transaction: the chart follows)
+    rule.waitForIdle();
+    testing::RecordingCanvas after;
+    rule.host().draw(after);
+    CHECK(std::find(after.texts.begin(), after.texts.end(), "10") != after.texts.end() &&
+          std::find(after.texts.begin(), after.texts.end(), "15") == after.texts.end());  // (y 0..10 now, every 2)
+}

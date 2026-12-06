@@ -534,6 +534,16 @@ void graphics::Canvas::drawPath(const Path& path, const Paint& paint) {
     scope().drawPath(path, brushOf(paint), paint.alpha(), styleOf(paint), paint.colorFilter, paint.blendMode);
 }
 
+void graphics::Canvas::drawOutline(const Outline& outline, const Paint& paint) {
+    switch (outline.kind) {
+    case Outline::Kind::Rectangle: return drawRect(outline.roundRect.rect, paint);
+    case Outline::Kind::Rounded: return drawPath(outline.asPath(), paint);
+    case Outline::Kind::Generic: return drawPath(outline.path, paint);
+    }
+}
+
+void TextPainter::paint(graphics::Canvas& canvas, const TextLayoutResult& textLayoutResult) { canvas.scope().drawText(textLayoutResult); }
+
 void graphics::Canvas::drawImage(const ImageBitmap& image, Offset topLeftOffset, const Paint& paint) {
     if (image.empty()) return;
     drawImage(image, {0, 0, float(image.width()), float(image.height())},
