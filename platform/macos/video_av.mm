@@ -930,10 +930,57 @@ private:
 
 } // namespace
 
+namespace {
+
+// loadVideoThumbnail's frame: an AVAssetImageGenerator of its own with no time tolerance (the frame
+// containing the time), its track's transform applied, its picture as RGBA; a time past the end, the
+// last frame's (its duration loaded first). `done` from AVFoundation's queues.
+void grabFrame(const std::string& uri, int64_t positionMs, int maxSize, const std::map<std::string, std::string>& headers,
+               std::function<void(std::optional<detail::VideoFrame>)> done) {
+    std::string source = platform::proxiedUri(uri, headers);
+    NSURL* url = source.find("://") != std::string::npos ? [NSURL URLWithString:@(source.c_str())] : [NSURL fileURLWithPath:@(source.c_str())];
+    if (!url || (url.isFileURL && ![[NSFileManager defaultManager] fileExistsAtPath:url.path])) return done(std::nullopt);
+    AVURLAsset* asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    auto shared = std::make_shared<std::function<void(std::optional<detail::VideoFrame>)>>(std::move(done));
+    [asset loadValuesAsynchronouslyForKeys:@[ @"duration", @"tracks" ]
+                         completionHandler:^{
+                           NSError* error = nil;
+                           if ([asset statusOfValueForKey:@"duration" error:&error] != AVKeyValueStatusLoaded) return (*shared)(std::nullopt);
+                           CMTime at = CMTimeMake(positionMs, 1000);
+                           CMTime duration = asset.duration;
+                           if (CMTIME_IS_NUMERIC(duration) && CMTimeCompare(at, duration) >= 0)
+                               at = CMTimeSubtract(duration, CMTimeMake(1, 1000));
+                           AVAssetImageGenerator* generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+                           generator.requestedTimeToleranceBefore = kCMTimeZero;
+                           generator.requestedTimeToleranceAfter = kCMTimeZero;
+                           generator.appliesPreferredTrackTransform = YES;
+                           generator.maximumSize = CGSizeMake(maxSize, maxSize);
+                           [generator generateCGImagesAsynchronouslyForTimes:@[ [NSValue valueWithCMTime:at] ]
+                                                           completionHandler:^(CMTime, CGImageRef image, CMTime, AVAssetImageGeneratorResult result, NSError*) {
+                                                             if (result != AVAssetImageGeneratorSucceeded || !image) return (*shared)(std::nullopt);
+                                                             int w = int(CGImageGetWidth(image)), h = int(CGImageGetHeight(image));
+                                                             detail::VideoFrame f{std::vector<uint8_t>(size_t(w) * size_t(h) * 4), w, h};
+                                                             CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                                                             CGContextRef context = CGBitmapContextCreate(f.rgba.data(), size_t(w), size_t(h), 8, size_t(w) * 4, space,
+                                                                                                          kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
+                                                             CGColorSpaceRelease(space);
+                                                             if (!context) return (*shared)(std::nullopt);
+                                                             CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+                                                             CGContextRelease(context);
+                                                             for (size_t i = 3; i < f.rgba.size(); i += 4) f.rgba[i] = 255;
+                                                             (*shared)(std::move(f));
+                                                             (void)generator;  // (kept until it is done)
+                                                           }];
+                         }];
+}
+
+} // namespace
+
 void init() {
     platform::setProxyFetch(fetchWithUrlSession);
     detail::setPlaybackEngineFactory(
         [](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> { return std::make_unique<AvEngine>(options.audioOnly); });
+    detail::setVideoFrameGrabber(grabFrame);
 }
 
 } // namespace kompoz::video_av

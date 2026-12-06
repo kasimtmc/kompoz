@@ -65,6 +65,12 @@
   picture is drawn again over the next frames until it settles (the browser can hand over a frame not decoded yet:
   the first one was sometimes black). With every platform's player a session of its own now, the older engine
   interface (`detail::VideoEngine`) is gone: a platform gives a `detail::PlaybackEngine`.
+- **Video player: thumbnails** (stage 6, Nucleus's `loadVideoThumbnail`): the frame containing a time, fitted to
+  a bound (`DEFAULT_THUMBNAIL_SIZE` 320) with its aspect kept, decoded apart from any player: a GStreamer pipeline of its
+  own on Linux, a Media Foundation source reader on Windows, `AVAssetImageGenerator` on macOS,
+  `MediaMetadataRetriever` on Android, a `<video>` of its own on the web; a stored download read from the device.
+  Tested frame by frame on tests/data/frames.mp4 (each frame a gray of its own) from a file and over HTTP on Linux,
+  Windows, macOS and the web. The showcase shows four of the item playing.
 - **Video player: offline downloads** (stage 6, Nucleus's `MediaDownloads`): `MediaDownloads.download(uri, headers)`
   stores a file, or an HLS stream with everything its playlists name (rewritten to local names), and a player opening
   that URI plays the stored copy until `MediaDownloads.remove(uri)`; `MediaDownloads.downloads` (a `StateFlow` of

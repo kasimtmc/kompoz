@@ -4,6 +4,7 @@
 #include <kompoz/display_list.hpp>
 #include <kompoz/draw.hpp>
 #include <kompoz/lifecycle.hpp>
+#include <kompoz/media_downloads.hpp>
 #include <kompoz/material.hpp>
 #include <kompoz/strings.hpp>
 #include <kompoz/window.hpp>
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -37,6 +39,74 @@ std::function<std::vector<uint8_t>(const std::string&)>& fileReader() {
     return read;
 }
 void setFileReader(std::function<std::vector<uint8_t>(const std::string& path)> read) { fileReader() = std::move(read); }
+
+// ---- Thumbnails ----
+
+namespace {
+std::mutex& grabberMutex() {
+    static std::mutex m;
+    return m;
+}
+VideoFrameGrabber& grabber() {
+    static VideoFrameGrabber g;
+    return g;
+}
+
+// co_await: the platform's grabber asked, the coroutine resumed on the UI thread with its frame.
+struct FrameAwaiter {
+    VideoFrameGrabber grab;
+    std::string uri;
+    int64_t positionMs;
+    int maxSize;
+    std::map<std::string, std::string> headers;
+    std::shared_ptr<std::optional<VideoFrame>> result = std::make_shared<std::optional<VideoFrame>>();
+    bool await_ready() const noexcept { return false; }
+    template <class P>
+    void await_suspend(std::coroutine_handle<P> h) {
+        std::weak_ptr<JobState> job = h.promise().job->weak_from_this();
+        grab(uri, positionMs, maxSize, headers, [result = result, job, h](std::optional<VideoFrame> frame) {
+            *result = std::move(frame);
+            runOnUiThread([job, h] {
+                if (auto j = job.lock()) j->dispatcher->resumeNow(j, h);  // (not if cancelled meanwhile)
+            });
+        });
+    }
+    std::optional<VideoFrame> await_resume() { return std::move(*result); }
+};
+
+// `frame` scaled down to width × height, each pixel the mean of the source's it covers.
+std::vector<uint8_t> scaledDown(const VideoFrame& frame, int width, int height) {
+    std::vector<uint8_t> out(size_t(width) * size_t(height) * 4);
+    for (int y = 0; y < height; ++y) {
+        int y0 = y * frame.height / height, y1 = std::max(y0 + 1, (y + 1) * frame.height / height);
+        for (int x = 0; x < width; ++x) {
+            int x0 = x * frame.width / width, x1 = std::max(x0 + 1, (x + 1) * frame.width / width);
+            uint32_t sum[4] = {0, 0, 0, 0};
+            for (int sy = y0; sy < y1; ++sy)
+                for (int sx = x0; sx < x1; ++sx)
+                    for (int c = 0; c < 4; ++c) sum[c] += frame.rgba[(size_t(sy) * size_t(frame.width) + size_t(sx)) * 4 + size_t(c)];
+            uint32_t n = uint32_t((y1 - y0) * (x1 - x0));
+            for (int c = 0; c < 4; ++c) out[(size_t(y) * size_t(width) + size_t(x)) * 4 + size_t(c)] = uint8_t((sum[c] + n / 2) / n);
+        }
+    }
+    return out;
+}
+} // namespace
+
+void setVideoFrameGrabber(VideoFrameGrabber g) {
+    std::lock_guard lock(grabberMutex());
+    grabber() = std::move(g);
+}
+
+VideoFrameGrabber videoFrameGrabber() {
+    std::lock_guard lock(grabberMutex());
+    return grabber();
+}
+
+std::pair<int, int> fitThumbnail(int width, int height, int maxSize) {
+    double scale = std::min(1.0, double(maxSize) / double(std::max(width, height)));
+    return {std::max(1, int(std::lround(width * scale))), std::max(1, int(std::lround(height * scale)))};
+}
 
 // ---- Time ----
 
@@ -843,5 +913,22 @@ void VideoPlayerSurface(const VideoPlayerState& playerState, const Modifier& mod
 }
 
 } // namespace detail
+
+TaskOf<std::optional<ImageBitmap>> loadVideoThumbnail(std::string uri, int64_t positionMs, int maxSize, std::map<std::string, std::string> headers) {
+    detail::VideoFrameGrabber grab;
+    {
+        std::lock_guard lock(detail::grabberMutex());
+        grab = detail::grabber();
+    }
+    if (!grab || maxSize <= 0) co_return std::nullopt;
+    // (a stored download: its copy, no headers, as a player opens it)
+    if (std::optional<std::string> stored = detail::storedMediaUri(uri)) uri = *stored, headers.clear();
+    std::optional<detail::VideoFrame> frame =
+        co_await detail::FrameAwaiter{std::move(grab), std::move(uri), std::max<int64_t>(0, positionMs), maxSize, std::move(headers)};
+    if (!frame || frame->width <= 0 || frame->height <= 0 || frame->rgba.size() < size_t(frame->width) * size_t(frame->height) * 4) co_return std::nullopt;
+    auto [w, h] = detail::fitThumbnail(frame->width, frame->height, maxSize);
+    if (w == frame->width && h == frame->height) co_return ImageBitmap::fromPixels(w, h, std::move(frame->rgba));
+    co_return ImageBitmap::fromPixels(w, h, detail::scaledDown(*frame, w, h));
+}
 
 } // namespace kompoz

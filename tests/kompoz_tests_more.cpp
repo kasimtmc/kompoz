@@ -18407,6 +18407,60 @@ TEST(media_downloads_store_files_and_hls_streams_for_offline_playback) {
     detail::publishMediaDownloads({});
 }
 
+TEST(video_thumbnails_come_from_the_platform_fitted_to_their_bound) {
+    CHECK((detail::fitThumbnail(1920, 1080, 320) == std::pair<int, int>{320, 180}) && (detail::fitThumbnail(80, 60, 320) == std::pair<int, int>{80, 60}) &&
+          (detail::fitThumbnail(1000, 1, 10) == std::pair<int, int>{10, 1}) && (detail::fitThumbnail(60, 80, 40) == std::pair<int, int>{30, 40}));
+    // The platform's grabber (here a thread of the test's: an 80 × 60 frame, its left half black and its
+    // right half white, or none for "bad"), what it was asked.
+    std::vector<std::string> asked;
+    std::mutex mutex;
+    detail::setVideoFrameGrabber([&](const std::string& uri, int64_t positionMs, int maxSize, const std::map<std::string, std::string>& headers,
+                                     std::function<void(std::optional<detail::VideoFrame>)> done) {
+        {
+            std::lock_guard lock(mutex);
+            asked.push_back(uri + " " + std::to_string(positionMs) + " " + std::to_string(maxSize) + (headers.empty() ? "" : " " + headers.begin()->second));
+        }
+        std::thread([uri, done = std::move(done)] {
+            if (uri == "bad") return done(std::nullopt);
+            detail::VideoFrame f{std::vector<uint8_t>(80 * 60 * 4, 255), 80, 60};
+            for (int y = 0; y < 60; ++y)
+                for (int x = 0; x < 40; ++x)
+                    for (int c = 0; c < 3; ++c) f.rgba[(size_t(y) * 80 + size_t(x)) * 4 + size_t(c)] = 0;
+            done(std::move(f));
+        }).detach();
+    });
+    std::optional<CoroutineScope> scope;
+    KompozTestRule rule([&] { scope = rememberCoroutineScope(); });
+    auto load = [&](auto make) {
+        std::optional<std::optional<ImageBitmap>> got;
+        scope->launch([&got, make]() -> Task { got = co_await make(); });
+        for (int i = 0; i < 200 && !got; ++i) {
+            rule.waitForIdle();
+            if (!got) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return got.value_or(std::nullopt);
+    };
+    // Fitted to the bound with its shape, each pixel the mean of those it covers (the middle column
+    // of 20: half black, half white), not scaled up past the frame's own size.
+    std::optional<ImageBitmap> small = load([] { return loadVideoThumbnail("https://h/v.mp4", 2500, 20, {{"Authorization", "Bearer k"}}); });
+    CHECK(small && small->width() == 20 && small->height() == 15);
+    if (small) {
+        const uint8_t* px = small->pixels();
+        auto at = [&](int x, int y) { return int(px[(size_t(y) * 20 + size_t(x)) * 4]); };
+        CHECK(at(0, 7) == 0 && at(19, 7) == 255 && at(9, 0) == 0 && at(10, 14) == 255);
+    }
+    std::optional<ImageBitmap> whole = load([] { return loadVideoThumbnail(kompoz::arg::uri = "f.mp4", kompoz::arg::positionMs = -5); });
+    CHECK(whole && whole->width() == 80 && whole->height() == 60);
+    CHECK(!load([] { return loadVideoThumbnail("bad", 0); }));
+    {
+        std::lock_guard lock(mutex);
+        CHECK((asked == std::vector<std::string>{"https://h/v.mp4 2500 20 Bearer k", "f.mp4 0 320", "bad 0 320"}));
+    }
+    // No grabber here: none.
+    detail::setVideoFrameGrabber({});
+    CHECK(!load([] { return loadVideoThumbnail("https://h/v.mp4", 0); }));
+}
+
 TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_cues_and_overlay) {
     std::vector<std::string> log;
     std::vector<FakeSession*> sessions;

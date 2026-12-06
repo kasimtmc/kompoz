@@ -18,6 +18,7 @@
 #include <jni.h>
 
 #include <mutex>
+#include <thread>
 
 namespace kompoz::android_video {
 
@@ -45,6 +46,8 @@ jclass gClass = nullptr;  // KompozVideoPlayer (none: the app isn't built with M
 jmethodID gNew, gPlay, gPause, gSeek, gSeekMode, gSetVolume, gSetRate, gPitch, gSkipSilence, gLooping, gQueueNext, gClearNext, gSelect, gClearSelection,
     gPosition, gSeekable, gDisplayed, gStats, gSetOutputSize, gClearCache, gRelease;
 jmethodID gPipSupported, gEnterPip, gPipAuto;
+jclass gThumbnail = nullptr;  // KompozVideoThumbnail (loadVideoThumbnail: MediaMetadataRetriever)
+jmethodID gThumbnailGrab;
 jclass gDownloads = nullptr;  // KompozMediaDownloads (MediaDownloads: Media3's DownloadManager)
 jmethodID gDownloadsStart, gDownloadsDownload, gDownloadsRemove;
 
@@ -269,6 +272,47 @@ void init(void* envPointer, void* activity) {
                                          e->CallVoidMethod(gActivity, gPipAuto, jboolean(enabled), jfloat(aspectRatio));
                                          failed(e);
                                      }});
+    // loadVideoThumbnail: MediaMetadataRetriever (platform/android/java), on a thread of its own.
+    if (!gThumbnail) {
+        jclass local = e->FindClass("dev/kompoz/KompozVideoThumbnail");
+        if (local && !e->ExceptionCheck()) {
+            gThumbnail = static_cast<jclass>(e->NewGlobalRef(local));
+            gThumbnailGrab = e->GetStaticMethodID(gThumbnail, "grab", "(Landroid/content/Context;Ljava/lang/String;[Ljava/lang/String;JI)[B");
+            e->DeleteLocalRef(local);
+        }
+        if (failed(e) && gThumbnail) {
+            e->DeleteGlobalRef(gThumbnail);
+            gThumbnail = nullptr;
+        }
+        e->ExceptionClear();
+    }
+    if (gThumbnail)
+        detail::setVideoFrameGrabber([](const std::string& uri, int64_t positionMs, int maxSize, const std::map<std::string, std::string>& headers,
+                                        std::function<void(std::optional<detail::VideoFrame>)> done) {
+            std::thread([uri, positionMs, maxSize, headers, done = std::move(done)] {
+                std::optional<detail::VideoFrame> frame;
+                if (JNIEnv* e = env()) {
+                    jstring juri = e->NewStringUTF(uri.c_str());
+                    jobjectArray pairs = pairsOf(e, headers);
+                    auto bytes = static_cast<jbyteArray>(e->CallStaticObjectMethod(gThumbnail, gThumbnailGrab, gActivity, juri, pairs, jlong(positionMs), jint(maxSize)));
+                    if (!failed(e) && bytes) {
+                        jsize n = e->GetArrayLength(bytes);
+                        std::vector<uint8_t> all(static_cast<size_t>(n));
+                        if (n > 0) e->GetByteArrayRegion(bytes, 0, n, reinterpret_cast<jbyte*>(all.data()));
+                        if (n >= 8) {
+                            int w = (all[0] << 24) | (all[1] << 16) | (all[2] << 8) | all[3], h = (all[4] << 24) | (all[5] << 16) | (all[6] << 8) | all[7];
+                            if (w > 0 && h > 0 && size_t(n) == 8 + size_t(w) * size_t(h) * 4)
+                                frame = detail::VideoFrame{std::vector<uint8_t>(all.begin() + 8, all.end()), w, h};
+                        }
+                    }
+                    if (bytes) e->DeleteLocalRef(bytes);
+                    e->DeleteLocalRef(juri);
+                    e->DeleteLocalRef(pairs);
+                    android_ime::threadDone();
+                }
+                done(std::move(frame));
+            }).detach();
+        });
     // The player: where the app is built with Media3 (platform/android/java-media3).
     if (!gClass) {
         jclass local = e->FindClass("dev/kompoz/KompozVideoPlayer");

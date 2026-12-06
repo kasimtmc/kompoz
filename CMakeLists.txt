@@ -585,7 +585,8 @@ if(KOMPOZ_BUILD_APP)
         # HLS and DASH streams beside it)
         target_link_options(kompoz_platform_tests PRIVATE -sASYNCIFY -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 --emrun
                             "--preload-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/red.mp4@/red.mp4")
-        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/red.mp4 ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/hls ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/dash
+        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/red.mp4 ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/frames.mp4 ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/hls
+                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/dash
              DESTINATION ${CMAKE_BINARY_DIR})
     endif()
 

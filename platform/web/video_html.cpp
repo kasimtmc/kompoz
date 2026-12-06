@@ -484,6 +484,81 @@ EM_JS(void, md_install, (), {
 });
 EM_JS_DEPS(md_install, "$stringToNewUTF8");
 
+// loadVideoThumbnail on the web (as Nucleus's): a <video> of its own (never in the page), muted,
+// loaded, sought to the time (the frame containing it, past the end the last one), drawn into a canvas
+// fitted to the bound and read back; a stored download from its object URL, a file with request
+// headers fetched first. Not HLS or DASH (their modules play them into the element: none). Its RGBA
+// goes to _kompoz_video_thumbnail(id, w, h, pixels), or zeros where the media can't be read.
+EM_JS(void, vt_grab, (int id, const char* url, double seconds, int maxSize, const char* headers), {
+    const source = UTF8ToString(url), lines = UTF8ToString(headers);
+    const path = source.split('#')[0].split('?')[0].toLowerCase();
+    const give = (w, h, data) => {
+        if (!data) return _kompoz_video_thumbnail(id, 0, 0, 0);
+        const p = _malloc(data.length);
+        HEAPU8.set(data, p);
+        _kompoz_video_thumbnail(id, w, h, p);
+        _free(p);
+    };
+    if (path.endsWith('.m3u8') || path.endsWith('.mpd')) return give(0, 0, null);
+    const v = document.createElement('video');
+    v.muted = true;
+    v.preload = 'auto';
+    v.crossOrigin = 'anonymous';
+    let urls = [], finished = false;
+    const finish = (w, h, data) => {
+        if (finished) return;
+        finished = true;
+        v.removeAttribute('src');
+        v.load();
+        urls.forEach(u => URL.revokeObjectURL(u));
+        give(w, h, data);
+    };
+    v.addEventListener('error', () => finish(0, 0, null));
+    // (drawn once the sought frame is presented: at 'seeked' the element may still show the one before)
+    const draw = () => {
+        const vw = v.videoWidth, vh = v.videoHeight;
+        if (!vw || !vh) return finish(0, 0, null);
+        const k = Math.min(1, maxSize / Math.max(vw, vh));
+        const w = Math.max(1, Math.round(vw * k)), h = Math.max(1, Math.round(vh * k));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const g = c.getContext('2d');
+        g.drawImage(v, 0, 0, w, h);
+        try { finish(w, h, g.getImageData(0, 0, w, h).data); } catch (e) { finish(0, 0, null); }
+    };
+    v.addEventListener('loadeddata', () => {
+        v.addEventListener('seeked', () => {
+            if (!v.requestVideoFrameCallback) return draw();
+            v.requestVideoFrameCallback(() => draw());
+            setTimeout(draw, 1000);  // (a page not shown presents no frames)
+        }, {once: true});
+        const end = isFinite(v.duration) && v.duration > 0 ? v.duration - 0.001 : seconds;
+        v.currentTime = Math.max(0, Math.min(seconds, end));
+    }, {once: true});
+    const play = src => { v.src = src; };
+    const fetched = () => {
+        if (!lines) return play(source);
+        const h = {};
+        lines.split('\n').forEach(l => { const i = l.indexOf('\t'); if (i > 0) h[l.substring(0, i)] = l.substring(i + 1); });
+        fetch(source, {headers: h}).then(r => {
+            if (!r.ok) throw new Error(String(r.status));
+            return r.blob();
+        }).then(b => { const u = URL.createObjectURL(b); urls.push(u); play(u); }, () => finish(0, 0, null));
+    };
+    const d = Module.kompozDownloads;
+    if (d && d.stored(source)) {
+        d.source(source).then(stored => {
+            if (!stored) return fetched();
+            urls = urls.concat(stored.urls);
+            play(stored.url);
+        });
+        return;
+    }
+    fetched();
+});
+EM_JS_DEPS(vt_grab, "$UTF8ToString,malloc,free");
+
 EM_JS(void, md_start, (), { Module.kompozDownloads.start(); });
 EM_JS(void, md_download, (const char* uri, const char* headers), { Module.kompozDownloads.download(UTF8ToString(uri), UTF8ToString(headers)); });
 EM_JS(void, md_remove, (const char* uri), { Module.kompozDownloads.remove(UTF8ToString(uri)); });
@@ -869,6 +944,12 @@ private:
     bool audioOnly_;
 };
 
+// loadVideoThumbnail's waiting callers, by their grab's number.
+std::map<int, std::function<void(std::optional<detail::VideoFrame>)>>& thumbnails() {
+    static std::map<int, std::function<void(std::optional<detail::VideoFrame>)>> waiting;
+    return waiting;
+}
+
 Session* session(int id) {
     auto it = sessions().find(id);
     return it == sessions().end() ? nullptr : it->second;
@@ -880,6 +961,19 @@ void init() {
     vp_install();
     detail::setPlaybackEngineFactory(
         [](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> { return std::make_unique<Engine>(options.audioOnly); });
+    // loadVideoThumbnail: a <video> of its own each (the page's thread: told back through
+    // kompoz_video_thumbnail).
+    detail::setVideoFrameGrabber([](const std::string& uri, int64_t positionMs, int maxSize, const std::map<std::string, std::string>& headers,
+                                    std::function<void(std::optional<detail::VideoFrame>)> done) {
+        static int next = 0;
+        int id = ++next;
+        thumbnails()[id] = std::move(done);
+        std::string lines;
+        bool http = uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0;
+        if (http)
+            for (const auto& [name, value] : headers) lines += name + "\t" + value + "\n";
+        vt_grab(id, uri.c_str(), double(positionMs) / 1000, maxSize, lines.c_str());
+    });
     // MediaDownloads: the page's downloader (Cache Storage), the sessions playing what it stored.
     md_install();
     detail::setMediaDownloader({[] { md_start(); },
@@ -914,6 +1008,16 @@ EMSCRIPTEN_KEEPALIVE void kompoz_video_metadata(int id, const char* scheme, cons
 }
 EMSCRIPTEN_KEEPALIVE void kompoz_video_error(int id, int kind, const char* message) {
     if (auto* s = session(id)) s->error(kind, message);
+}
+// A thumbnail's frame (vt_grab's), or none (zeros).
+EMSCRIPTEN_KEEPALIVE void kompoz_video_thumbnail(int id, int width, int height, const uint8_t* rgba) {
+    auto& waiting = kompoz::videohtml::thumbnails();
+    auto it = waiting.find(id);
+    if (it == waiting.end()) return;
+    auto done = std::move(it->second);
+    waiting.erase(it);
+    if (width <= 0 || height <= 0 || !rgba) return done(std::nullopt);
+    done(kompoz::detail::VideoFrame{std::vector<uint8_t>(rgba, rgba + size_t(width) * size_t(height) * 4), width, height});
 }
 // The page's downloads (md_install's lines): MediaDownloads.downloads.
 EMSCRIPTEN_KEEPALIVE void kompoz_media_downloads(const char* encoded) {

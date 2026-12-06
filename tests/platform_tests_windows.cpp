@@ -734,7 +734,11 @@ bool hasSoundOutput() {
     return has;
 }
 
+} // namespace
+// (the shared checks at file scope: they include standard headers; they use this file's CHECK)
 #include "test_offline_downloads.hpp"
+#include "test_video_thumbnails.hpp"
+namespace {
 
 // The media player's engine on Media Foundation's Media Engine: a little H.264 and AAC movie
 // (tests/data/red.mp4: red, 64x48, 24 fps, two seconds, stereo at 44.1 kHz) opened (what is known
@@ -916,6 +920,7 @@ void videoIsPlayedByMediaFoundation() {
         CHECK(server.header("x-kompoz") == "1");
     }
     downloadsArePlayedOffline(*engine, fs::temp_directory_path() / "kompoz-downloads-test");  // (WinINet downloading)
+    thumbnailsAreTheFramesAtTheirTimes(pollUntil);
     // Tracks: two sound tracks, the engine's default playing, the other chosen, then the default again.
     auto tracksHeard = std::make_shared<SessionHeard>();
     session = engine->open(KOMPOZ_TEST_DATA "tracks.mp4", tracksHeard, {});

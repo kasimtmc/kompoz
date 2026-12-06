@@ -952,6 +952,7 @@ void headersGoThroughTheProxy() {
 // isn't media, and one that isn't there, said so.
 #ifdef KOMPOZ_CURL
 #include "test_offline_downloads.hpp"
+#include "test_video_thumbnails.hpp"
 #endif
 namespace kompoz::platform {
 void useGstVideoEngine();
@@ -1079,6 +1080,7 @@ void videoIsPlayedByGStreamer() {
     }
 #ifdef KOMPOZ_CURL
     downloadsArePlayedOffline(*engine, dir / "downloads");  // (libcurl downloading)
+    thumbnailsAreTheFramesAtTheirTimes(pollUntil);  // (request headers through the proxy: libcurl's)
 #endif
     // Tracks: two sound tracks (en, tr) and subtitles (tr), the subtitles off until chosen, their
     // text told as the position reaches it.

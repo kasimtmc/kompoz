@@ -29,9 +29,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -367,6 +369,33 @@ struct VideoPlayerSurfaceImpl {
 // dialog over the app on the phones) and Escape leaves it.
 inline constexpr Composable<detail::VideoPlayerSurfaceImpl> VideoPlayerSurface;
 
+// ---- Thumbnails ----
+
+// The default bound of loadVideoThumbnail's longer side, in pixels (Nucleus's DEFAULT_THUMBNAIL_SIZE).
+inline constexpr int DEFAULT_THUMBNAIL_SIZE = 320;
+
+// The frame of `uri` containing `positionMs` (the one a paused player would show there), scaled to
+// fit maxSize × maxSize with its aspect ratio kept (never up), decoded apart from any player (a seek
+// bar's previews, chapters' pictures); `headers` go with its HTTP requests, a stored download is read
+// from the device (Nucleus's loadVideoThumbnail). Null when the media can't be read. Linux: a
+// GStreamer pipeline of its own; Windows: a Media Foundation source reader; macOS:
+// AVAssetImageGenerator with no time tolerance; Android: MediaMetadataRetriever; the web: a <video>
+// of its own drawn into a canvas (files the element plays, not HLS or DASH; another site's needs
+// CORS).
+//   val picture = loadVideoThumbnail(uri, positionMs = 30_000, maxSize = 160)
+TaskOf<std::optional<ImageBitmap>> loadVideoThumbnail(std::string uri, int64_t positionMs, int maxSize = DEFAULT_THUMBNAIL_SIZE,
+                                                      std::map<std::string, std::string> headers = {});
+template <class... A>
+    requires(detail::anyNamedArgument<A...>)
+TaskOf<std::optional<ImageBitmap>> loadVideoThumbnail(A&&... args) {
+    namespace n = detail::names;
+    using P = detail::Params<n::Uri, n::PositionMs, n::MaxSize, n::Headers>;
+    static_assert(P::template check<A...>());
+    return loadVideoThumbnail(std::string(P::template arg<n::Uri>(args...)), int64_t(P::template arg<n::PositionMs>(args...)),
+                              int(P::template get<n::MaxSize>(DEFAULT_THUMBNAIL_SIZE, args...)),
+                              P::template get<n::Headers>(std::map<std::string, std::string>{}, args...));
+}
+
 // ---- The platforms' players ----
 
 namespace detail {
@@ -388,6 +417,21 @@ void setHttpGet(std::function<std::vector<uint8_t>(const std::string& url)> get)
 // The platform's file reader (set with it): a path as it is, else the app's assets (next to the
 // program, Android's APK); empty if none has it. Subtitles' files are read with it.
 void setFileReader(std::function<std::vector<uint8_t>(const std::string& path)> read);
+// The platform's frame grabber for loadVideoThumbnail (set by the platform layer as it starts; a
+// test's own): the frame of `uri` (as a player opens it: a stored download's copy, headers through
+// the proxy where the platform needs it) containing `positionMs`, as straight RGBA no bigger than
+// maxSize × maxSize where the platform scales it (bigger is scaled by the caller), given to `done`
+// from any thread, or none.
+struct VideoFrame {
+    std::vector<uint8_t> rgba;
+    int width = 0, height = 0;
+};
+using VideoFrameGrabber = std::function<void(const std::string& uri, int64_t positionMs, int maxSize, const std::map<std::string, std::string>& headers,
+                                             std::function<void(std::optional<VideoFrame>)> done)>;
+void setVideoFrameGrabber(VideoFrameGrabber grabber);
+VideoFrameGrabber videoFrameGrabber();  // (the one set: the platform tests')
+// width × height fitted to maxSize × maxSize, never up, at least 1 × 1 (Nucleus's fitThumbnail).
+std::pair<int, int> fitThumbnail(int width, int height, int maxSize);
 // "01:05", "1:02:03" (ComposeMediaPlayer's formatTime), and back to ms (toTimeMs).
 std::string formatTime(double seconds);
 int64_t toTimeMs(const std::string& text);

@@ -796,11 +796,111 @@ private:
     bool audioOnly_;
 };
 
+// loadVideoThumbnail's frame: a source reader of its own over the media (its headers through the
+// proxy), its first video stream only, converted to RGB32 by Media Foundation's video processing; set
+// at the key frame before the time, read until the frame after it: the last one starting at or
+// before the time is the frame containing it (a time past the end: the last frame). Its pixels'
+// aspect, where not square, made square.
+std::optional<detail::VideoFrame> grabFrame(const std::string& uri, int64_t positionMs, const std::map<std::string, std::string>& headers) {
+    ComPtr<IMFAttributes> attributes;
+    if (FAILED(MFCreateAttributes(&attributes, 1))) return std::nullopt;
+    attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+    std::string source = platform::proxiedUri(uri, headers);
+    if (source.find("://") == std::string::npos && GetFileAttributesW(wide(source).c_str()) == INVALID_FILE_ATTRIBUTES) return std::nullopt;
+    ComPtr<IMFSourceReader> reader;
+    if (FAILED(MFCreateSourceReaderFromURL(urlOf(source).c_str(), attributes.Get(), &reader))) return std::nullopt;
+    const DWORD video = DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+    reader->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+    if (FAILED(reader->SetStreamSelection(video, TRUE))) return std::nullopt;
+    ComPtr<IMFMediaType> rgb;
+    MFCreateMediaType(&rgb);
+    rgb->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    rgb->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+    if (FAILED(reader->SetCurrentMediaType(video, nullptr, rgb.Get()))) return std::nullopt;
+    ComPtr<IMFMediaType> type;
+    if (FAILED(reader->GetCurrentMediaType(video, &type))) return std::nullopt;
+    UINT32 width = 0, height = 0;
+    MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height);
+    if (width == 0 || height == 0) return std::nullopt;
+    LONG stride = LONG(MFGetAttributeUINT32(type.Get(), MF_MT_DEFAULT_STRIDE, width * 4));
+    // (the picture within the decoder's padded frame)
+    UINT32 left = 0, top = 0, shownW = width, shownH = height;
+    MFVideoArea area{};
+    if (SUCCEEDED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, reinterpret_cast<UINT8*>(&area), sizeof area, nullptr)) && area.Area.cx > 0 && area.Area.cy > 0) {
+        left = UINT32(std::max<LONG>(0, area.OffsetX.value)), top = UINT32(std::max<LONG>(0, area.OffsetY.value));
+        shownW = std::min<UINT32>(UINT32(area.Area.cx), width - left), shownH = std::min<UINT32>(UINT32(area.Area.cy), height - top);
+    }
+    UINT32 parX = 1, parY = 1;
+    MFGetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, &parX, &parY);
+    LONGLONG target = LONGLONG(positionMs) * 10000;
+    PROPVARIANT duration;
+    PropVariantInit(&duration);
+    if (SUCCEEDED(reader->GetPresentationAttribute(DWORD(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &duration)) && duration.vt == VT_UI8 &&
+        duration.uhVal.QuadPart > 0)
+        target = std::min<LONGLONG>(target, LONGLONG(duration.uhVal.QuadPart) - 10000);
+    PropVariantClear(&duration);
+    target = std::max<LONGLONG>(0, target);
+    PROPVARIANT at;
+    PropVariantInit(&at);
+    at.vt = VT_I8;
+    at.hVal.QuadPart = target;
+    reader->SetCurrentPosition(GUID_NULL, at);
+    ComPtr<IMFSample> chosen;
+    for (int read = 0; read < 100000; ++read) {
+        DWORD flags = 0;
+        LONGLONG time = 0;
+        ComPtr<IMFSample> sample;
+        if (FAILED(reader->ReadSample(video, 0, nullptr, &flags, &time, &sample))) break;
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        if (!sample) continue;
+        if (time > target && chosen) break;
+        chosen = sample;
+        if (time > target) break;  // (the first after the seek already past it: that one)
+    }
+    if (!chosen) return std::nullopt;
+    ComPtr<IMFMediaBuffer> buffer;
+    if (FAILED(chosen->ConvertToContiguousBuffer(&buffer))) return std::nullopt;
+    BYTE* data = nullptr;
+    DWORD length = 0;
+    if (FAILED(buffer->Lock(&data, nullptr, &length))) return std::nullopt;
+    LONG pitch = stride < 0 ? -stride : stride;
+    if (DWORD(pitch) * height > length) {
+        buffer->Unlock();
+        return std::nullopt;
+    }
+    // (RGB32's BGRX rows, bottom up where the stride is negative)
+    int outW = parX > 0 && parY > 0 && parX != parY ? std::max(1, int(std::lround(double(shownW) * parX / parY))) : int(shownW);
+    detail::VideoFrame f{std::vector<uint8_t>(size_t(outW) * shownH * 4), outW, int(shownH)};
+    for (UINT32 y = 0; y < shownH; ++y) {
+        UINT32 row = stride < 0 ? height - 1 - (top + y) : top + y;
+        const BYTE* in = data + size_t(row) * size_t(pitch);
+        uint8_t* out = f.rgba.data() + size_t(y) * size_t(outW) * 4;
+        for (int x = 0; x < outW; ++x) {
+            const BYTE* p = in + size_t(left + UINT32(int64_t(x) * shownW / outW)) * 4;
+            out[x * 4] = p[2], out[x * 4 + 1] = p[1], out[x * 4 + 2] = p[0], out[x * 4 + 3] = 255;
+        }
+    }
+    buffer->Unlock();
+    return f;
+}
+
 } // namespace
 
 void init() {
     detail::setPlaybackEngineFactory([](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> {
         return std::make_unique<MfEngine>(options.audioOnly);
+    });
+    // loadVideoThumbnail's frames, each on a thread of its own (COM and Media Foundation started there).
+    detail::setVideoFrameGrabber([](const std::string& uri, int64_t positionMs, int, const std::map<std::string, std::string>& headers,
+                                    std::function<void(std::optional<detail::VideoFrame>)> done) {
+        std::thread([uri, positionMs, headers, done = std::move(done)] {
+            HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            bool mf = SUCCEEDED(MFStartup(MF_VERSION));
+            std::optional<detail::VideoFrame> frame = mf ? grabFrame(uri, positionMs, headers) : std::nullopt;
+            if (mf) MFShutdown();
+            if (SUCCEEDED(com)) CoUninitialize();
+            done(std::move(frame));
+        }).detach();
     });
 }
 

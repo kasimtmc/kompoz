@@ -67,6 +67,12 @@
   vermediyse ağın). Duraklatılmış bir resim oturana dek sonraki karelerde yeniden çizilir (tarayıcı henüz
   çözülmemiş bir kare verebilir: ilki bazen siyahtı). Artık her platformun oynatıcısı kendi oturumu olduğundan eski
   motor arayüzü (`detail::VideoEngine`) kaldırıldı: bir platform bir `detail::PlaybackEngine` verir.
+- **Video oynatıcı: küçük resimler** (6. aşama, Nucleus'un `loadVideoThumbnail`'ı): bir anı içeren kare, en-boy
+  oranı korunarak bir sınıra (`DEFAULT_THUMBNAIL_SIZE` 320) sığdırılmış, herhangi bir oynatıcıdan ayrı çözülmüş:
+  Linux'ta kendi GStreamer hattı, Windows'ta bir Media Foundation kaynak okuyucusu, macOS'ta `AVAssetImageGenerator`,
+  Android'de `MediaMetadataRetriever`, web'de kendi `<video>`'su; kaydedilmiş bir indirme cihazdan okunur.
+  tests/data/frames.mp4 üzerinde (her karesi kendine ait bir gri) bir dosyadan ve HTTP üzerinden Linux, Windows,
+  macOS ve web'de kare kare denendi. Gösterim oynayan öğenin dört resmini gösterir.
 - **Video oynatıcı: çevrimdışı indirmeler** (6. aşama, Nucleus'un `MediaDownloads`'ı): `MediaDownloads.download(uri,
   headers)` bir dosyayı ya da çalma listelerinin andığı her şeyle (yerel adlara yeniden yazılmış) bir HLS akışını
   kaydeder; o URI'yi açan bir oynatıcı `MediaDownloads.remove(uri)`'ye dek kaydedilmiş kopyayı oynatır;

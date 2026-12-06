@@ -12,6 +12,7 @@
 #include "../common/system.hpp"
 
 #include <kompoz/media_playback.hpp>
+#include <kompoz/videoplayer.hpp>
 
 #include <gst/app/gstappsink.h>
 #include <gst/audio/audio.h>
@@ -927,18 +928,88 @@ private:
 
 } // namespace
 
-// The media player's engine: GStreamer, started with the first player (its plugins looked up then).
+namespace {
+
+// GStreamer started (once: its plugins looked up then).
+bool gstReady() {
+    static bool ready = [] {
+        GError* e = nullptr;
+        if (gst_init_check(nullptr, nullptr, &e)) return true;
+        platform::log(std::string("kompoz: video: GStreamer didn't start: ") + (e ? e->message : "?"));
+        if (e) g_error_free(e);
+        return false;
+    }();
+    return ready;
+}
+
+// loadVideoThumbnail's frame: a playbin3 of its own, its picture only, into an appsink as RGBA, paused,
+// sought accurately (the frame containing the time: the decoder drops those ending before it), its
+// preroll read; a time past the end, the last frame's.
+std::optional<detail::VideoFrame> grabFrame(const std::string& uri, int64_t positionMs, const std::map<std::string, std::string>& headers) {
+    std::string resolved = platform::proxiedUri(uri, headers);
+    if (!gst_uri_is_valid(resolved.c_str())) {  // (a path: a file:// URI)
+        gchar* made = gst_filename_to_uri(uri.c_str(), nullptr);
+        if (!made) return std::nullopt;
+        resolved = made;
+        g_free(made);
+    }
+    GstElement* playbin = gst_element_factory_make("playbin3", nullptr);
+    GstElement* sink = gst_element_factory_make("appsink", nullptr);
+    if (!playbin || !sink) {
+        if (playbin) gst_object_unref(playbin);
+        if (sink) gst_object_unref(sink);
+        return std::nullopt;
+    }
+    GstCaps* caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "RGBA", "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, nullptr);
+    gst_app_sink_set_caps(GST_APP_SINK(sink), caps);
+    gst_caps_unref(caps);
+    g_object_set(sink, "sync", FALSE, nullptr);
+    g_object_set(playbin, "uri", resolved.c_str(), "video-sink", sink, "flags", kFlagVideo, nullptr);
+    std::optional<detail::VideoFrame> out;
+    auto settled = [&] {
+        GstState state;
+        return gst_element_get_state(playbin, &state, nullptr, 15 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS;
+    };
+    if (gst_element_set_state(playbin, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE && settled()) {
+        gint64 at = positionMs * GST_MSECOND, duration = -1;
+        if (gst_element_query_duration(playbin, GST_FORMAT_TIME, &duration) && duration > 0) at = std::min(at, duration - GST_MSECOND);
+        if (gst_element_seek_simple(playbin, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), std::max<gint64>(0, at)) && settled()) {
+            if (GstSample* sample = gst_app_sink_try_pull_preroll(GST_APP_SINK(sink), 5 * GST_SECOND)) {
+                GstVideoInfo info;
+                GstVideoFrame frame;
+                GstCaps* got = gst_sample_get_caps(sample);
+                GstBuffer* buffer = gst_sample_get_buffer(sample);
+                if (got && buffer && gst_video_info_from_caps(&info, got) && gst_video_frame_map(&frame, &info, buffer, GST_MAP_READ)) {
+                    int w = GST_VIDEO_FRAME_WIDTH(&frame), h = GST_VIDEO_FRAME_HEIGHT(&frame), stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+                    const auto* pixels = static_cast<const uint8_t*>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
+                    detail::VideoFrame f{std::vector<uint8_t>(size_t(w) * size_t(h) * 4), w, h};
+                    for (int y = 0; y < h; ++y) std::memcpy(f.rgba.data() + size_t(y) * size_t(w) * 4, pixels + size_t(y) * size_t(stride), size_t(w) * 4);
+                    out = std::move(f);
+                    gst_video_frame_unmap(&frame);
+                }
+                gst_sample_unref(sample);
+            }
+        }
+    }
+    gst_element_set_state(playbin, GST_STATE_NULL);
+    gst_object_unref(playbin);
+    return out;
+}
+
+} // namespace
+
+// The media player's engine: GStreamer, started with the first player (its plugins looked up then);
+// loadVideoThumbnail's frames, each on a thread of its own.
 void useGstVideoEngine() {
     detail::setPlaybackEngineFactory([](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> {
-        static bool ready = [] {
-            GError* e = nullptr;
-            if (gst_init_check(nullptr, nullptr, &e)) return true;
-            platform::log(std::string("kompoz: video: GStreamer didn't start: ") + (e ? e->message : "?"));
-            if (e) g_error_free(e);
-            return false;
-        }();
-        if (!ready) return nullptr;
+        if (!gstReady()) return nullptr;
         return std::make_unique<GstEngine>(options.audioOnly);
+    });
+    detail::setVideoFrameGrabber([](const std::string& uri, int64_t positionMs, int, const std::map<std::string, std::string>& headers,
+                                    std::function<void(std::optional<detail::VideoFrame>)> done) {
+        std::thread([uri, positionMs, headers, done = std::move(done)] {
+            done(gstReady() ? grabFrame(uri, positionMs, headers) : std::nullopt);
+        }).detach();
     });
 }
 

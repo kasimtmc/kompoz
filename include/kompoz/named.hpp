@@ -1074,6 +1074,8 @@ struct AudioOnly {};
 struct FrequencyHz {};
 struct GainDb {};
 struct Language {};
+struct PositionMs {};
+struct MaxSize {};
 } // namespace detail::names
 inline namespace args {
 inline constexpr Param<detail::names::Modifier> modifier;
@@ -1873,6 +1875,8 @@ inline constexpr Param<detail::names::AudioOnly> audioOnly;
 inline constexpr Param<detail::names::FrequencyHz> frequencyHz;
 inline constexpr Param<detail::names::GainDb> gainDb;
 inline constexpr Param<detail::names::Language> language;
+inline constexpr Param<detail::names::PositionMs> positionMs;
+inline constexpr Param<detail::names::MaxSize> maxSize;
 } // namespace arg
 
 // KompozitionLocalProvider(LocalX provides x, content = content), with one to three values or a

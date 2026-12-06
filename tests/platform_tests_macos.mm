@@ -181,7 +181,11 @@ bool hasSoundOutput() {
     return AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) == noErr && device != kAudioObjectUnknown;
 }
 
+} // namespace
+// (the shared checks at file scope: they include standard headers; they use this file's CHECK)
 #include "test_offline_downloads.hpp"
+#include "test_video_thumbnails.hpp"
+namespace {
 
 // The media player's engine on AVFoundation: a little H.264 and AAC movie (tests/data/red.mp4:
 // red, 64x48, 24 fps, two seconds, stereo at 44.1 kHz) opened (what is known of it, its first frame
@@ -350,6 +354,7 @@ void videoIsPlayedByAVFoundation() {
     // (NSURLSession downloading)
     downloadsArePlayedOffline(*engine, fs::temp_directory_path() / "kompoz-downloads-test",
                               [](const std::function<bool()>& done, double seconds) { return pump(int(seconds * 1000), done); });
+    thumbnailsAreTheFramesAtTheirTimes([](const std::function<bool()>& done, double seconds) { return pump(int(seconds * 1000), done); });
     // Over HTTP with request headers: through the proxy, the server given them.
     {
         std::ifstream in(KOMPOZ_TEST_DATA "red.mp4", std::ios::binary);

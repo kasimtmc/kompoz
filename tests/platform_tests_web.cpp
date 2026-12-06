@@ -294,6 +294,29 @@ void videoIsPlayedByTheBrowser() {
         CHECK(MediaDownloads::downloads.value().empty());
         CHECK(until([] { return EM_ASM_INT({ return (localStorage.getItem('kompoz-media-downloads') || '') === '' ? 1 : 0; }) == 1; }, 2000));
     }
+    // Thumbnails (loadVideoThumbnail: a <video> of its own): tests/data/frames.mp4 (80x60, 12 fps, 3 s;
+    // frame n a gray of 8 + 7n) the frame containing each time, fitted to the bound by the canvas; the
+    // last past the end; none for a stream or a file not there.
+    {
+        detail::VideoFrameGrabber grab = detail::videoFrameGrabber();
+        CHECK(grab != nullptr);
+        auto frameOf = [&](const std::string& uri, int64_t positionMs, int maxSize) {
+            std::optional<std::optional<detail::VideoFrame>> got;
+            grab(uri, positionMs, maxSize, {}, [&got](std::optional<detail::VideoFrame> f) { got = std::move(f); });
+            until([&] { return got.has_value(); }, 10000);
+            return got.value_or(std::nullopt);
+        };
+        for (int64_t at : {0, 500, 1040, 1500, 2083, 2500, 2950, 9000}) {
+            std::optional<detail::VideoFrame> f = frameOf(beside("frames.mp4"), at, 320);
+            int expected = std::min<int>(35, int(at * 12 / 1000)), number = -1;
+            if (f) number = int(std::lround((f->rgba[(size_t(f->height / 2) * size_t(f->width) + size_t(f->width / 2)) * 4] - 8) / 7.0));
+            if (f) std::printf("  thumbnail at %lld ms: %dx%d, frame %d (%d expected)\n", (long long)at, f->width, f->height, number, expected);
+            CHECK(f && f->width == 80 && f->height == 60 && number == expected);
+        }
+        std::optional<detail::VideoFrame> fitted = frameOf(beside("frames.mp4"), 500, 40);
+        CHECK(fitted && fitted->width == 40 && fitted->height == 30);
+        CHECK(!frameOf(beside("hls/master.m3u8"), 0, 320) && !frameOf(beside("missing.mp4"), 0, 320));
+    }
     {
         auto heard = std::make_shared<SessionHeard>();
         auto session = engine->open(beside("hls/missing.m3u8"), heard, {});

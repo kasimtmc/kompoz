@@ -550,7 +550,8 @@ fun WebViewSection() {
 // item before and after, the slider seeking where the finger leaves it, the times, the volume, the
 // speed, repeating, the sound tracks the media has, Turkish subtitles from the app's assets; the
 // sound louder, its bass, silences skipped where the player can, the output's level measured),
-// fullscreen in a window of its own; the item playing downloaded for offline playback; picture-in-picture where the phone has it (going in as the app
+// fullscreen in a window of its own; pictures of the item playing at four times; the item playing
+// downloaded for offline playback; picture-in-picture where the phone has it (going in as the app
 // leaves, once enabled); what the player found out, and its errors.
 @Kompozable
 fun VideoPlayerSection() {
@@ -677,6 +678,31 @@ fun VideoPlayerSection() {
                     Text("Resim içinde resim", modifier = Modifier.padding(start = 8.dp))
                 }
                 TextButton(onClick = { scope.launch { playerState.enterPip() } }, enabled = playerState.isPipEnabled) { Text("Şimdi gir") }
+            }
+        }
+        // (pictures of the item playing at a fifth, two, three and four fifths of it: loadVideoThumbnail,
+        // decoded apart from the player)
+        var thumbnails by remember { mutableStateOf(listOf<ImageBitmap>()) }
+        val thumbnailUri = if (playerState.currentIndex >= 0) playerState.playlist[playerState.currentIndex].uri else ""
+        val lengthMs = playerState.playback.durationMs
+        LaunchedEffect(thumbnailUri, lengthMs) {
+            thumbnails = listOf()
+            if (thumbnailUri.isNotEmpty() && lengthMs > 0) {
+                val made = mutableListOf<ImageBitmap>()
+                for (i in 1..4) {
+                    val picture = loadVideoThumbnail(thumbnailUri, lengthMs * i / 5, maxSize = 160)
+                    if (picture != null) {
+                        made.add(picture)
+                        thumbnails = made.toList()
+                    }
+                }
+            }
+        }
+        if (thumbnails.isNotEmpty()) {
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (picture in thumbnails) {
+                    Image(bitmap = picture, contentDescription = null, modifier = Modifier.height(54.dp).clip(RoundedCornerShape(6.dp)))
+                }
             }
         }
         // (the item playing kept for offline playback: downloaded, its progress, removed; played from
