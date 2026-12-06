@@ -94,6 +94,30 @@ jobs:
           # bad ones HLS's MPEG-TS segments (tsdemux), libav their H.264 and AAC.
           sudo apt-get install -y --no-install-recommends libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-tools
+      # GStreamer's base plugins and libav 1.24.13 over Ubuntu 24.04's 1.24.2 and 1.24.1, built here (kept between runs):
+      # their decodebin3 and uridecodebin3 keep the caps they make (fixed in 1.24.5), their H.264 decoder a packet
+      # per frame (fixed in 1.24.2), leaks LeakSanitizer reports.
+      - uses: actions/cache@v4
+        with:
+          path: gst-build
+          key: gst-1.24.13-ubuntu-24.04-v1
+      - name: GStreamer's base plugins and libav 1.24.13
+        run: |
+          sudo apt-get install -y --no-install-recommends meson libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev
+          mkdir -p gst-build && cd gst-build
+          build() {  # name sha256 meson-options
+            if [ ! -f "$1-1.24.13/build/build.ninja" ]; then
+              curl -fL --retry 3 -o "$1.tar.xz" "https://gstreamer.freedesktop.org/src/$1/$1-1.24.13.tar.xz"
+              echo "$2  $1.tar.xz" | sha256sum -c -
+              tar -xf "$1.tar.xz" && rm "$1.tar.xz"
+              meson setup "$1-1.24.13/build" "$1-1.24.13" --prefix=/usr --libdir=lib/x86_64-linux-gnu -Ddoc=disabled -Dtests=disabled $3
+              ninja -C "$1-1.24.13/build"
+            fi
+            sudo ninja -C "$1-1.24.13/build" install
+          }
+          build gst-plugins-base 31a4a34e02df0471274fd0e8016495475b670320d20a3349faf0634340166c42 \
+            "-Dintrospection=disabled -Dexamples=disabled -Dtools=disabled -Dnls=disabled"
+          build gst-libav 150e2b70588fa32a1294f42665756f2175417ce4b5988e2c2081b683719aa6c1
       - uses: actions/cache@v4
         with:
           path: third_party/.downloads
@@ -132,8 +156,6 @@ jobs:
           # and their locks among it (tests/tsan.supp's `race:` would match the streaming threads' starts in GLib,
           # and hide those too).
           TSAN_OPTIONS: ${{ env.TSAN_OPTIONS }}:ignore_noninstrumented_modules=1
-          # (tests/lsan.supp: gst-libav 1.24's own leak, the ASan job's)
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp
         run: build/kompoz_platform_tests
       # Vulkan on lavapipe (Mesa's, on the CPU), which LeakSanitizer can't follow into, with the
       # validation layers: an error they report fails the test.

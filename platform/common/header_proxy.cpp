@@ -214,6 +214,15 @@ std::string narrow(const std::wstring& s) {
 // WinINet's: the request as asked (its redirects followed), its answer streamed.
 bool winInetFetch(const std::string& method, const std::string& url, const std::map<std::string, std::string>& headers,
                   const std::function<bool(const ProxyResponse&)>& response, const std::function<bool(const uint8_t*, size_t)>& body) {
+    // (a player keeps several answers open at once, reading each as it needs it: a stream's picture and its
+    // sound, the segments ahead; WinINet's 2 connections a server held the rest back, a DASH stream's sound
+    // never asked for)
+    static std::once_flag connections;
+    std::call_once(connections, [] {
+        DWORD most = 64;
+        InternetSetOptionW(nullptr, INTERNET_OPTION_MAX_CONNS_PER_SERVER, &most, sizeof most);
+        InternetSetOptionW(nullptr, INTERNET_OPTION_MAX_CONNS_PER_1_0_SERVER, &most, sizeof most);
+    });
     std::wstring u = wide(url);
     URL_COMPONENTSW parts{};
     parts.dwStructSize = sizeof parts;
