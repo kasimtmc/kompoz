@@ -18,6 +18,7 @@
 #include <kompoz/media_session.hpp>
 #include <kompoz/videoplayer.hpp>
 
+#import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>

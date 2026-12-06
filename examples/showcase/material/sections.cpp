@@ -575,7 +575,11 @@ fun VideoPlayerSection() {
         val bunny = if (kOnWeb) "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm"
                     else "https://media.w3.org/2010/05/bunny/trailer.mp4"
         val bipbop = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8"
-        playerState.setPlaylist(listOf(MediaItem(uri = sintel, title = "Sintel"), MediaItem(uri = bunny, title = "Big Buck Bunny"),
+        // (their posters, from Wikimedia Commons: what the system's media controls show)
+        val sintelPoster = "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8f/Sintel_poster.jpg/500px-Sintel_poster.jpg"
+        val bunnyPoster = "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/Big_buck_bunny_poster_big.jpg/500px-Big_buck_bunny_poster_big.jpg"
+        playerState.setPlaylist(listOf(MediaItem(uri = sintel, title = "Sintel", artist = "Blender Foundation", artworkUri = sintelPoster),
+                                       MediaItem(uri = bunny, title = "Big Buck Bunny", artist = "Blender Foundation", artworkUri = bunnyPoster),
                                        MediaItem(uri = bipbop, title = "BipBop (HLS)")),
                                 initializeplayerState = InitialPlayerState.PAUSE)
     }
