@@ -67,6 +67,15 @@
   vermediyse ağın). Duraklatılmış bir resim oturana dek sonraki karelerde yeniden çizilir (tarayıcı henüz
   çözülmemiş bir kare verebilir: ilki bazen siyahtı). Artık her platformun oynatıcısı kendi oturumu olduğundan eski
   motor arayüzü (`detail::VideoEngine`) kaldırıldı: bir platform bir `detail::PlaybackEngine` verir.
+- **Video oynatıcı: sistemin medya denetimleri** (6. aşama, Nucleus'un `media-session`'ı): `MediaSessionEffect` /
+  `MediaSessionBinding` bir oynatıcının öğesini, durumunu, konumunu ve süresini sistemin oynayanı gösterdiği yerde
+  gösterir; medya tuşlarının, bir kulaklığın, bildirimin ve kilit ekranının `SessionCommand`'larını yerine getirir.
+  Linux: oturum veri yolunda MPRIS (libdbus, kendi iş parçacığında); Windows: WinRT'nin ABI'siyle Sistem Medya Taşıma
+  Denetimleri (MSVC'nin ve MinGW'nin başlıklarıyla); macOS: Şimdi Oynatılıyor; Android: `KompozPlaybackService` ile
+  Media3'ün `MediaSession`'ı (`platform/android/java-media3-session`, `media3-session`); web: `navigator.mediaSession`.
+  Birim testlerinde (testin kendi oturumu: gösterdikleri, başka bir iş parçacığından gelen komutlar), Linux'ta testin
+  kendi veri yoluna karşı (özellikler, PropertiesChanged ve Seeked, her yöntem) ve Windows, macOS ile web platform
+  testlerinde (durum sistemden geri okunarak) denendi. Gösterimin video bölümü orada gösterilir.
 - **Video oynatıcı: küçük resimler** (6. aşama, Nucleus'un `loadVideoThumbnail`'ı): bir anı içeren kare, en-boy
   oranı korunarak bir sınıra (`DEFAULT_THUMBNAIL_SIZE` 320) sığdırılmış, herhangi bir oynatıcıdan ayrı çözülmüş:
   Linux'ta kendi GStreamer hattı, Windows'ta bir Media Foundation kaynak okuyucusu, macOS'ta `AVAssetImageGenerator`,

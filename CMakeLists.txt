@@ -91,6 +91,7 @@ add_library(kompoz_core STATIC
     src/videoplayer.cpp
     src/media_playback.cpp
     src/media_downloads.cpp
+    src/media_session.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp
@@ -339,7 +340,7 @@ if(KOMPOZ_BUILD_APP)
             target_sources(kompoz_app PRIVATE platform/macos/macos_platform.mm)
             set_source_files_properties(platform/macos/macos_platform.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
             target_compile_definitions(kompoz_app PRIVATE KOMPOZ_MACOS=1)
-            target_link_libraries(kompoz_app PUBLIC "-framework AppKit" "-framework IOKit" "-framework AVFoundation" "-framework MediaToolbox" "-weak_framework UniformTypeIdentifiers")
+            target_link_libraries(kompoz_app PUBLIC "-framework AppKit" "-framework IOKit" "-framework AVFoundation" "-framework MediaToolbox" "-framework MediaPlayer" "-weak_framework UniformTypeIdentifiers")
             # WebView's engine (webview.hpp): WebKit's WKWebView, a view laid on the window (platform/macos/webview_wk.mm).
             target_sources(kompoz_app PRIVATE platform/macos/webview_wk.mm)
             set_source_files_properties(platform/macos/webview_wk.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
@@ -482,18 +483,20 @@ if(KOMPOZ_BUILD_APP)
     elseif(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
         # The desktop's accent color from the XDG portal (libdbus loaded at run time): dynamic color.
         # Screen readers read the semantics tree through AT-SPI (the same libdbus).
+        # The system's media controls through MPRIS (media_session.hpp), on the same libdbus.
         target_sources(kompoz_app PRIVATE platform/linux/desktop_accent.cpp platform/linux/atspi_bridge.cpp
-                       platform/linux/status_notifier.cpp)
-        target_compile_definitions(kompoz_app PRIVATE KOMPOZ_DESKTOP_ACCENT=1 KOMPOZ_ATSPI=1)
+                       platform/linux/status_notifier.cpp platform/linux/mpris.cpp)
+        target_compile_definitions(kompoz_app PRIVATE KOMPOZ_DESKTOP_ACCENT=1 KOMPOZ_ATSPI=1 KOMPOZ_MPRIS=1)
         target_link_libraries(kompoz_app PUBLIC ${CMAKE_DL_LIBS})
     elseif(WIN32)
         # Windows' accent color (DWM's, in the registry): dynamic color. Screen readers read the
         # semantics tree through UI Automation. Kompoz's Win32 platform (platform/windows).
         target_sources(kompoz_app PRIVATE platform/windows/desktop_accent.cpp platform/windows/uia_bridge.cpp
                        platform/windows/win32_platform.cpp platform/windows/win32_tray.cpp platform/windows/file_dialog.cpp platform/common/egl_window.cpp
-                       platform/windows/video_mf.cpp)  # (the video player's engine: Media Foundation's Media Engine)
+                       platform/windows/video_mf.cpp  # (the video player's engine: Media Foundation's Media Engine)
+                       platform/windows/media_session_smtc.cpp)  # (the system's media controls: SMTC)
         target_compile_definitions(kompoz_app PRIVATE KOMPOZ_DESKTOP_ACCENT=1 KOMPOZ_UIA=1 KOMPOZ_WIN32=1)
-        target_link_libraries(kompoz_app PUBLIC uiautomationcore ole32 oleaut32 dwmapi imm32 winmm cfgmgr32 shell32 uuid mfplat mfreadwrite mfuuid shlwapi)
+        target_link_libraries(kompoz_app PUBLIC uiautomationcore ole32 oleaut32 dwmapi imm32 winmm cfgmgr32 shell32 uuid mfplat mfreadwrite mfuuid shlwapi runtimeobject)
         # WebView's engine (webview.hpp): Edge WebView2, its pages captured into images
         # (platform/windows/webview2.cpp). Its headers: the Microsoft.Web.WebView2 package's
         # (scripts/fetch-deps.sh puts it in third_party/webview2; vcpkg's webview2 port); its loader,
@@ -544,7 +547,7 @@ if(KOMPOZ_BUILD_APP)
     if(KOMPOZ_BUILD_TESTS AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
         add_executable(kompoz_platform_tests tests/platform_tests.cpp platform/common/wallpaper_colors.cpp platform/common/clip_formats.cpp
                        platform/common/image_loader.cpp platform/common/image_codec.cpp platform/linux/atspi_bridge.cpp
-                       platform/common/system.cpp platform/common/header_proxy.cpp)
+                       platform/common/system.cpp platform/common/header_proxy.cpp platform/linux/mpris.cpp)
         target_link_libraries(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,INTERFACE_LINK_LIBRARIES>)
         target_compile_definitions(kompoz_platform_tests PRIVATE $<TARGET_PROPERTY:kompoz_app,COMPILE_DEFINITIONS>)
         target_compile_definitions(kompoz_platform_tests PRIVATE KOMPOZ_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/")
@@ -557,6 +560,7 @@ if(KOMPOZ_BUILD_APP)
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND WIN32)
         add_executable(kompoz_platform_tests tests/platform_tests_windows.cpp platform/windows/uia_bridge.cpp platform/windows/video_mf.cpp
+                       platform/windows/media_session_smtc.cpp
                        platform/common/system.cpp platform/common/header_proxy.cpp)
         target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core)
         target_compile_definitions(kompoz_platform_tests PRIVATE NOMINMAX KOMPOZ_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/")
@@ -573,7 +577,7 @@ if(KOMPOZ_BUILD_APP)
         set_source_files_properties(tests/platform_tests_macos.mm platform/macos/webview_wk.mm platform/macos/video_av.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
         target_compile_definitions(kompoz_platform_tests PRIVATE KOMPOZ_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/")
         target_link_libraries(kompoz_platform_tests PRIVATE kompoz_core "-framework AppKit" "-framework WebKit" "-framework AVFoundation"
-                              "-framework CoreMedia" "-framework CoreVideo" "-framework QuartzCore" "-framework MediaToolbox" "-framework CoreAudio"
+                              "-framework CoreMedia" "-framework CoreVideo" "-framework QuartzCore" "-framework MediaToolbox" "-framework MediaPlayer" "-framework CoreAudio"
                               "-weak_framework UniformTypeIdentifiers")
         add_test(NAME kompoz_platform_tests COMMAND kompoz_platform_tests)
     elseif(KOMPOZ_BUILD_TESTS AND EMSCRIPTEN)  # (WebView's engine, in the browser: emrun build-web/kompoz_platform_tests.html)

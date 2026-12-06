@@ -21,6 +21,7 @@
 #if KOMPOZ_WEBVIEW2
 #include "webview2.hpp"  // (after UNICODE)
 #endif
+#include "media_session_smtc.hpp"
 #include "video_mf.hpp"
 
 #include <cfgmgr32.h>
@@ -462,6 +463,7 @@ public:
         webview2::init();  // (WebView's pages: Edge WebView2, where it is)
 #endif
         video_mf::init();  // (the video player: Media Foundation's Media Engine)
+        smtc::init();      // (the system's media controls)
         return wakeEvent_ && timer_ && (RegisterClassExW(&c) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
     }
 

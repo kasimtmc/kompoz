@@ -550,7 +550,7 @@ fun WebViewSection() {
 // item before and after, the slider seeking where the finger leaves it, the times, the volume, the
 // speed, repeating, the sound tracks the media has, Turkish subtitles from the app's assets; the
 // sound louder, its bass, silences skipped where the player can, the output's level measured),
-// fullscreen in a window of its own; pictures of the item playing at four times; the item playing
+// fullscreen in a window of its own; shown in the system's media controls; pictures of the item playing at four times; the item playing
 // downloaded for offline playback; picture-in-picture where the phone has it (going in as the app
 // leaves, once enabled); what the player found out, and its errors.
 @Kompozable
@@ -579,6 +579,9 @@ fun VideoPlayerSection() {
                                        MediaItem(uri = bipbop, title = "BipBop (HLS)")),
                                 initializeplayerState = InitialPlayerState.PAUSE)
     }
+    // (shown in the system's media controls: the notification and lock screen, MPRIS, Now Playing, the
+    // media keys)
+    MediaSessionEffect(playerState.playback)
     Section("VideoPlayerSurface · rememberVideoPlayerState") {
         VideoPlayerSurface(
             playerState = playerState,

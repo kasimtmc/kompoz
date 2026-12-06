@@ -242,8 +242,10 @@ std::string idOf(const std::string& uri) {
 std::map<std::string, std::string> readMeta(const fs::path& dir) {
     std::map<std::string, std::string> meta;
     std::ifstream in(dir / kMeta, std::ios::binary);
-    for (std::string line; std::getline(in, line);)
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();  // (a file written in text mode on Windows)
         if (size_t eq = line.find('='); eq != std::string::npos) meta[line.substr(0, eq)] = line.substr(eq + 1);
+    }
     return meta;
 }
 

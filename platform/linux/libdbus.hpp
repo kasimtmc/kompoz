@@ -143,6 +143,7 @@ struct Writer {
     void i16(int16_t v) { basic(kTypeInt16, &v); }
     void i32(int32_t v) { basic(kTypeInt32, &v); }
     void u32(uint32_t v) { basic(kTypeUint32, &v); }
+    void i64(int64_t v) { basic(kTypeInt64, &v); }
     void boolean(bool v) {
         uint32_t b = v;  // dbus_bool_t
         basic(kTypeBoolean, &b);
@@ -187,6 +188,7 @@ struct Reader {
     }
     int32_t i32() { return basic<int32_t>(kTypeInt32); }
     uint32_t u32() { return basic<uint32_t>(kTypeUint32); }
+    int64_t i64() { return basic<int64_t>(kTypeInt64); }
     bool boolean() { return basic<uint32_t>(kTypeBoolean) != 0; }
     double dbl() { return basic<double>(kTypeDouble); }
     Reader enter() {  // into an array, a struct, a variant or a dictionary entry

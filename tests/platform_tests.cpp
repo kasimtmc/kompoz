@@ -9,6 +9,7 @@
 #include "../platform/common/image_codec.hpp"
 #include "../platform/common/image_loader.hpp"
 #include "../platform/linux/libdbus.hpp"
+#include "../platform/linux/mpris.hpp"
 #include "../platform/common/wallpaper_colors.hpp"
 
 #include <kompoz/videoplayer.hpp>
@@ -431,6 +432,10 @@ struct Peer {
                 line += " " + p.substr(p.rfind('/') + 1);
             }
             heard.push_back(line);
+        } else if (type == dbus::kMessageSignal && std::string_view(d.message_get_path(m)) == "/org/mpris/MediaPlayer2") {  // (MPRIS')
+            dbus::Reader r(d, m);
+            std::string member = d.message_get_member(m);
+            heard.push_back(member == "Seeked" ? member + " " + std::to_string(r.i64()) : member + " " + r.str());
         }
         d.connection_flush(c);
     }
@@ -796,6 +801,126 @@ void atspiBridgeServesTheTree() {
     CHECK(peer.text(node(3), "org.a11y.atspi.Text", "GetStringAtOffset", [](dbus::Writer& w) { w.i32(3), w.u32(1); }) == "hé   0 4");
 }
 
+// The system's media controls through MPRIS (mpris.hpp), on a bus of the test's own: the session's
+// name, its properties as the state says (the position counted on while it plays), PropertiesChanged
+// and Seeked as it changes, the methods turned into commands, the name gone once released.
+void mprisShowsThePlayerAndSendsItsCommands() {
+    std::printf("MPRIS\n");
+    TestBus bus;
+    dbus::Lib d;
+    if (!bus.pid || !d.load()) {
+        std::printf("  (no dbus-daemon or libdbus: MPRIS isn't tested)\n");
+        return;
+    }
+    setenv("DBUS_SESSION_BUS_ADDRESS", bus.address.c_str(), 1);
+    Peer peer(d, bus.address);
+    CHECK(peer.c != nullptr);
+    if (!peer.c) return;
+    {
+        dbus::Error e;
+        d.error_init(&e);
+        d.bus_add_match(peer.c, "type='signal',path='/org/mpris/MediaPlayer2'", &e);
+        d.error_free(&e);
+    }
+    std::mutex lock;
+    std::vector<std::string> commands;
+    auto session = platform::mprisSession("Test app");
+    session->start([&](SessionCommand c) {
+        std::string what = std::visit(
+            [](const auto& x) -> std::string {
+                using C = std::decay_t<decltype(x)>;
+                if constexpr (std::is_same_v<C, SessionCommand::SeekTo>) return "seek to " + std::to_string(x.positionMs);
+                else if constexpr (std::is_same_v<C, SessionCommand::SeekBy>) return "seek by " + std::to_string(x.offsetMs);
+                else if constexpr (std::is_same_v<C, SessionCommand::Play>) return "play";
+                else if constexpr (std::is_same_v<C, SessionCommand::Pause>) return "pause";
+                else if constexpr (std::is_same_v<C, SessionCommand::Toggle>) return "toggle";
+                else if constexpr (std::is_same_v<C, SessionCommand::Stop>) return "stop";
+                else if constexpr (std::is_same_v<C, SessionCommand::Next>) return "next";
+                else return "previous";
+            },
+            c.kompoz_value);
+        std::lock_guard l(lock);
+        commands.push_back(what);
+    });
+    // Its name: org.mpris.MediaPlayer2.<app>.instance<pid>_<n> (the bus asked: Peer's calls go to `bridge`).
+    peer.bridge = "org.freedesktop.DBus";
+    std::vector<std::string> names = peer.ask("/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames", [](dbus::Reader& r) {
+        std::vector<std::string> out;
+        dbus::Reader a = r.enter();
+        while (a.type() == dbus::kTypeString) out.push_back(a.str());
+        return out;
+    });
+    std::string prefix = "org.mpris.MediaPlayer2.Test_app.instance" + std::to_string(getpid()) + "_";
+    auto it = std::find_if(names.begin(), names.end(), [&](const std::string& n) { return n.rfind(prefix, 0) == 0; });
+    CHECK(it != names.end());
+    if (it == names.end()) return session->release();
+    peer.bridge = *it;
+    std::string path = "/org/mpris/MediaPlayer2";
+    session->update({.title = "Sintel", .artist = "Blender", .artworkUri = "https://x/a.png", .playing = true, .positionMs = 12000, .durationMs = 52000,
+                     .hasNext = true, .hasPrevious = false});
+    CHECK(peer.serve(2000, [&] { return peer.heardLine("PropertiesChanged org.mpris.MediaPlayer2.Player"); }));
+    CHECK(peer.property(path, "org.mpris.MediaPlayer2", "Identity") == "Test app");
+    CHECK(peer.property(path, "org.mpris.MediaPlayer2.Player", "PlaybackStatus") == "Playing");
+    auto get = [&](const char* name, auto read) {
+        return peer.ask(path, "org.freedesktop.DBus.Properties", "Get", [&](dbus::Reader& r) {
+            dbus::Reader v = r.enter();
+            return read(v);
+        }, [&](dbus::Writer& w) { w.str("org.mpris.MediaPlayer2.Player"), w.str(name); });
+    };
+    auto boolean = [&](const char* name) { return get(name, [](dbus::Reader& v) { return v.boolean(); }); };
+    CHECK(boolean("CanGoNext") && !boolean("CanGoPrevious") && boolean("CanSeek") && boolean("CanPause") && boolean("CanControl"));
+    // The metadata: its track, length, title, artist and picture.
+    std::map<std::string, std::string> metadata = get("Metadata", [](dbus::Reader& v) {
+        std::map<std::string, std::string> out;
+        dbus::Reader a = v.enter();
+        while (a.type() == dbus::kTypeDictEntry) {
+            dbus::Reader e = a.enter();
+            std::string key = e.str();
+            dbus::Reader x = e.enter();
+            if (x.type() == dbus::kTypeString) out[key] = x.str();
+            else if (x.type() == dbus::kTypeObjectPath) out[key] = x.path();
+            else if (x.type() == dbus::kTypeInt64) out[key] = std::to_string(x.i64());
+            else if (x.type() == dbus::kTypeArray) out[key] = x.enter().str();
+        }
+        return out;
+    });
+    CHECK(metadata["xesam:title"] == "Sintel" && metadata["xesam:artist"] == "Blender" && metadata["mpris:artUrl"] == "https://x/a.png" &&
+          metadata["mpris:length"] == "52000000" && metadata["mpris:trackid"].rfind("/org/kompoz/track/", 0) == 0);
+    // The position counted on while it plays.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    int64_t position = get("Position", [](dbus::Reader& v) { return v.i64(); });
+    std::printf("  position after 0.3 s: %lld us\n", (long long)position);
+    CHECK(position >= 12'250'000 && position < 13'000'000);
+    // The methods: commands (Seek's offset and SetPosition's position from microseconds; another
+    // track's SetPosition ignored).
+    for (const char* m : {"Pause", "PlayPause", "Next", "Previous", "Stop", "Play"}) CHECK(peer.succeeds(path, "org.mpris.MediaPlayer2.Player", m));
+    CHECK(peer.succeeds(path, "org.mpris.MediaPlayer2.Player", "Seek", [](dbus::Writer& w) { w.i64(-5'000'000); }));
+    CHECK(peer.succeeds(path, "org.mpris.MediaPlayer2.Player", "SetPosition", [&](dbus::Writer& w) { w.path(metadata["mpris:trackid"]), w.i64(30'000'000); }));
+    CHECK(peer.succeeds(path, "org.mpris.MediaPlayer2.Player", "SetPosition", [](dbus::Writer& w) { w.path("/org/kompoz/track/999"), w.i64(1'000'000); }));
+    {
+        std::lock_guard l(lock);
+        CHECK((commands == std::vector<std::string>{"pause", "toggle", "next", "previous", "stop", "play", "seek by -5000", "seek to 30000"}));
+    }
+    // Paused, sought far: PropertiesChanged (its status) and Seeked.
+    peer.heard.clear();
+    session->update({.title = "Sintel", .artist = "Blender", .artworkUri = "https://x/a.png", .playing = false, .positionMs = 40000, .durationMs = 52000,
+                     .hasNext = true, .hasPrevious = false});
+    CHECK(peer.serve(2000, [&] { return peer.heardLine("Seeked 40000000") && peer.heardLine("PropertiesChanged org.mpris.MediaPlayer2.Player"); }));
+    CHECK(peer.property(path, "org.mpris.MediaPlayer2.Player", "PlaybackStatus") == "Paused");
+    CHECK(get("Position", [](dbus::Reader& v) { return v.i64(); }) == 40'000'000);
+    // Released: its name gone.
+    std::string name = peer.bridge;
+    session->release();
+    peer.bridge = "org.freedesktop.DBus";
+    names = peer.ask("/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames", [](dbus::Reader& r) {
+        std::vector<std::string> out;
+        dbus::Reader a = r.enter();
+        while (a.type() == dbus::kTypeString) out.push_back(a.str());
+        return out;
+    });
+    CHECK(std::find(names.begin(), names.end(), name) == names.end());
+}
+
 // Without KOMPOZ_ATSPI it waits for the desktop's accessibility to be turned on (org.a11y.Status),
 // then finds the accessibility bus as the launcher says.
 void atspiBridgeFollowsTheDesktop() {
@@ -1138,6 +1263,7 @@ int main() {
     wallpaperChangesAreFollowed();
     atspiBridgeServesTheTree();
     atspiBridgeFollowsTheDesktop();
+    mprisShowsThePlayerAndSendsItsCommands();
 #ifdef KOMPOZ_CURL
     headersGoThroughTheProxy();
 #endif

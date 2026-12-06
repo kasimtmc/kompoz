@@ -7,7 +7,9 @@
 
 #include "../platform/common/system.hpp"
 #include "../platform/windows/uia_bridge.hpp"
+#include "../platform/windows/media_session_smtc.hpp"
 #include "../platform/windows/video_mf.hpp"
+#include "kompoz/media_session.hpp"
 #include "kompoz/videoplayer.hpp"
 
 #include "../platform/windows/audio_effect_mft.hpp"
@@ -23,6 +25,11 @@
 #include <windows.h>
 #include <ole2.h>
 #include <uiautomation.h>
+#include <roapi.h>
+#include <systemmediatransportcontrolsinterop.h>
+#include <windows.media.h>
+#include <winstring.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
@@ -921,6 +928,57 @@ void videoIsPlayedByMediaFoundation() {
     }
     downloadsArePlayedOffline(*engine, fs::temp_directory_path() / "kompoz-downloads-test");  // (WinINet downloading)
     thumbnailsAreTheFramesAtTheirTimes(pollUntil);
+    // The system's media controls (SMTC, on the session's hidden window): the state read back from
+    // the controls of that window, closed once released.
+    {
+        smtc::init();
+        std::shared_ptr<PlatformMediaSession> media = platformMediaSession();
+        media->start([](SessionCommand) {});
+        media->update({.title = "Sintel", .artist = "Blender", .playing = true, .positionMs = 12000, .durationMs = 52000, .hasNext = true});
+        HWND window = static_cast<HWND>(smtc::windowOf(*media));
+        CHECK(window != nullptr);
+        Microsoft::WRL::ComPtr<ISystemMediaTransportControlsInterop> interop;
+        Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControls> controls;
+        HSTRING name = nullptr;
+        WindowsCreateString(L"Windows.Media.SystemMediaTransportControls", 42, &name);
+        bool got = window && SUCCEEDED(RoGetActivationFactory(name, IID_PPV_ARGS(&interop))) && SUCCEEDED(interop->GetForWindow(window, IID_PPV_ARGS(&controls)));
+        WindowsDeleteString(name);
+        if (!got) std::printf("  (no System Media Transport Controls here)\n");
+        if (got) {
+            auto status = [&] {
+                ABI::Windows::Media::MediaPlaybackStatus st{};
+                controls->get_PlaybackStatus(&st);
+                return int(st);
+            };
+            auto title = [&] {
+                Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControlsDisplayUpdater> display;
+                Microsoft::WRL::ComPtr<ABI::Windows::Media::IVideoDisplayProperties> video;
+                HSTRING t = nullptr;
+                std::wstring out;
+                if (SUCCEEDED(controls->get_DisplayUpdater(&display)) && SUCCEEDED(display->get_VideoProperties(&video)) && SUCCEEDED(video->get_Title(&t))) {
+                    UINT32 n = 0;
+                    const wchar_t* raw = WindowsGetStringRawBuffer(t, &n);
+                    out.assign(raw, n);
+                    WindowsDeleteString(t);
+                }
+                return out;
+            };
+            CHECK(pollUntil([&] { return status() == ABI::Windows::Media::MediaPlaybackStatus_Playing && title() == L"Sintel"; }, 5));
+            boolean next = FALSE, previous = TRUE;
+            controls->get_IsNextEnabled(&next);
+            controls->get_IsPreviousEnabled(&previous);
+            std::printf("  SMTC: status %d, title shown %d, next %d, previous %d\n", status(), int(title() == L"Sintel"), int(next), int(previous));
+            CHECK(next && !previous);
+            media->update({.title = "Sintel", .playing = false, .positionMs = 20000, .durationMs = 52000});
+            CHECK(pollUntil([&] { return status() == ABI::Windows::Media::MediaPlaybackStatus_Paused; }, 5));
+        }
+        media->release();
+        if (got) CHECK(pollUntil([&] {
+            ABI::Windows::Media::MediaPlaybackStatus st{};
+            controls->get_PlaybackStatus(&st);
+            return st == ABI::Windows::Media::MediaPlaybackStatus_Closed;
+        }, 5));
+    }
     // Tracks: two sound tracks, the engine's default playing, the other chosen, then the default again.
     auto tracksHeard = std::make_shared<SessionHeard>();
     session = engine->open(KOMPOZ_TEST_DATA "tracks.mp4", tracksHeard, {});

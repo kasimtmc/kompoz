@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The video player keeps the CPU awake while it plays (Media3's wake mode, as the library's). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The media notification and playback going on in the background (KompozPlaybackService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
@@ -46,5 +49,14 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- The system's media controls (MediaSessionEffect): the media session's notification. -->
+        <service
+            android:name="dev.kompoz.KompozPlaybackService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

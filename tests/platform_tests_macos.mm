@@ -10,11 +10,13 @@
 #include "../platform/common/audio_effects.hpp"
 #include "../platform/macos/video_av.hpp"
 #include "../platform/macos/webview_wk.hpp"
+#include "kompoz/media_session.hpp"
 #include "kompoz/videoplayer.hpp"
 #include "kompoz/webview.hpp"
 
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
 #import <CoreAudio/CoreAudio.h>
 #import <WebKit/WebKit.h>
 
@@ -355,6 +357,19 @@ void videoIsPlayedByAVFoundation() {
     downloadsArePlayedOffline(*engine, fs::temp_directory_path() / "kompoz-downloads-test",
                               [](const std::function<bool()>& done, double seconds) { return pump(int(seconds * 1000), done); });
     thumbnailsAreTheFramesAtTheirTimes([](const std::function<bool()>& done, double seconds) { return pump(int(seconds * 1000), done); });
+    // The system's media controls: Now Playing shows the state, nothing once released.
+    {
+        std::shared_ptr<PlatformMediaSession> media = platformMediaSession();
+        media->start([](SessionCommand) {});
+        media->update({.title = "Sintel", .artist = "Blender", .playing = true, .positionMs = 12000, .durationMs = 52000, .hasNext = true});
+        NSDictionary* info = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
+        CHECK([info[MPMediaItemPropertyTitle] isEqualToString:@"Sintel"] && [info[MPMediaItemPropertyArtist] isEqualToString:@"Blender"]);
+        CHECK([info[MPMediaItemPropertyPlaybackDuration] doubleValue] == 52.0 && [info[MPNowPlayingInfoPropertyElapsedPlaybackTime] doubleValue] == 12.0);
+        CHECK([MPNowPlayingInfoCenter defaultCenter].playbackState == MPNowPlayingPlaybackStatePlaying);
+        CHECK([MPRemoteCommandCenter sharedCommandCenter].nextTrackCommand.enabled && ![MPRemoteCommandCenter sharedCommandCenter].previousTrackCommand.enabled);
+        media->release();
+        CHECK([MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo == nil);
+    }
     // Over HTTP with request headers: through the proxy, the server given them.
     {
         std::ifstream in(KOMPOZ_TEST_DATA "red.mp4", std::ios::binary);

@@ -7,6 +7,7 @@
 #include <kompoz/display_list.hpp>
 #include <kompoz/videoplayer.hpp>
 #include <kompoz/media_downloads.hpp>
+#include <kompoz/media_session.hpp>
 #include <kompoz/host.hpp>
 #include <kompoz/preview.hpp>
 #include <kompoz/tray.hpp>
@@ -18,6 +19,9 @@
 #include "../common/font_system.hpp"
 #include "../common/image_loader.hpp"
 #include "../common/header_proxy.hpp"
+#ifdef KOMPOZ_MPRIS
+#include "../linux/mpris.hpp"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -1080,6 +1084,10 @@ bool AppCore::start(int argc, char** argv) {
                 downloads = base / "media-downloads";
             kompoz::detail::setMediaDownloadsPlatform({downloads, proxyMediaFetch(), servedFileUri});
         }
+#endif
+#ifdef KOMPOZ_MPRIS
+        // The system's media controls: MPRIS, the app shown by its title.
+        kompoz::detail::setPlatformMediaSessionFactory([title = app.config.title] { return mprisSession(title); });
 #endif
         // Which GPU draws, for the app's windows all (Application's gpuPriority, KOMPOZ_GPU_PRIORITY's).
         gpu::Priority priority = app.config.gpuPriority == kompoz::GpuPriority::Integrated ? gpu::Priority::Integrated

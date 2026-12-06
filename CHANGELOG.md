@@ -65,6 +65,15 @@
   picture is drawn again over the next frames until it settles (the browser can hand over a frame not decoded yet:
   the first one was sometimes black). With every platform's player a session of its own now, the older engine
   interface (`detail::VideoEngine`) is gone: a platform gives a `detail::PlaybackEngine`.
+- **Video player: the system's media controls** (stage 6, Nucleus's `media-session`): `MediaSessionEffect` /
+  `MediaSessionBinding` show a player's item, state, position and duration where the system shows what plays, and carry
+  out the media keys', a headset's, the notification's and the lock screen's `SessionCommand`s. Linux: MPRIS over the
+  session bus (libdbus, a thread of its own); Windows: the System Media Transport Controls through WinRT's ABI (MSVC's
+  and MinGW's headers alike); macOS: Now Playing; Android: Media3's `MediaSession` with `KompozPlaybackService`
+  (`platform/android/java-media3-session`, `media3-session`); the web: `navigator.mediaSession`. Tested in the unit
+  tests (a session of the test's own: what it showed, the commands from another thread), on Linux against a bus of the
+  test's own (the properties, PropertiesChanged and Seeked, every method), and in the Windows, macOS and web platform
+  tests (the state read back from the system). The showcase's video section is shown there.
 - **Video player: thumbnails** (stage 6, Nucleus's `loadVideoThumbnail`): the frame containing a time, fitted to
   a bound (`DEFAULT_THUMBNAIL_SIZE` 320) with its aspect kept, decoded apart from any player: a GStreamer pipeline of its
   own on Linux, a Media Foundation source reader on Windows, `AVAssetImageGenerator` on macOS,

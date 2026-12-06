@@ -16,6 +16,7 @@
 #include "../common/system.hpp"
 
 #include "kompoz/media_downloads.hpp"
+#include "kompoz/media_session.hpp"
 #include "kompoz/videoplayer.hpp"
 
 #include <emscripten.h>
@@ -514,10 +515,10 @@ EM_JS(void, vt_grab, (int id, const char* url, double seconds, int maxSize, cons
         give(w, h, data);
     };
     v.addEventListener('error', () => finish(0, 0, null));
-    // (drawn once the sought frame is presented: at 'seeked' the element may still show the one before)
-    const draw = () => {
+    // The picture now, fitted to the bound: its size, pixels and a sum of them.
+    const shoot = () => {
         const vw = v.videoWidth, vh = v.videoHeight;
-        if (!vw || !vh) return finish(0, 0, null);
+        if (!vw || !vh) return null;
         const k = Math.min(1, maxSize / Math.max(vw, vh));
         const w = Math.max(1, Math.round(vw * k)), h = Math.max(1, Math.round(vh * k));
         const c = document.createElement('canvas');
@@ -525,20 +526,38 @@ EM_JS(void, vt_grab, (int id, const char* url, double seconds, int maxSize, cons
         c.height = h;
         const g = c.getContext('2d');
         g.drawImage(v, 0, 0, w, h);
-        try { finish(w, h, g.getImageData(0, 0, w, h).data); } catch (e) { finish(0, 0, null); }
+        let data;
+        try { data = g.getImageData(0, 0, w, h).data; } catch (e) { return null; }
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 4) sum = (sum * 31 + data[i] + 7 * data[i + 1] + 13 * data[i + 2]) | 0;
+        return {w, h, data, sum};
     };
-    v.addEventListener('loadeddata', () => {
-        v.addEventListener('seeked', () => {
-            if (!v.requestVideoFrameCallback) return draw();
-            v.requestVideoFrameCallback(() => draw());
-            setTimeout(draw, 1000);  // (a page not shown presents no frames)
-        }, {once: true});
-        const end = isFinite(v.duration) && v.duration > 0 ? v.duration - 0.001 : seconds;
-        v.currentTime = Math.max(0, Math.min(seconds, end));
-    }, {once: true});
-    const play = src => { v.src = src; };
-    const fetched = () => {
-        if (!lines) return play(source);
+    // After the seek, drawn until it settles (as the player's own pictures: at 'seeked' the element
+    // may still show the one before): changed and then the same three times, or the same for eight
+    // draws; twenty at most.
+    const settle = () => {
+        let last = null, same = 0, changed = false, rounds = 0;
+        const step = () => {
+            if (finished) return;
+            const shot = shoot();
+            if (!shot) return finish(0, 0, null);
+            if (last && shot.sum === last.sum) ++same;
+            else {
+                if (last) changed = true;
+                same = 0;
+            }
+            last = shot;
+            if ((same >= 3 && (changed || rounds >= 7)) || ++rounds >= 20) return finish(shot.w, shot.h, shot.data);
+            setTimeout(step, 30);
+        };
+        step();
+    };
+    // Loaded: sought to the time, where the element can seek there; where it can't (a server that
+    // doesn't answer byte ranges: the element seeks only within what it has), the file fetched whole
+    // first and played from a blob (always seekable).
+    let whole = false;
+    const fetchWhole = () => {
+        whole = true;
         const h = {};
         lines.split('\n').forEach(l => { const i = l.indexOf('\t'); if (i > 0) h[l.substring(0, i)] = l.substring(i + 1); });
         fetch(source, {headers: h}).then(r => {
@@ -546,6 +565,20 @@ EM_JS(void, vt_grab, (int id, const char* url, double seconds, int maxSize, cons
             return r.blob();
         }).then(b => { const u = URL.createObjectURL(b); urls.push(u); play(u); }, () => finish(0, 0, null));
     };
+    const loaded = () => {
+        const end = isFinite(v.duration) && v.duration > 0 ? v.duration - 0.001 : seconds;
+        const at = Math.max(0, Math.min(seconds, end));
+        let seekable = at === 0;
+        for (let i = 0; i < v.seekable.length; ++i) seekable = seekable || (v.seekable.start(i) <= at && at <= v.seekable.end(i));
+        if (!seekable && !whole && !source.startsWith('blob:') && !source.startsWith('data:')) return fetchWhole();
+        v.addEventListener('seeked', settle, {once: true});
+        v.currentTime = at;
+    };
+    const play = src => {
+        v.addEventListener('loadeddata', loaded, {once: true});
+        v.src = src;
+    };
+    const fetched = () => (lines ? fetchWhole() : play(source));
     const d = Module.kompozDownloads;
     if (d && d.stored(source)) {
         d.source(source).then(stored => {
@@ -558,6 +591,52 @@ EM_JS(void, vt_grab, (int id, const char* url, double seconds, int maxSize, cons
     fetched();
 });
 EM_JS_DEPS(vt_grab, "$UTF8ToString,malloc,free");
+
+// The system's media controls on the web (as Nucleus's): navigator.mediaSession, one for the page (the
+// latest session's). Its actions go to _kompoz_media_command(session, kind, value): 0 play, 1 pause,
+// 2 stop, 3 next, 4 previous, 5 seek to (ms), 6 seek by (ms).
+EM_JS(void, ms_start, (int id), {
+    const s = navigator.mediaSession;
+    if (!s) return;
+    Module.kompozMediaSession = id;
+    const send = (kind, value) => { if (Module.kompozMediaSession === id) _kompoz_media_command(id, kind, value); };
+    const on = (action, handler) => { try { s.setActionHandler(action, handler); } catch (e) {} };
+    on('play', () => send(0, 0));
+    on('pause', () => send(1, 0));
+    on('stop', () => send(2, 0));
+    on('seekto', d => send(5, Math.round((d.seekTime || 0) * 1000)));
+    on('seekbackward', d => send(6, -Math.round((d.seekOffset || 10) * 1000)));
+    on('seekforward', d => send(6, Math.round((d.seekOffset || 10) * 1000)));
+});
+// (the next and previous actions only where there is an item: the browser shows a button for each handler)
+EM_JS(void, ms_update, (int id, const char* title, const char* artist, const char* artwork, int playing, double positionMs, double durationMs,
+                        int hasNext, int hasPrevious), {
+    const s = navigator.mediaSession;
+    if (!s || Module.kompozMediaSession !== id) return;
+    const text = p => p ? UTF8ToString(p) : '';
+    const on = (action, handler) => { try { s.setActionHandler(action, handler); } catch (e) {} };
+    const send = (kind, value) => { if (Module.kompozMediaSession === id) _kompoz_media_command(id, kind, value); };
+    const art = text(artwork);
+    s.metadata = typeof MediaMetadata === 'undefined' ? null :
+        new MediaMetadata({title: text(title), artist: text(artist), artwork: art ? [{src: art}] : []});
+    s.playbackState = playing ? 'playing' : 'paused';
+    on('nexttrack', hasNext ? () => send(3, 0) : null);
+    on('previoustrack', hasPrevious ? () => send(4, 0) : null);
+    try {
+        if (durationMs > 0) s.setPositionState({duration: durationMs / 1000, position: Math.min(positionMs, durationMs) / 1000, playbackRate: 1});
+        else s.setPositionState();
+    } catch (e) {}
+});
+EM_JS_DEPS(ms_update, "$UTF8ToString");
+EM_JS(void, ms_release, (int id), {
+    const s = navigator.mediaSession;
+    if (!s || Module.kompozMediaSession !== id) return;
+    Module.kompozMediaSession = 0;
+    for (const action of ['play', 'pause', 'stop', 'seekto', 'seekbackward', 'seekforward', 'nexttrack', 'previoustrack'])
+        try { s.setActionHandler(action, null); } catch (e) {}
+    s.metadata = null;
+    s.playbackState = 'none';
+});
 
 EM_JS(void, md_start, (), { Module.kompozDownloads.start(); });
 EM_JS(void, md_download, (const char* uri, const char* headers), { Module.kompozDownloads.download(UTF8ToString(uri), UTF8ToString(headers)); });
@@ -944,11 +1023,47 @@ private:
     bool audioOnly_;
 };
 
+// The media sessions' command handlers, by their number.
+std::map<int, std::function<void(SessionCommand)>>& mediaSessions() {
+    static std::map<int, std::function<void(SessionCommand)>> handlers;
+    return handlers;
+}
+
 // loadVideoThumbnail's waiting callers, by their grab's number.
 std::map<int, std::function<void(std::optional<detail::VideoFrame>)>>& thumbnails() {
     static std::map<int, std::function<void(std::optional<detail::VideoFrame>)>> waiting;
     return waiting;
 }
+
+// The page's media session (navigator.mediaSession): the latest one started is the page's.
+class WebMediaSession final : public PlatformMediaSession {
+public:
+    WebMediaSession() {
+        static int next = 0;
+        id_ = ++next;
+    }
+    ~WebMediaSession() override { release(); }
+    void start(std::function<void(SessionCommand)> onCommand) override {
+        if (released_) return;
+        mediaSessions()[id_] = std::move(onCommand);
+        ms_start(id_);
+    }
+    void update(const SessionState& s) override {
+        if (released_ || !mediaSessions().count(id_)) return;
+        ms_update(id_, s.title ? s.title->c_str() : nullptr, s.artist ? s.artist->c_str() : nullptr, s.artworkUri ? s.artworkUri->c_str() : nullptr,
+                  s.playing, double(s.positionMs), double(s.durationMs), s.hasNext, s.hasPrevious);
+    }
+    void release() override {
+        if (released_) return;
+        released_ = true;
+        mediaSessions().erase(id_);
+        ms_release(id_);
+    }
+
+private:
+    int id_ = 0;
+    bool released_ = false;
+};
 
 Session* session(int id) {
     auto it = sessions().find(id);
@@ -974,6 +1089,8 @@ void init() {
             for (const auto& [name, value] : headers) lines += name + "\t" + value + "\n";
         vt_grab(id, uri.c_str(), double(positionMs) / 1000, maxSize, lines.c_str());
     });
+    // The system's media controls: navigator.mediaSession.
+    detail::setPlatformMediaSessionFactory([] { return std::make_shared<WebMediaSession>(); });
     // MediaDownloads: the page's downloader (Cache Storage), the sessions playing what it stored.
     md_install();
     detail::setMediaDownloader({[] { md_start(); },
@@ -1008,6 +1125,23 @@ EMSCRIPTEN_KEEPALIVE void kompoz_video_metadata(int id, const char* scheme, cons
 }
 EMSCRIPTEN_KEEPALIVE void kompoz_video_error(int id, int kind, const char* message) {
     if (auto* s = session(id)) s->error(kind, message);
+}
+// An action of the page's media session (ms_start's kinds).
+EMSCRIPTEN_KEEPALIVE void kompoz_media_command(int id, int kind, double value) {
+    auto& handlers = kompoz::videohtml::mediaSessions();
+    auto it = handlers.find(id);
+    if (it == handlers.end() || !it->second) return;
+    using C = kompoz::SessionCommand;
+    switch (kind) {
+    case 0: return it->second(C::Play{});
+    case 1: return it->second(C::Pause{});
+    case 2: return it->second(C::Stop{});
+    case 3: return it->second(C::Next{});
+    case 4: return it->second(C::Previous{});
+    case 5: return it->second(C::SeekTo{int64_t(value)});
+    case 6: return it->second(C::SeekBy{int64_t(value)});
+    default: return;
+    }
 }
 // A thumbnail's frame (vt_grab's), or none (zeros).
 EMSCRIPTEN_KEEPALIVE void kompoz_video_thumbnail(int id, int width, int height, const uint8_t* rgba) {

@@ -44,6 +44,8 @@ android {
     sourceSets["main"].java.srcDir(File(kompozRoot, "platform/android/java"))
     // The video player's engine (Media3's ExoPlayer; its libraries below): an app without videos leaves it out.
     sourceSets["main"].java.srcDir(File(kompozRoot, "platform/android/java-media3"))
+    // The system's media controls (MediaSessionEffect: Media3's MediaSession; media3-session below).
+    sourceSets["main"].java.srcDir(File(kompozRoot, "platform/android/java-media3-session"))
     sourceSets["main"].assets.srcDir(File(kompozRoot, "assets"))  // the library's fonts
     sourceSets["main"].assets.srcDir(File(exampleDir, "assets"))  // the showcase's images
 
@@ -62,4 +64,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
     implementation("androidx.media3:media3-exoplayer-smoothstreaming:1.11.1")
+    // The system's media controls (as Nucleus's media-session).
+    implementation("androidx.media3:media3-session:1.11.1")
 }

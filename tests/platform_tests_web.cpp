@@ -8,6 +8,7 @@
 #include "../platform/web/video_html.hpp"
 #include "../platform/web/webview_iframe.hpp"
 #include "kompoz/media_downloads.hpp"
+#include "kompoz/media_session.hpp"
 #include "kompoz/videoplayer.hpp"
 #include "kompoz/webview.hpp"
 
@@ -316,6 +317,40 @@ void videoIsPlayedByTheBrowser() {
         std::optional<detail::VideoFrame> fitted = frameOf(beside("frames.mp4"), 500, 40);
         CHECK(fitted && fitted->width == 40 && fitted->height == 30);
         CHECK(!frameOf(beside("hls/master.m3u8"), 0, 320) && !frameOf(beside("missing.mp4"), 0, 320));
+    }
+    // The system's media controls (navigator.mediaSession): what it shows, its actions as commands,
+    // nothing once released.
+    {
+        std::shared_ptr<PlatformMediaSession> media = platformMediaSession();
+        std::vector<std::string> commands;
+        media->start([&](SessionCommand c) {
+            if (std::holds_alternative<SessionCommand::SeekTo>(c.kompoz_value)) commands.push_back("seek to " + std::to_string(std::get<SessionCommand::SeekTo>(c.kompoz_value).positionMs));
+            else if (std::holds_alternative<SessionCommand::SeekBy>(c.kompoz_value)) commands.push_back("seek by " + std::to_string(std::get<SessionCommand::SeekBy>(c.kompoz_value).offsetMs));
+            else if (std::holds_alternative<SessionCommand::Pause>(c.kompoz_value)) commands.push_back("pause");
+            else if (std::holds_alternative<SessionCommand::Next>(c.kompoz_value)) commands.push_back("next");
+            else commands.push_back("other");
+        });
+        media->update({.title = "Sintel", .artist = "Blender", .artworkUri = "https://x/a.png", .playing = true, .positionMs = 12000, .durationMs = 52000,
+                       .hasNext = true});
+        auto shown = [] {
+            char* text = static_cast<char*>(EM_ASM_PTR({
+                const s = navigator.mediaSession;
+                const m = s.metadata;
+                return stringToNewUTF8(m ? [m.title, m.artist, m.artwork.length ? m.artwork[0].src : '', s.playbackState].join('|') : '|||' + s.playbackState);
+            }));
+            std::string out = text;
+            std::free(text);
+            return out;
+        };
+        std::printf("  media session: %s\n", shown().c_str());
+        CHECK(shown() == "Sintel|Blender|https://x/a.png|playing");
+        int id = EM_ASM_INT({ return Module.kompozMediaSession; });
+        EM_ASM({ _kompoz_media_command($0, 1, 0); _kompoz_media_command($0, 5, 30000); _kompoz_media_command($0, 6, -10000); _kompoz_media_command($0, 3, 0); }, id);
+        CHECK((commands == std::vector<std::string>{"pause", "seek to 30000", "seek by -10000", "next"}));
+        media->release();
+        CHECK(shown() == "|||none");
+        EM_ASM({ _kompoz_media_command($0, 1, 0); }, id);
+        CHECK(commands.size() == 4);
     }
     {
         auto heard = std::make_shared<SessionHeard>();

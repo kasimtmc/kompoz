@@ -12,11 +12,14 @@
 #include "../common/audio_effects.hpp"
 
 #include <kompoz/media_downloads.hpp>
+#include <kompoz/media_session.hpp>
 #include <kompoz/runtime.hpp>
 #include <kompoz/videoplayer.hpp>
 
 #include <jni.h>
 
+#include <atomic>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -46,6 +49,8 @@ jclass gClass = nullptr;  // KompozVideoPlayer (none: the app isn't built with M
 jmethodID gNew, gPlay, gPause, gSeek, gSeekMode, gSetVolume, gSetRate, gPitch, gSkipSilence, gLooping, gQueueNext, gClearNext, gSelect, gClearSelection,
     gPosition, gSeekable, gDisplayed, gStats, gSetOutputSize, gClearCache, gRelease;
 jmethodID gPipSupported, gEnterPip, gPipAuto;
+jclass gSession = nullptr;  // KompozMediaSession (the system's media controls: Media3's MediaSession)
+jmethodID gSessionStart, gSessionUpdate, gSessionRelease;
 jclass gThumbnail = nullptr;  // KompozVideoThumbnail (loadVideoThumbnail: MediaMetadataRetriever)
 jmethodID gThumbnailGrab;
 jclass gDownloads = nullptr;  // KompozMediaDownloads (MediaDownloads: Media3's DownloadManager)
@@ -222,6 +227,67 @@ private:
     detail::PlaybackOptions options_;
 };
 
+// The system's media controls: a KompozMediaSession of Java's each, its commands back through
+// nativeCommand by the session's number.
+std::mutex& mediaSessionsLock() {
+    static std::mutex m;
+    return m;
+}
+std::map<jlong, std::function<void(SessionCommand)>>& mediaSessions() {
+    static std::map<jlong, std::function<void(SessionCommand)>> handlers;
+    return handlers;
+}
+class AndroidMediaSession final : public PlatformMediaSession {
+public:
+    AndroidMediaSession() {
+        static std::atomic<jlong> next{0};
+        id_ = ++next;
+    }
+    ~AndroidMediaSession() override { release(); }
+    void start(std::function<void(SessionCommand)> onCommand) override {
+        if (session_ || released_) return;
+        {
+            std::lock_guard lock(mediaSessionsLock());
+            mediaSessions()[id_] = std::move(onCommand);
+        }
+        JNIEnv* e = env();
+        jobject local = e->CallStaticObjectMethod(gSession, gSessionStart, gActivity, id_);
+        if (failed(e) || !local) return;
+        session_ = e->NewGlobalRef(local);
+        e->DeleteLocalRef(local);
+    }
+    void update(const SessionState& s) override {
+        if (!session_ || released_) return;
+        JNIEnv* e = env();
+        auto text = [&](const std::optional<std::string>& t) { return t ? e->NewStringUTF(t->c_str()) : nullptr; };
+        jstring title = text(s.title), artist = text(s.artist), artwork = text(s.artworkUri);
+        e->CallVoidMethod(session_, gSessionUpdate, title, artist, artwork, jboolean(s.playing), jlong(s.positionMs), jlong(s.durationMs),
+                          jboolean(s.hasNext), jboolean(s.hasPrevious));
+        failed(e);
+        for (jstring t : {title, artist, artwork})
+            if (t) e->DeleteLocalRef(t);
+    }
+    void release() override {
+        if (released_) return;
+        released_ = true;
+        {
+            std::lock_guard lock(mediaSessionsLock());
+            mediaSessions().erase(id_);
+        }
+        if (!session_) return;
+        JNIEnv* e = env();
+        e->CallVoidMethod(session_, gSessionRelease);
+        failed(e);
+        e->DeleteGlobalRef(session_);
+        session_ = nullptr;
+    }
+
+private:
+    jlong id_ = 0;
+    jobject session_ = nullptr;
+    bool released_ = false;
+};
+
 AndroidSession* sessionOf(jlong p) { return reinterpret_cast<AndroidSession*>(p); }
 
 MediaInfo infoOf(JNIEnv* env, jint width, jint height, jlong durationMs, jboolean hasAudio, jfloat frameRate, jstring title, jstring mimeType,
@@ -352,6 +418,24 @@ void init(void* envPointer, void* activity) {
     detail::setPlaybackEngineFactory([](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> {
         return std::make_unique<AndroidEngine>(std::move(options));
     });
+    // The system's media controls: Media3's MediaSession (platform/android/java-media3-session, where
+    // the app has it).
+    if (!gSession) {
+        jclass local = e->FindClass("dev/kompoz/KompozMediaSession");
+        if (local && !e->ExceptionCheck()) {
+            gSession = static_cast<jclass>(e->NewGlobalRef(local));
+            e->DeleteLocalRef(local);
+            gSessionStart = e->GetStaticMethodID(gSession, "start", "(Ldev/kompoz/KompozActivity;J)Ldev/kompoz/KompozMediaSession;");
+            gSessionUpdate = e->GetMethodID(gSession, "update", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJZZ)V");
+            gSessionRelease = e->GetMethodID(gSession, "release", "()V");
+            if (failed(e)) {
+                e->DeleteGlobalRef(gSession);
+                gSession = nullptr;
+            }
+        }
+        e->ExceptionClear();
+    }
+    if (gSession) detail::setPlatformMediaSessionFactory([] { return std::make_shared<AndroidMediaSession>(); });
     // MediaDownloads: Media3's DownloadManager (KompozMediaDownloads), the players reading its cache.
     if (!gDownloads) {
         jclass local = e->FindClass("dev/kompoz/KompozMediaDownloads");
@@ -501,4 +585,25 @@ extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozMediaDownloads_nativeDow
         list.push_back(std::move(d));
     }
     kompoz::detail::publishMediaDownloads(std::move(list));
+}
+
+// A command from KompozMediaSession's player (0 play, 1 pause, 2 stop, 3 next, 4 previous, 5 seek to).
+extern "C" JNIEXPORT void JNICALL Java_dev_kompoz_KompozMediaSession_nativeCommand(JNIEnv*, jclass, jlong id, jint kind, jlong value) {
+    using kompoz::SessionCommand;
+    std::function<void(SessionCommand)> send;
+    {
+        std::lock_guard lock(kompoz::android_video::mediaSessionsLock());
+        auto& handlers = kompoz::android_video::mediaSessions();
+        if (auto it = handlers.find(id); it != handlers.end()) send = it->second;
+    }
+    if (!send) return;
+    switch (kind) {
+    case 0: return send(SessionCommand::Play{});
+    case 1: return send(SessionCommand::Pause{});
+    case 2: return send(SessionCommand::Stop{});
+    case 3: return send(SessionCommand::Next{});
+    case 4: return send(SessionCommand::Previous{});
+    case 5: return send(SessionCommand::SeekTo{int64_t(value)});
+    default: return;
+    }
 }

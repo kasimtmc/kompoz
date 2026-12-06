@@ -15,11 +15,13 @@
 #include "../common/header_proxy.hpp"
 #include "../common/system.hpp"
 
+#include <kompoz/media_session.hpp>
 #include <kompoz/videoplayer.hpp>
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#import <MediaPlayer/MediaPlayer.h>
 #import <MediaToolbox/MediaToolbox.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -960,7 +962,12 @@ void grabFrame(const std::string& uri, int64_t positionMs, int maxSize, const st
                                                              if (result != AVAssetImageGeneratorSucceeded || !image) return (*shared)(std::nullopt);
                                                              int w = int(CGImageGetWidth(image)), h = int(CGImageGetHeight(image));
                                                              detail::VideoFrame f{std::vector<uint8_t>(size_t(w) * size_t(h) * 4), w, h};
-                                                             CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                                                             // (in the picture's own color space: its values as decoded, as the
+                                                             // player's frames and the other platforms' thumbnails; no conversion)
+                                                             CGColorSpaceRef own = CGImageGetColorSpace(image);
+                                                             CGColorSpaceRef space = own && CGColorSpaceGetModel(own) == kCGColorSpaceModelRGB
+                                                                                         ? CGColorSpaceRetain(own)
+                                                                                         : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
                                                              CGContextRef context = CGBitmapContextCreate(f.rgba.data(), size_t(w), size_t(h), 8, size_t(w) * 4, space,
                                                                                                           kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
                                                              CGColorSpaceRelease(space);
@@ -974,6 +981,123 @@ void grabFrame(const std::string& uri, int64_t positionMs, int maxSize, const st
                          }];
 }
 
+// The system's media controls on macOS (Nucleus's Now Playing): MPNowPlayingInfoCenter shows the
+// state (its artwork fetched once, off the main thread), MPRemoteCommandCenter's commands (the media
+// keys, Control Center, a headset) go to the session; one for the app: the latest one started.
+class MacMediaSession final : public PlatformMediaSession {
+public:
+    MacMediaSession() {
+        static int next = 0;
+        id_ = ++next;
+    }
+    ~MacMediaSession() override { release(); }
+
+    void start(std::function<void(SessionCommand)> onCommand) override {
+        if (released_) return;
+        current() = id_;
+        auto send = std::make_shared<std::function<void(SessionCommand)>>(std::move(onCommand));
+        int mine = id_;
+        MPRemoteCommandCenter* center = [MPRemoteCommandCenter sharedCommandCenter];
+        auto on = [&](MPRemoteCommand* command, std::function<std::optional<SessionCommand>(MPRemoteCommandEvent*)> make) {
+            command.enabled = YES;
+            id token = [command addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
+              if (current() != mine) return MPRemoteCommandHandlerStatusCommandFailed;
+              std::optional<SessionCommand> c = make(event);
+              if (!c) return MPRemoteCommandHandlerStatusCommandFailed;
+              (*send)(*c);
+              return MPRemoteCommandHandlerStatusSuccess;
+            }];
+            targets_.push_back({command, token});
+        };
+        on(center.playCommand, [](MPRemoteCommandEvent*) { return SessionCommand::Play{}; });
+        on(center.pauseCommand, [](MPRemoteCommandEvent*) { return SessionCommand::Pause{}; });
+        on(center.togglePlayPauseCommand, [](MPRemoteCommandEvent*) { return SessionCommand::Toggle{}; });
+        on(center.stopCommand, [](MPRemoteCommandEvent*) { return SessionCommand::Stop{}; });
+        on(center.nextTrackCommand, [](MPRemoteCommandEvent*) { return SessionCommand::Next{}; });
+        on(center.previousTrackCommand, [](MPRemoteCommandEvent*) { return SessionCommand::Previous{}; });
+        on(center.changePlaybackPositionCommand, [](MPRemoteCommandEvent* e) -> std::optional<SessionCommand> {
+            if (![e isKindOfClass:[MPChangePlaybackPositionCommandEvent class]]) return std::nullopt;
+            return SessionCommand::SeekTo{int64_t(std::llround(((MPChangePlaybackPositionCommandEvent*)e).positionTime * 1000))};
+        });
+        center.skipForwardCommand.preferredIntervals = @[ @15 ];
+        center.skipBackwardCommand.preferredIntervals = @[ @15 ];
+        on(center.skipForwardCommand, [](MPRemoteCommandEvent* e) -> std::optional<SessionCommand> {
+            if (![e isKindOfClass:[MPSkipIntervalCommandEvent class]]) return std::nullopt;
+            return SessionCommand::SeekBy{int64_t(std::llround(((MPSkipIntervalCommandEvent*)e).interval * 1000))};
+        });
+        on(center.skipBackwardCommand, [](MPRemoteCommandEvent* e) -> std::optional<SessionCommand> {
+            if (![e isKindOfClass:[MPSkipIntervalCommandEvent class]]) return std::nullopt;
+            return SessionCommand::SeekBy{-int64_t(std::llround(((MPSkipIntervalCommandEvent*)e).interval * 1000))};
+        });
+    }
+
+    void update(const SessionState& s) override {
+        if (released_ || current() != id_) return;
+        NSMutableDictionary* info = [NSMutableDictionary dictionary];
+        if (s.title) info[MPMediaItemPropertyTitle] = @(s.title->c_str());
+        if (s.artist) info[MPMediaItemPropertyArtist] = @(s.artist->c_str());
+        if (s.durationMs > 0) info[MPMediaItemPropertyPlaybackDuration] = @(double(s.durationMs) / 1000);
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(double(s.positionMs) / 1000);
+        info[MPNowPlayingInfoPropertyPlaybackRate] = @(s.playing ? 1.0 : 0.0);
+        if (artwork_ && s.artworkUri == artworkUri_) info[MPMediaItemPropertyArtwork] = artwork_;
+        MPNowPlayingInfoCenter* center = [MPNowPlayingInfoCenter defaultCenter];
+        center.nowPlayingInfo = info;
+        center.playbackState = s.playing ? MPNowPlayingPlaybackStatePlaying : MPNowPlayingPlaybackStatePaused;
+        MPRemoteCommandCenter* commands = [MPRemoteCommandCenter sharedCommandCenter];
+        commands.nextTrackCommand.enabled = s.hasNext;
+        commands.previousTrackCommand.enabled = s.hasPrevious;
+        last_ = s;
+        if (s.artworkUri != artworkUri_) fetchArtwork(s.artworkUri);
+    }
+
+    void release() override {
+        if (released_) return;
+        released_ = true;
+        for (auto& [command, token] : targets_) [command removeTarget:token];
+        targets_.clear();
+        if (current() != id_) return;
+        current() = 0;
+        MPNowPlayingInfoCenter* center = [MPNowPlayingInfoCenter defaultCenter];
+        center.nowPlayingInfo = nil;
+        center.playbackState = MPNowPlayingPlaybackStateStopped;
+    }
+
+private:
+    static int& current() {
+        static int id = 0;
+        return id;
+    }
+    // The picture at `uri` (a URL or a path) read on a queue of the system's, shown with the next state.
+    void fetchArtwork(const std::optional<std::string>& uri) {
+        artworkUri_ = uri;
+        artwork_ = nil;
+        if (!uri) return;
+        NSString* text = @(uri->c_str());
+        NSURL* url = [text containsString:@"://"] ? [NSURL URLWithString:text] : [NSURL fileURLWithPath:text];
+        if (!url) return;
+        std::weak_ptr<bool> alive = alive_;
+        std::string wanted = *uri;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+          NSData* data = [NSData dataWithContentsOfURL:url];
+          NSImage* image = data ? [[NSImage alloc] initWithData:data] : nil;
+          if (!image) return;
+          dispatch_async(dispatch_get_main_queue(), ^{
+            if (alive.expired() || released_ || artworkUri_ != wanted) return;
+            artwork_ = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size requestHandler:^NSImage*(CGSize) { return image; }];
+            update(last_);
+          });
+        });
+    }
+
+    int id_ = 0;
+    bool released_ = false;
+    std::vector<std::pair<MPRemoteCommand*, id>> targets_;
+    SessionState last_;
+    std::optional<std::string> artworkUri_;
+    MPMediaItemArtwork* artwork_ = nil;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+};
+
 } // namespace
 
 void init() {
@@ -981,6 +1105,7 @@ void init() {
     detail::setPlaybackEngineFactory(
         [](detail::PlaybackOptions options) -> std::unique_ptr<detail::PlaybackEngine> { return std::make_unique<AvEngine>(options.audioOnly); });
     detail::setVideoFrameGrabber(grabFrame);
+    detail::setPlatformMediaSessionFactory([] { return std::make_shared<MacMediaSession>(); });
 }
 
 } // namespace kompoz::video_av

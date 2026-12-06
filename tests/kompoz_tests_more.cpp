@@ -18461,6 +18461,88 @@ TEST(video_thumbnails_come_from_the_platform_fitted_to_their_bound) {
     CHECK(!load([] { return loadVideoThumbnail("https://h/v.mp4", 0); }));
 }
 
+TEST(media_session_shows_the_player_and_carries_out_the_systems_commands) {
+    std::vector<std::string> log;
+    std::vector<FakeSession*> sessions;
+    useFakeEngine(log, sessions);
+    // The system's session of the test's own: what it showed, the commands it was given a way to send.
+    struct Shown final : PlatformMediaSession {
+        std::vector<SessionState> states;
+        std::function<void(SessionCommand)> send;
+        int releases = 0;
+        void update(const SessionState& s) override { states.push_back(s); }
+        void start(std::function<void(SessionCommand)> onCommand) override { send = std::move(onCommand); }
+        void release() override { ++releases; }
+    };
+    auto shown = std::make_shared<Shown>();
+    detail::setPlatformMediaSessionFactory([shown] { return shown; });
+    std::optional<MediaPlaybackState> state;
+    auto bound = mutableStateOf(true);
+    KompozTestRule rule([&] {
+        if (!state) state = createMediaPlaybackState();
+        if (bound.get()) MediaSessionEffect(*state);
+    });
+    MediaPlaybackState& s = *state;
+    rule.waitForIdle();
+    CHECK(shown->send != nullptr && !shown->states.empty() && !shown->states.back().title && !shown->states.back().playing);
+    // A playlist's first item: its title and artist (the second's title from the URI's last part), the
+    // duration, playing, the position in whole seconds, an item after it and none before.
+    s.setPlaylist({MediaItem("https://h/a.mp4?x=1", "A", "Artist", "https://h/a.png"), MediaItem("https://h/b.mp4?x=2")});
+    rule.waitForIdle();
+    sessions.back()->listener->onReady(movieInfo(60000));
+    rule.waitForIdle();
+    sessions.back()->at = 12345;
+    detail::tickPlayback();
+    rule.waitForIdle();
+    SessionState now = shown->states.back();
+    CHECK(now.title == std::optional<std::string>("A") && now.artist == std::optional<std::string>("Artist") &&
+          now.artworkUri == std::optional<std::string>("https://h/a.png"));
+    CHECK(now.playing && now.durationMs == 60000 && now.positionMs == 12000 && now.hasNext && !now.hasPrevious);
+    // Unchanged: not shown again.
+    size_t count = shown->states.size();
+    rule.waitForIdle();
+    CHECK(shown->states.size() == count);
+    // The system's commands, from another thread, carried out on the UI thread.
+    auto send = [&](SessionCommand c) {
+        std::thread([&, c] { shown->send(c); }).join();
+        rule.waitForIdle();
+    };
+    send(SessionCommand::Pause{});
+    CHECK(!s.isPlaying() && !shown->states.back().playing);
+    send(SessionCommand::Toggle{});
+    CHECK(s.isPlaying());
+    send(SessionCommand::SeekTo{30000});
+    CHECK(s.positionMs() == 30000);
+    send(SessionCommand::SeekBy{-10000});
+    CHECK(s.positionMs() == 20000);
+    send(SessionCommand::Next{});
+    CHECK(s.currentIndex() == 1);
+    CHECK(shown->states.back().title == std::optional<std::string>("b.mp4") && shown->states.back().hasPrevious && !shown->states.back().hasNext);
+    send(SessionCommand::Previous{});
+    CHECK(s.currentIndex() == 0);
+    sessions.back()->listener->onReady(movieInfo(60000));  // (the item opened again: its media there)
+    rule.waitForIdle();
+    send(SessionCommand::Stop{});
+    CHECK(!s.isPlaying() && s.positionMs() == 0);
+    send(SessionCommand::Play{});
+    CHECK(s.isPlaying());
+    // Out of the composition: released, its commands no longer heard.
+    bound.set(false);
+    rule.waitForIdle();
+    CHECK(shown->releases == 1);
+    std::thread([&] { shown->send(SessionCommand::Pause{}); }).join();
+    rule.waitForIdle();
+    CHECK(s.isPlaying());
+    // None of the platform's: a silent one.
+    detail::setPlatformMediaSessionFactory({});
+    MediaSessionBinding silent(s);
+    silent.close();
+    silent.close();
+    CHECK(detail::sessionStateOf(s).title == std::optional<std::string>("A"));
+    s.dispose();
+    detail::setPlaybackEngineFactory({});
+}
+
 TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_cues_and_overlay) {
     std::vector<std::string> log;
     std::vector<FakeSession*> sessions;

@@ -58,6 +58,7 @@
 #include "webview.hpp"
 #include "videoplayer.hpp"
 #include "media_downloads.hpp"
+#include "media_session.hpp"
 #include "tray.hpp"
 #include "tree.hpp"
 #include "viewmodel.hpp"
