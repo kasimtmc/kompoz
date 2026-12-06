@@ -65,6 +65,15 @@
   picture is drawn again over the next frames until it settles (the browser can hand over a frame not decoded yet:
   the first one was sometimes black). With every platform's player a session of its own now, the older engine
   interface (`detail::VideoEngine`) is gone: a platform gives a `detail::PlaybackEngine`.
+- **Video player: offline downloads** (stage 6, Nucleus's `MediaDownloads`): `MediaDownloads.download(uri, headers)`
+  stores a file, or an HLS stream with everything its playlists name (rewritten to local names), and a player opening
+  that URI plays the stored copy until `MediaDownloads.remove(uri)`; `MediaDownloads.downloads` (a `StateFlow` of
+  `MediaDownload`s: `DownloadState`, bytes stored, the size, the error) lists them, the next run too. On Linux, Windows
+  and macOS Kompoz's downloader (two at a time, the platform's HTTP client, the app's data directory,
+  `KOMPOZ_MEDIA_DOWNLOADS`), a stored stream served by the loopback server (byte ranges); DASH and Smooth Streaming
+  not downloaded there, as Nucleus's desktop. Tested in the unit tests (Nucleus's playlist cases, a stream and a file
+  stored, failures, the next run, removal during a download) and on Linux downloading the HLS copy and the test movie
+  and playing them with the server gone. The showcase downloads the item playing.
 - **Video player: streams** (stage 6, Nucleus's `media-hls`, `media-dash`, `media-smoothstreaming`): HLS, DASH and
   Smooth Streaming. On the web the CMake targets `kompoz::media_hls`, `kompoz::media_dash` and
   `kompoz::media_smoothstreaming` put hls.js 1.7.4 and dash.js 5.3.0 (`scripts/fetch-deps.sh`) and Kompoz's JS over them

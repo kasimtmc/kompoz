@@ -57,6 +57,7 @@
 #include "color_picker.hpp"
 #include "webview.hpp"
 #include "videoplayer.hpp"
+#include "media_downloads.hpp"
 #include "tray.hpp"
 #include "tree.hpp"
 #include "viewmodel.hpp"

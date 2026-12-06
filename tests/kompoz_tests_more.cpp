@@ -18228,6 +18228,170 @@ TEST(media_playback_tracks_live_windows_seek_modes_and_stats) {
     detail::setPlaybackEngineFactory({});
 }
 
+TEST(media_downloads_resolve_read_and_rewrite_hls_playlists_as_nucleus) {
+    // (Nucleus's OfflineDownloaderTest)
+    std::string base = "https://cdn.example/a/b/master.m3u8?token=1";
+    CHECK(detail::resolveMediaUrl(base, "v1/index.m3u8") == "https://cdn.example/a/b/v1/index.m3u8");
+    CHECK(detail::resolveMediaUrl(base, "../seg.ts") == "https://cdn.example/a/seg.ts");
+    CHECK(detail::resolveMediaUrl(base, "/root.ts") == "https://cdn.example/root.ts");
+    CHECK(detail::resolveMediaUrl(base, "//other.example/x.ts") == "https://other.example/x.ts");
+    CHECK(detail::resolveMediaUrl(base, "http://abs.example/y.ts") == "http://abs.example/y.ts");
+    CHECK(detail::resolveMediaUrl(base, "seg.ts?part=2") == "https://cdn.example/a/b/seg.ts?part=2");
+    CHECK(detail::resolveMediaUrl("/fixtures/hls.m3u8", "hls-0.m4s") == "/fixtures/hls-0.m4s");
+    CHECK(detail::mediaUrlExtension("https://h/a/Seg0.M4S?x=1") == ".m4s" && detail::mediaUrlExtension("https://h/a/v.1/seg").empty() &&
+          detail::mediaUrlExtension("https://h/a.toolongext").empty());
+    std::string master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",URI=\"audio/en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nvideo/720\n"
+                         "#EXT-X-I-FRAME-STREAM-INF:URI=\"iframes.m3u8\"";
+    CHECK((detail::hlsReferences(master) ==
+           std::vector<detail::HlsReference>{{"audio/en.m3u8", true}, {"video/720", true}, {"iframes.m3u8", true}}));
+    std::string media = "#EXTM3U\r\n#EXT-X-MAP:URI=\"init.mp4\"\r\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://key\"\r\n#EXTINF:2.0,\r\nseg0.m4s";
+    CHECK((detail::hlsReferences(media) == std::vector<detail::HlsReference>{{"init.mp4", false}, {"seg0.m4s", false}}));
+    std::string rewritten = detail::rewriteHlsPlaylist(media, [](const std::string& u) { return "local-" + u; });
+    CHECK(rewritten.find("URI=\"local-init.mp4\"") != std::string::npos && rewritten.find("\nlocal-seg0.m4s") != std::string::npos &&
+          rewritten.find("URI=\"local-skd://key\"") != std::string::npos);
+}
+
+TEST(media_downloads_store_files_and_hls_streams_for_offline_playback) {
+    vfs::path root = vfs::temp_directory_path() / "kompoz-media-downloads-test", other = root.string() + "-other";
+    vfs::remove_all(root), vfs::remove_all(other);
+    // A server of the test's own: what it has, what was asked (with which headers).
+    std::map<std::string, std::string> remote{
+        {"https://h/m.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv/p.m3u8\n"},
+        {"https://h/v/p.m3u8", "#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:2,\ns0.m4s\n#EXTINF:2,\ns1.m4s\n"},
+        {"https://h/v/i.mp4", "0123456789"},
+        {"https://h/v/s0.m4s", "0123456789"},
+        {"https://h/v/s1.m4s", "0123456789"},
+        {"https://h/movie.MP4?sig=1", std::string(100000, 'm')},
+    };
+    auto asked = std::make_shared<std::vector<std::string>>();
+    auto mutex = std::make_shared<std::mutex>();
+    auto platform = [&](vfs::path dir) {
+        return detail::MediaDownloadsPlatform{
+            dir,
+            [remote, asked, mutex](const std::string& url, const std::map<std::string, std::string>& headers,
+                                   const std::function<bool(const detail::MediaFetchResponse&)>& response,
+                                   const std::function<bool(const uint8_t*, size_t)>& body) {
+                {
+                    std::lock_guard lock(*mutex);
+                    asked->push_back(url + (headers.count("Authorization") ? " " + headers.at("Authorization") : ""));
+                }
+                auto it = remote.find(url);
+                if (it == remote.end()) return response({404, {}}), true;
+                if (!response({200, {{"Content-Length", std::to_string(it->second.size())}}})) return true;
+                for (size_t at = 0; at < it->second.size(); at += 4096)
+                    if (!body(reinterpret_cast<const uint8_t*>(it->second.data()) + at, std::min<size_t>(4096, it->second.size() - at))) break;
+                return true;
+            },
+            [](const vfs::path& file) { return "served:" + file.filename().string(); }};
+    };
+    detail::setMediaDownloadsPlatform(platform(root));
+    auto find = [](const std::string& uri) -> std::optional<MediaDownload> {
+        for (const MediaDownload& d : MediaDownloads::downloads.value())
+            if (d.uri == uri) return d;
+        return std::nullopt;
+    };
+    auto until = [&](const std::string& uri, DownloadState state) {
+        for (int i = 0; i < 500; ++i) {
+            if (auto d = find(uri); d && d->state == state) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    };
+    auto read = [](const vfs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    CHECK(MediaDownloads::downloads.value().empty());
+    // An HLS stream: every playlist and resource under its local name, the playlists rewritten to
+    // them, the headers on every request; its entry served.
+    MediaDownloads::download("https://h/m.m3u8", {{"Authorization", "Bearer k"}});
+    CHECK(find("https://h/m.m3u8").has_value());
+    CHECK(until("https://h/m.m3u8", DownloadState::COMPLETED));
+    vfs::path stream;
+    for (const auto& entry : vfs::directory_iterator(root))
+        if (vfs::exists(entry.path() / "index.m3u8")) stream = entry.path();
+    CHECK(!stream.empty() && read(stream / "r2.mp4") == "0123456789" && read(stream / "r4.m4s") == "0123456789");
+    CHECK(read(stream / "index.m3u8").find("\np1.m3u8") != std::string::npos);
+    CHECK(read(stream / "p1.m3u8").find("URI=\"r2.mp4\"") != std::string::npos && read(stream / "p1.m3u8").find("\nr3.m4s") != std::string::npos);
+    {
+        std::lock_guard lock(*mutex);
+        CHECK((*asked == std::vector<std::string>{"https://h/m.m3u8 Bearer k", "https://h/v/p.m3u8 Bearer k", "https://h/v/i.mp4 Bearer k",
+                                                  "https://h/v/s0.m4s Bearer k", "https://h/v/s1.m4s Bearer k"}));
+    }
+    auto hls = find("https://h/m.m3u8");
+    int64_t files = int64_t(read(stream / "index.m3u8").size() + read(stream / "p1.m3u8").size()) + 30;
+    CHECK(hls && hls->bytesDownloaded == files && hls->totalBytes == files && !hls->error);
+    CHECK(detail::storedMediaUri("https://h/m.m3u8") == std::optional<std::string>("served:index.m3u8"));
+    // Downloading it again does nothing.
+    MediaDownloads::download("https://h/m.m3u8");
+    CHECK(find("https://h/m.m3u8")->state == DownloadState::COMPLETED && asked->size() == 5);
+    // A file: its size from Content-Length, its extension kept; played from its path.
+    MediaDownloads::download("https://h/movie.MP4?sig=1");
+    CHECK(until("https://h/movie.MP4?sig=1", DownloadState::COMPLETED));
+    auto movie = find("https://h/movie.MP4?sig=1");
+    CHECK(movie && movie->bytesDownloaded == 100000 && movie->totalBytes == 100000);
+    std::optional<std::string> path = detail::storedMediaUri("https://h/movie.MP4?sig=1");
+    CHECK(path && path->ends_with("media.mp4") && read(vfs::path(*path)) == std::string(100000, 'm'));
+    // A player opening a stored URI plays the stored copy (no headers: no request).
+    {
+        std::vector<std::string> log;
+        std::vector<FakeSession*> sessions;
+        useFakeEngine(log, sessions);
+        KompozTestRule rule([&] {});
+        MediaPlaybackState s = createMediaPlaybackState();
+        s.openUri("https://h/movie.MP4?sig=1", std::map<std::string, std::string>{{"Authorization", "Bearer k"}});
+        rule.waitForIdle();
+        CHECK(!sessions.empty() && sessions.back()->uri == *path && sessions.back()->headers.empty());
+        s.dispose();
+        detail::setPlaybackEngineFactory({});
+    }
+    // Failures: an HTTP error, a DASH manifest (not crawled here); tried again, a failed one starts over.
+    MediaDownloads::download("https://h/gone.mp4");
+    MediaDownloads::download("https://h/live.mpd");
+    CHECK(until("https://h/gone.mp4", DownloadState::FAILED) && until("https://h/live.mpd", DownloadState::FAILED));
+    CHECK(find("https://h/gone.mp4")->error == std::optional<std::string>("HTTP 404 for https://h/gone.mp4"));
+    CHECK(find("https://h/live.mpd")->error.value_or("").find("DASH") != std::string::npos);
+    CHECK(!detail::storedMediaUri("https://h/gone.mp4"));
+    size_t before = asked->size();
+    MediaDownloads::download("https://h/gone.mp4");
+    CHECK(until("https://h/gone.mp4", DownloadState::FAILED) && asked->size() == before + 1);
+    // The next run lists them: stored ones whole, failed ones failed.
+    detail::setMediaDownloadsPlatform(platform(other));
+    CHECK(MediaDownloads::downloads.value().empty());
+    detail::setMediaDownloadsPlatform(platform(root));
+    CHECK(MediaDownloads::downloads.value().size() == 4 && find("https://h/m.m3u8")->state == DownloadState::COMPLETED &&
+          find("https://h/movie.MP4?sig=1")->totalBytes == 100000 && find("https://h/live.mpd")->state == DownloadState::FAILED);
+    CHECK(detail::storedMediaUri("https://h/movie.MP4?sig=1") == path);
+    // A download the app quit during: failed, its part gone.
+    vfs::create_directories(root / "0123456789abcdef.part");
+    std::ofstream(root / "0123456789abcdef.part" / "download.properties") << "uri=https://h/quit.mp4\nstate=DOWNLOADING\n";
+    detail::setMediaDownloadsPlatform(platform(other));
+    detail::setMediaDownloadsPlatform(platform(root));
+    CHECK(find("https://h/quit.mp4")->state == DownloadState::FAILED && find("https://h/quit.mp4")->error == std::optional<std::string>("interrupted"));
+    CHECK(!vfs::exists(root / "0123456789abcdef.part"));
+    // Removed: off the list, its files gone, played from the network again.
+    MediaDownloads::remove("https://h/m.m3u8");
+    MediaDownloads::remove("https://h/quit.mp4");
+    CHECK(!find("https://h/m.m3u8") && !vfs::exists(stream) && !detail::storedMediaUri("https://h/m.m3u8"));
+    // One removed while it downloads: stopped, nothing of it stays, and it can start again.
+    remote["https://h/big.mp4"] = std::string(4 << 20, 'b');
+    detail::setMediaDownloadsPlatform(platform(root));  // (the same directory: the list kept)
+    CHECK(MediaDownloads::downloads.value().size() == 3);
+    MediaDownloads::download("https://h/big.mp4");
+    MediaDownloads::remove("https://h/big.mp4");
+    CHECK(!find("https://h/big.mp4"));
+    MediaDownloads::download("https://h/big.mp4");
+    CHECK(until("https://h/big.mp4", DownloadState::COMPLETED) && find("https://h/big.mp4")->bytesDownloaded == (4 << 20));
+    for (const MediaDownload& d : MediaDownloads::downloads.value()) MediaDownloads::remove(d.uri);
+    CHECK(MediaDownloads::downloads.value().empty());
+    int left = 0;
+    for (int i = 0; i < 200 && (left = int(std::distance(vfs::directory_iterator(root), vfs::directory_iterator()))) > 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(left == 0);
+    detail::setMediaDownloadsPlatform({});
+    vfs::remove_all(root), vfs::remove_all(other);
+}
+
 TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_cues_and_overlay) {
     std::vector<std::string> log;
     std::vector<FakeSession*> sessions;

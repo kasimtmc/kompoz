@@ -950,6 +950,9 @@ void headersGoThroughTheProxy() {
 // (exactly, and to a key frame), played to its end at twice the speed; a Matroska file with two
 // sound tracks and subtitles, its tracks listed, chosen and the subtitles' text told; a file that
 // isn't media, and one that isn't there, said so.
+#ifdef KOMPOZ_CURL
+#include "test_offline_downloads.hpp"
+#endif
 namespace kompoz::platform {
 void useGstVideoEngine();
 }
@@ -1074,6 +1077,9 @@ void videoIsPlayedByGStreamer() {
         CHECK(asked("/hls/red1.ts") && asked("/dash/chunk-1-2.m4s"));
         CHECK(server.header("x-kompoz") == "1");
     }
+#ifdef KOMPOZ_CURL
+    downloadsArePlayedOffline(*engine, dir / "downloads");  // (libcurl downloading)
+#endif
     // Tracks: two sound tracks (en, tr) and subtitles (tr), the subtitles off until chosen, their
     // text told as the position reaches it.
     auto tracksHeard = std::make_shared<SessionHeard>();

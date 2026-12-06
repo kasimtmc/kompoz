@@ -6,6 +6,7 @@
 
 #include <kompoz/display_list.hpp>
 #include <kompoz/videoplayer.hpp>
+#include <kompoz/media_downloads.hpp>
 #include <kompoz/host.hpp>
 #include <kompoz/preview.hpp>
 #include <kompoz/tray.hpp>
@@ -16,12 +17,14 @@
 #include "../gpu/renderer.hpp"
 #include "../common/font_system.hpp"
 #include "../common/image_loader.hpp"
+#include "../common/header_proxy.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <format>
@@ -1066,6 +1069,18 @@ bool AppCore::start(int argc, char** argv) {
         if (auto preview = platform.option("KOMPOZ_PREVIEW")) kompoz::detail::showPreview(app.config, preview->c_str());  // a preview instead of the app
         app.appTitle = app.config.title;
         startImageDiskCache(app.config.title, app.config.imageDiskCacheBytes);
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+        // MediaDownloads: Kompoz's downloader into the app's data directory (KOMPOZ_MEDIA_DOWNLOADS's
+        // instead), with the header proxy's HTTP client; a stored stream served by its loopback server.
+        {
+            std::filesystem::path downloads;
+            if (const char* own = std::getenv("KOMPOZ_MEDIA_DOWNLOADS"); own && *own)
+                downloads = std::filesystem::path(std::u8string(own, own + std::strlen(own)));
+            else if (std::filesystem::path base = appDataDirectory(app.config.title); !base.empty())
+                downloads = base / "media-downloads";
+            kompoz::detail::setMediaDownloadsPlatform({downloads, proxyMediaFetch(), servedFileUri});
+        }
+#endif
         // Which GPU draws, for the app's windows all (Application's gpuPriority, KOMPOZ_GPU_PRIORITY's).
         gpu::Priority priority = app.config.gpuPriority == kompoz::GpuPriority::Integrated ? gpu::Priority::Integrated
                                  : app.config.gpuPriority == kompoz::GpuPriority::Discrete ? gpu::Priority::Discrete

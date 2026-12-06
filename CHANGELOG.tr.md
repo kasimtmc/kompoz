@@ -67,6 +67,16 @@
   vermediyse ağın). Duraklatılmış bir resim oturana dek sonraki karelerde yeniden çizilir (tarayıcı henüz
   çözülmemiş bir kare verebilir: ilki bazen siyahtı). Artık her platformun oynatıcısı kendi oturumu olduğundan eski
   motor arayüzü (`detail::VideoEngine`) kaldırıldı: bir platform bir `detail::PlaybackEngine` verir.
+- **Video oynatıcı: çevrimdışı indirmeler** (6. aşama, Nucleus'un `MediaDownloads`'ı): `MediaDownloads.download(uri,
+  headers)` bir dosyayı ya da çalma listelerinin andığı her şeyle (yerel adlara yeniden yazılmış) bir HLS akışını
+  kaydeder; o URI'yi açan bir oynatıcı `MediaDownloads.remove(uri)`'ye dek kaydedilmiş kopyayı oynatır;
+  `MediaDownloads.downloads` (bir `MediaDownload` `StateFlow`'u: `DownloadState`, kaydedilen baytlar, boyut, hata)
+  onları listeler, bir sonraki çalışmada da. Linux, Windows ve macOS'ta Kompoz'un indiricisi (ikişer ikişer,
+  platformun HTTP istemcisi, uygulamanın veri dizini, `KOMPOZ_MEDIA_DOWNLOADS`), kaydedilmiş bir akışı yerel sunucu
+  sunar (bayt aralıklarıyla); DASH ve Smooth Streaming orada indirilmez, masaüstündeki Nucleus'ta olduğu gibi. Birim
+  testlerinde (Nucleus'un çalma listesi durumları, kaydedilen bir akış ve bir dosya, hatalar, bir sonraki çalışma,
+  indirme sürerken silme) ve Linux'ta HLS kopyası ile test filmi indirilip sunucu kapanmışken oynatılarak denendi.
+  Gösterim oynayan öğeyi indirir.
 - **Video oynatıcı: akışlar** (6. aşama, Nucleus'un `media-hls`, `media-dash`, `media-smoothstreaming`'i): HLS, DASH
   ve Smooth Streaming. Web'de `kompoz::media_hls`, `kompoz::media_dash` ve `kompoz::media_smoothstreaming` CMake
   hedefleri hls.js 1.7.4 ile dash.js 5.3.0'ı (`scripts/fetch-deps.sh`) ve Kompoz'un onların üzerindeki JS'ini

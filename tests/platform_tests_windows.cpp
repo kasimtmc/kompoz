@@ -734,6 +734,8 @@ bool hasSoundOutput() {
     return has;
 }
 
+#include "test_offline_downloads.hpp"
+
 // The media player's engine on Media Foundation's Media Engine: a little H.264 and AAC movie
 // (tests/data/red.mp4: red, 64x48, 24 fps, two seconds, stereo at 44.1 kHz) opened (what is known
 // of it, its first frame red), scaled, sought, looped by the engine, played to its end at twice the
@@ -913,6 +915,7 @@ void videoIsPlayedByMediaFoundation() {
         CHECK(std::count(paths.begin(), paths.end(), std::string("/hls/red1.ts")) > 0);
         CHECK(server.header("x-kompoz") == "1");
     }
+    downloadsArePlayedOffline(*engine, fs::temp_directory_path() / "kompoz-downloads-test");  // (WinINet downloading)
     // Tracks: two sound tracks, the engine's default playing, the other chosen, then the default again.
     auto tracksHeard = std::make_shared<SessionHeard>();
     session = engine->open(KOMPOZ_TEST_DATA "tracks.mp4", tracksHeard, {});

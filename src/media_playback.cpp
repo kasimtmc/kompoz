@@ -6,6 +6,7 @@
 #include "media_playback_data.hpp"
 
 #include <kompoz/filekit.hpp>
+#include <kompoz/media_downloads.hpp>
 #include <kompoz/videoplayer.hpp>
 
 #include <algorithm>
@@ -215,7 +216,9 @@ std::unique_ptr<PlaybackSession> MediaPlaybackData::openSession(const MediaItem&
     l->self = l;
     l->data = weak_from_this();
     l->generation = openRequest;
-    std::unique_ptr<PlaybackSession> s = engine->open(item.uri, l, item.headers);
+    // (a stored download plays from the device: MediaDownloads)
+    std::optional<std::string> stored = storedMediaUri(item.uri);
+    std::unique_ptr<PlaybackSession> s = stored ? engine->open(*stored, l, {}) : engine->open(item.uri, l, item.headers);
     l->session = s.get();
     listenerOut = l;
     return s;

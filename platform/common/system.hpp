@@ -29,6 +29,11 @@ void setAssetReader(std::function<std::vector<uint8_t>(const std::string& path)>
 std::filesystem::path appCacheDirectory(const std::string& appName);
 void setCacheDirectory(std::filesystem::path directory);
 
+// The app's own data directory, where the system keeps what apps store for good (Linux's
+// $XDG_DATA_HOME/kompoz/<app>, Windows' %LOCALAPPDATA%\Kompoz\<app>, macOS' Application
+// Support/<app>); empty on Android and the web (their platforms' own).
+std::filesystem::path appDataDirectory(const std::string& appName);
+
 // What a module working on a thread of its own (a screen reader's bridge, the accent color's
 // listener) tells the platform with: `notify` (from that thread) that it has something for the
 // main thread, which then asks it; `threadDone` as its thread ends.

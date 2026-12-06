@@ -7,8 +7,11 @@
 // resolve to the proxy too and carry the headers; byte ranges, status codes and the body pass
 // through as they are.
 
+#include <kompoz/media_downloads.hpp>
+
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <string>
@@ -30,6 +33,19 @@ using ProxyFetch = std::function<bool(const std::string& method, const std::stri
 // The platform's HTTP client (Windows': WinINet, set here; macOS': NSURLSession, set by its video
 // engine; elsewhere libcurl's where Kompoz has it).
 void setProxyFetch(ProxyFetch fetch);
+
+// The HTTP client the proxy forwards with (none: there is none here), for others to fetch with
+// (MediaDownloads').
+ProxyFetch proxyFetch();
+
+// A file served by the same loopback server, its directory's other files beside it (a stored HLS
+// stream: Media Foundation's and AVFoundation's HLS sources read over HTTP, not from files); its path
+// where nothing can listen.
+std::string servedFileUri(const std::filesystem::path& file);
+
+// MediaDownloads' HTTP client: proxyFetch's, looked up at each request (macOS' is set by its video
+// engine).
+detail::MediaFetch proxyMediaFetch();
 
 // The URI itself without headers or when it isn't http(s); else its URL through the proxy (started
 // on the first).

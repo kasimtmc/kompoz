@@ -550,7 +550,7 @@ fun WebViewSection() {
 // item before and after, the slider seeking where the finger leaves it, the times, the volume, the
 // speed, repeating, the sound tracks the media has, Turkish subtitles from the app's assets; the
 // sound louder, its bass, silences skipped where the player can, the output's level measured),
-// fullscreen in a window of its own; picture-in-picture where the phone has it (going in as the app
+// fullscreen in a window of its own; the item playing downloaded for offline playback; picture-in-picture where the phone has it (going in as the app
 // leaves, once enabled); what the player found out, and its errors.
 @Kompozable
 fun VideoPlayerSection() {
@@ -677,6 +677,32 @@ fun VideoPlayerSection() {
                     Text("Resim içinde resim", modifier = Modifier.padding(start = 8.dp))
                 }
                 TextButton(onClick = { scope.launch { playerState.enterPip() } }, enabled = playerState.isPipEnabled) { Text("Şimdi gir") }
+            }
+        }
+        // (the item playing kept for offline playback: downloaded, its progress, removed; played from
+        // the device from then on)
+        val downloads by MediaDownloads.downloads.collectAsState()
+        if (playerState.currentIndex >= 0) {
+            val uri = playerState.playlist[playerState.currentIndex].uri
+            val download = downloads.firstOrNull { it.uri == uri }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (download == null || download.state == DownloadState.FAILED) {
+                    TextButton(onClick = { MediaDownloads.download(uri) }) { Text("İndir") }
+                    if (download?.error != null) {
+                        Text(download.error ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (download.state == DownloadState.COMPLETED) {
+                    Text("İndirildi · ${download.bytesDownloaded / 1_000_000} MB", style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = { MediaDownloads.remove(uri) }) { Text("Sil") }
+                } else {
+                    if (download.totalBytes > 0) {
+                        LinearProgressIndicator(progress = { download.bytesDownloaded.toFloat() / download.totalBytes }, modifier = Modifier.width(160.dp))
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.width(160.dp))
+                    }
+                    Text("${download.bytesDownloaded / 1_000_000} MB", style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = { MediaDownloads.remove(uri) }) { Text("Durdur") }
+                }
             }
         }
         val metadata = playerState.metadata

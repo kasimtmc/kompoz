@@ -136,6 +136,26 @@ std::filesystem::path appCacheDirectory(const std::string& appName) {
 #endif
 }
 
+std::filesystem::path appDataDirectory(const std::string& appName) {
+#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
+    (void)appName;  // (the browser's storage; Android's files directory, its platform's)
+    return {};
+#else
+    std::string name;  // (a name that makes a directory, as the cache's)
+    for (char c : appName) name += (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || uint8_t(c) >= 0x80) ? c : '_';
+    if (name.empty() || name[0] == '.') name = "app" + name;
+#if defined(_WIN32)
+    if (const wchar_t* local = _wgetenv(L"LOCALAPPDATA")) return std::filesystem::path(local) / "Kompoz" / utf8Path(name);
+#elif defined(__APPLE__)
+    if (const char* home = std::getenv("HOME")) return std::filesystem::path(home) / "Library" / "Application Support" / utf8Path(name);
+#else
+    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "kompoz" / name;
+    if (const char* home = std::getenv("HOME")) return std::filesystem::path(home) / ".local" / "share" / "kompoz" / name;
+#endif
+    return {};
+#endif
+}
+
 // The language the environment asks for (LANGUAGE, LC_ALL, LC_MESSAGES, LANG: "tr_TR.UTF-8" is
 // "tr"); on Windows, where those are seldom set, the user's locale.
 std::string preferredLanguage() {

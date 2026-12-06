@@ -26,7 +26,9 @@
 #include <atomic>
 #include <cctype>
 #include <cstring>
+#include <fstream>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 
 namespace kompoz::platform {
@@ -80,6 +82,7 @@ const char* reason(int status) {
 struct Route {
     std::string origin;  // scheme://host[:port]
     std::map<std::string, std::string> headers;
+    std::filesystem::path directory;  // (or a stored download's files: servedFileUri)
 };
 
 struct Proxy {
@@ -92,6 +95,55 @@ struct Proxy {
 Proxy& proxy() {
     static auto* p = new Proxy;  // (for the process: its threads may outlive main)
     return *p;
+}
+
+// A file of a route's directory, byte ranges as asked.
+void serveFile(Socket client, const std::string& method, const std::filesystem::path& directory, std::string name, const std::string& range) {
+    auto answer = [&](int status, const std::string& headers) {
+        std::string head = "HTTP/1.1 " + std::to_string(status) + " " + reason(status) + "\r\n" + headers + "Connection: close\r\n\r\n";
+        return sendAll(client, head.data(), head.size());
+    };
+    name = name.substr(0, name.find_first_of("?#"));
+    std::ifstream in;
+    if (!name.empty() && name.find("..") == std::string::npos && name.find('\\') == std::string::npos)
+        in.open(directory / std::filesystem::path(std::u8string(name.begin(), name.end())), std::ios::binary | std::ios::ate);
+    if (!in) return void(answer(404, "Content-Length: 0\r\n"));
+    int64_t length = int64_t(in.tellg()), from = 0, to = length - 1;
+    bool partial = false;
+    if (size_t eq = range.find('='); eq != std::string::npos && lower(range.substr(0, eq)) == "bytes") {
+        std::string spec = range.substr(eq + 1);
+        size_t dash = spec.find('-');
+        try {
+            if (dash == 0) {
+                from = std::max<int64_t>(0, length - std::stoll(spec.substr(1)));
+            } else if (dash != std::string::npos) {
+                from = std::stoll(spec.substr(0, dash));
+                if (dash + 1 < spec.size()) to = std::min(to, int64_t(std::stoll(spec.substr(dash + 1))));
+            }
+            partial = true;
+        } catch (...) {
+        }
+        if (partial && (from >= length || from > to))
+            return void(answer(416, "Content-Range: bytes */" + std::to_string(length) + "\r\nContent-Length: 0\r\n"));
+    }
+    std::string type = "application/octet-stream";
+    std::string lowered = lower(name);
+    if (lowered.ends_with(".m3u8")) type = "application/vnd.apple.mpegurl";
+    else if (lowered.ends_with(".ts")) type = "video/mp2t";
+    else if (lowered.ends_with(".mp4") || lowered.ends_with(".m4s")) type = "video/mp4";
+    else if (lowered.ends_with(".aac")) type = "audio/aac";
+    else if (lowered.ends_with(".vtt") || lowered.ends_with(".webvtt")) type = "text/vtt";
+    std::string headers = "Content-Type: " + type + "\r\nAccept-Ranges: bytes\r\nContent-Length: " + std::to_string(to - from + 1) + "\r\n";
+    if (partial) headers += "Content-Range: bytes " + std::to_string(from) + "-" + std::to_string(to) + "/" + std::to_string(length) + "\r\n";
+    if (!answer(partial ? 206 : 200, headers) || method == "HEAD") return;
+    in.seekg(from);
+    char buffer[65536];
+    for (int64_t left = to - from + 1; left > 0;) {
+        in.read(buffer, std::streamsize(std::min<int64_t>(left, int64_t(sizeof buffer))));
+        std::streamsize got = in.gcount();
+        if (got <= 0 || !sendAll(client, buffer, size_t(got))) break;
+        left -= got;
+    }
 }
 
 // One connection: its request read, forwarded, its answer written back; then closed.
@@ -134,9 +186,13 @@ void serve(Socket client) {
     {
         std::lock_guard l(proxy().lock);
         auto it = proxy().routes.find(key);
-        if (it == proxy().routes.end() || !proxy().fetch) return fail(404);
+        if (it == proxy().routes.end() || (it->second.directory.empty() && !proxy().fetch)) return fail(404);
         route = it->second;
         fetch = proxy().fetch;
+    }
+    if (!route.directory.empty()) {
+        serveFile(client, method, route.directory, rest, range);
+        return closeSocket(client);
     }
     std::map<std::string, std::string> headers = route.headers;
     if (!range.empty()) headers["Range"] = range;
@@ -349,6 +405,40 @@ ProxyFetch defaultFetch() {
 void setProxyFetch(ProxyFetch fetch) {
     std::lock_guard l(proxy().lock);
     proxy().fetch = std::move(fetch);
+}
+
+ProxyFetch proxyFetch() {
+    std::lock_guard l(proxy().lock);
+    if (!proxy().fetch) proxy().fetch = defaultFetch();
+    return proxy().fetch;
+}
+
+detail::MediaFetch proxyMediaFetch() {
+    return [](const std::string& url, const std::map<std::string, std::string>& headers,
+              const std::function<bool(const detail::MediaFetchResponse&)>& response, const std::function<bool(const uint8_t*, size_t)>& body) {
+        ProxyFetch fetch = proxyFetch();
+        if (!fetch) throw std::runtime_error("no HTTP client here to download with");
+        return fetch("GET", url, headers, [&](const ProxyResponse& r) { return response({r.status, r.headers}); }, body);
+    };
+}
+
+std::string servedFileUri(const std::filesystem::path& file) {
+    Proxy& p = proxy();
+    std::lock_guard l(p.lock);
+    std::u8string name = file.filename().u8string();
+    int port = listening();
+    if (!port) {
+        std::u8string path = file.u8string();
+        return std::string(path.begin(), path.end());
+    }
+    std::string key;
+    for (const auto& [k, route] : p.routes)
+        if (route.directory == file.parent_path()) key = k;
+    if (key.empty()) {
+        key = "d" + std::to_string(++p.next);
+        p.routes[key] = Route{{}, {}, file.parent_path()};
+    }
+    return "http://127.0.0.1:" + std::to_string(port) + "/" + key + "/" + std::string(name.begin(), name.end());
 }
 
 std::string proxiedUri(const std::string& uri, const std::map<std::string, std::string>& headers) {
