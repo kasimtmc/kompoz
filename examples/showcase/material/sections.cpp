@@ -750,6 +750,39 @@ fun VideoPlayerSection() {
     }
 }
 
+// AudioPlayer (Nucleus's audio-player): a short piece of music from Wikimedia Commons, sound only (the
+// platform's decoders, as the video player's): played and paused, what it is doing, where it stands,
+// its volume.
+@Kompozable
+fun AudioPlayerSection() {
+    val live = rememberAudioPlayerLiveState()
+    val music = "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c8/Example.ogg/Example.ogg.mp3"
+    Section("AudioPlayer · rememberAudioPlayerLiveState") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(onClick = {
+                if (live.state == AudioPlayerState.PLAYING) live.player.pause()
+                else if (live.state == AudioPlayerState.IDLE) live.player.play(music)
+                else live.player.play()
+            }) {
+                Icon(if (live.state == AudioPlayerState.PLAYING) Icons.Default.Pause else Icons.Default.PlayArrow,
+                     contentDescription = if (live.state == AudioPlayerState.PLAYING) "Duraklat" else "Çal")
+            }
+            Text("${live.position / 1000} / ${live.duration / 1000} sn", style = MaterialTheme.typography.labelLarge)
+            val doing = when (live.state) {
+                AudioPlayerState.PLAYING -> "Çalıyor"
+                AudioPlayerState.PAUSED -> "Duraklatıldı"
+                AudioPlayerState.BUFFERING -> "Yükleniyor"
+                AudioPlayerState.IDLE -> "Hazır"
+            }
+            Text(doing, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Ses", style = MaterialTheme.typography.labelMedium)
+            Slider(value = live.volume, onValueChange = { live.player.setVolume(it) }, modifier = Modifier.width(160.dp))
+        }
+    }
+}
+
 // InteractionSource: what the user is doing to a component, read as state (a button that
 // shrinks while held, a card with its own pressed and hover looks instead of the overlay) or
 // heard one by one (the button's log; a read-only field that opens a date picker when tapped).

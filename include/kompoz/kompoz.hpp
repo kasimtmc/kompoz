@@ -59,6 +59,7 @@
 #include "videoplayer.hpp"
 #include "media_downloads.hpp"
 #include "media_session.hpp"
+#include "audio_player.hpp"
 #include "tray.hpp"
 #include "tree.hpp"
 #include "viewmodel.hpp"

@@ -22,6 +22,7 @@ fun MaterialScreen(modifier: Modifier, colorSource: MutableState<ColorSource>, n
         ColorPickerSection()
         WebViewSection()
         VideoPlayerSection()
+        AudioPlayerSection()
         DatePickerSection()
         TimePickerSection()
         InteractionSection()

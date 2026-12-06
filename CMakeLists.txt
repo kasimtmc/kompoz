@@ -92,6 +92,7 @@ add_library(kompoz_core STATIC
     src/media_playback.cpp
     src/media_downloads.cpp
     src/media_session.cpp
+    src/audio_player.cpp
     src/text_mask.cpp
     src/flexbox.cpp
     src/grid.cpp

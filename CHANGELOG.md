@@ -65,6 +65,11 @@
   picture is drawn again over the next frames until it settles (the browser can hand over a frame not decoded yet:
   the first one was sometimes black). With every platform's player a session of its own now, the older engine
   interface (`detail::VideoEngine`) is gone: a platform gives a `detail::PlaybackEngine`.
+- **AudioPlayer** (stage 6, Nucleus's `audio-player`): sound only on a sound-only `MediaPlaybackState` (the video
+  player's engines): `play(url, loop)` and `play(items, startIndex)`, the transport, `AudioPlayerState`, the position,
+  duration, volume and rate (clamped), the playlist's settings, tracks, `setOnErrorListener`, `release`, and
+  `rememberAudioPlayerLiveState` (`ComposeAudioPlayerLiveState`). Tested in the unit tests with the tests' engine. The
+  showcase plays a piece of music from Wikimedia Commons.
 - **Video player: the system's media controls** (stage 6, Nucleus's `media-session`): `MediaSessionEffect` /
   `MediaSessionBinding` show a player's item, state, position and duration where the system shows what plays, and carry
   out the media keys', a headset's, the notification's and the lock screen's `SessionCommand`s. Linux: MPRIS over the

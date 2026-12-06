@@ -67,6 +67,11 @@
   vermediyse ağın). Duraklatılmış bir resim oturana dek sonraki karelerde yeniden çizilir (tarayıcı henüz
   çözülmemiş bir kare verebilir: ilki bazen siyahtı). Artık her platformun oynatıcısı kendi oturumu olduğundan eski
   motor arayüzü (`detail::VideoEngine`) kaldırıldı: bir platform bir `detail::PlaybackEngine` verir.
+- **AudioPlayer** (6. aşama, Nucleus'un `audio-player`'ı): yalnızca sesli bir `MediaPlaybackState` üzerinde (video
+  oynatıcının motorları) yalnızca ses: `play(url, loop)` ve `play(items, startIndex)`, oynatma denetimleri,
+  `AudioPlayerState`, konum, süre, ses düzeyi ve hız (sınırlanmış), çalma listesinin ayarları, parçalar,
+  `setOnErrorListener`, `release` ve `rememberAudioPlayerLiveState` (`ComposeAudioPlayerLiveState`). Birim
+  testlerinde testlerin motoruyla denendi. Gösterim Wikimedia Commons'tan bir müzik parçası çalar.
 - **Video oynatıcı: sistemin medya denetimleri** (6. aşama, Nucleus'un `media-session`'ı): `MediaSessionEffect` /
   `MediaSessionBinding` bir oynatıcının öğesini, durumunu, konumunu ve süresini sistemin oynayanı gösterdiği yerde
   gösterir; medya tuşlarının, bir kulaklığın, bildirimin ve kilit ekranının `SessionCommand`'larını yerine getirir.

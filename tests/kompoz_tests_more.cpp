@@ -18543,6 +18543,64 @@ TEST(media_session_shows_the_player_and_carries_out_the_systems_commands) {
     detail::setPlaybackEngineFactory({});
 }
 
+TEST(audio_player_plays_sound_only_as_nucleus_audio_player) {
+    std::vector<std::string> log;
+    std::vector<FakeSession*> sessions;
+    std::optional<detail::PlaybackOptions> given;
+    useFakeEngine(log, sessions, &given);
+    std::optional<ComposeAudioPlayerLiveState> live;
+    auto shown = mutableStateOf(true);
+    KompozTestRule rule([&] {
+        if (shown.get()) live = rememberAudioPlayerLiveState();
+    });
+    AudioPlayer player = live->player;
+    // Sound only; nothing yet.
+    CHECK(given && given->audioOnly);
+    CHECK(player.state() == AudioPlayerState::IDLE && !player.currentPosition() && !player.currentDuration() && player.currentVolume() == 1);
+    // A URL, looping: buffering, then playing once ready; the live state follows.
+    std::vector<std::optional<std::string>> errors;
+    player.setOnErrorListener([&](std::optional<std::string> m) { errors.push_back(m); });
+    player.play("https://h/track.mp3", true);
+    CHECK(player.state() == AudioPlayerState::BUFFERING && player.loop());
+    rule.waitForIdle();
+    sessions.back()->listener->onReady(movieInfo(180000));
+    rule.waitForIdle();
+    CHECK(player.state() == AudioPlayerState::PLAYING && player.isPlaying() && player.currentDuration() == std::optional<int64_t>(180000));
+    CHECK(live->state == AudioPlayerState::PLAYING && live->duration == 180000);
+    player.seekTo(60000);
+    player.pause();
+    rule.waitForIdle();
+    CHECK(player.state() == AudioPlayerState::PAUSED && player.positionMs() == 60000 && live->position == 60000);
+    // Clamped: the volume to 0..1, the rate to 0.25..2.
+    player.setVolume(3);
+    player.setRate(9);
+    CHECK(player.volume() == 1 && player.rate() == 2);
+    player.setVolume(0.4f);
+    player.setRate(0.1f);
+    CHECK(player.volume() == 0.4f && player.rate() == 0.25f);
+    rule.waitForIdle();
+    CHECK(live->volume == 0.4f);
+    // A playlist: its items, the next one, its index told.
+    std::vector<int> changed;
+    player.setOnItemChanged([&](int i) { changed.push_back(i); });
+    player.play({MediaItem("https://h/a.mp3"), MediaItem("https://h/b.mp3")}, 1);
+    rule.waitForIdle();
+    CHECK(player.playlist().size() == 2 && player.currentIndex() == 1);
+    player.previous();
+    rule.waitForIdle();
+    CHECK(player.currentIndex() == 0);
+    // A failure, to the listener (its message).
+    sessions.back()->listener->onError(detail::SessionErrorKind::Network, "offline");
+    rule.waitForIdle();
+    CHECK(!errors.empty() && errors.back() == std::optional<std::string>("offline") && player.error().has_value());
+    CHECK(player.state() == AudioPlayerState::IDLE);
+    // Out of the composition: released.
+    shown.set(false);
+    rule.waitForIdle();
+    CHECK(std::find(log.begin(), log.end(), "release https://h/a.mp3") != log.end());
+    detail::setPlaybackEngineFactory({});
+}
+
 TEST(video_player_surface_draws_its_frames_scaled_with_subtitles_cues_and_overlay) {
     std::vector<std::string> log;
     std::vector<FakeSession*> sessions;
