@@ -532,7 +532,7 @@ void Structs::readText(std::string_view src) {
                     if (depth == 1 && looksLikeFunction(statement)) take();  // a function's body ends it
                     continue;
                 }
-                if (depth == 1 && c == ';') {
+                if (depth == 1 && c == ';' && parens == 0) {  // (not a lambda's in a constructor's initializer: get([f] { return f(); }))
                     take();
                     continue;
                 }

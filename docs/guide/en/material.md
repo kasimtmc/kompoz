@@ -600,7 +600,7 @@ fun Temperatures() {
 }
 ```
 
-In a transaction, `lineModel { … }` gives a line layer its series: `series(y…)` (the x-values 0, 1, 2…), `series(y)` a list of them, `series(x, y)` two lists; one `series` a line. `extras { it[key] = value }` keeps values beside the data (an `ExtraStore.Key<T>()` each) for the chart's lambdas, which get the `ExtraStore`. A transaction the same as the last changes nothing. `CartesianChartHost(chart, model)` shows a `CartesianChartModel` given directly instead. Where its height isn't set, the host is `chartAreaHeight` (192 dp) for the layer area and the room the axes need on top; `placeholder` shows until the first transaction. The host fits the content to its width where it is narrower (Vico's default zoom); scrolling, zooming and their animation come next.
+In a transaction, `lineModel { … }` gives a line layer its series: `series(y…)` (the x-values 0, 1, 2…), `series(y)` a list of them, `series(x, y)` two lists; one `series` a line. `extras { it[key] = value }` keeps values beside the data (an `ExtraStore.Key<T>()` each) for the chart's lambdas, which get the `ExtraStore`. A transaction the same as the last changes nothing. `CartesianChartHost(chart, model)` shows a `CartesianChartModel` given directly instead. Where its height isn't set, the host is `chartAreaHeight` (192 dp) for the layer area and the room the axes need on top; `placeholder` shows until the first transaction. The host fits the content to its width where it is narrower (Vico's default zoom); scrolling, zooming and their animation come later.
 
 A line layer draws each series as a `Line`, the provider's lines taken in turn (the theme's three colors by default):
 
@@ -635,6 +635,39 @@ CartesianChartHost(
 ```
 
 A `Line`'s `fill` paints the line (`LineFill.single(fill)`, or `LineFill.double(topFill, bottomFill, splitY)` above and below a y), its `stroke` is `LineStroke.Continuous(thickness, cap)` or `LineStroke.Dashed(thickness, cap, dashLength, gapLength)`, its `areaFill` fills between it and y = 0 (`AreaFill.single(fill, splitY)`, `AreaFill.double(…)`), its `pointProvider` puts a `Point` (a component, `size` across) on each value, its `interpolator` joins the values (`Interpolator.Sharp`, `cubic(curvature)`, `catmullRom(alpha)`), its `dataLabel` writes each value over its point (`dataLabelPosition`, `dataLabelValueFormatter`, `dataLabelRotationDegrees`). A `Fill` is a color or a brush. Kompoz has a `Fill` of its own too, the DrawScope's style, a value that is never called: kompozc writes `Fill(…)`, `Fill.Black` and `Fill.Transparent` as Vico's, and C++ says `vico::Fill`. The layer's `pointSpacing` is the room between two x-values (32 dp, the points' size added), its `rangeProvider` the y-range it shows: `CartesianLayerRangeProvider.auto()` (the default: from 0, or below it, to the largest value rounded up), `fixed(minX, maxX, minY, maxY)` or `Intrinsic`; `verticalAxisPosition = Axis.Position.Vertical.End` puts it on the end axis's scale.
+
+Columns: `columnModel { … }` in a transaction, `rememberColumnCartesianLayer()` in the chart. Each x's columns stand side by side in stacks, the stacks `stackSpacing` apart (8 dp) and the groups of them `groupSpacing` apart (16 dp); `stackKeyProvider` says which series share a stack: `StackKeyProvider.Grouped` (the default: each its own), `StackKeyProvider.Stacked` (all in one, one on another), or your own from the series' keys (`series(…, key = "Ankara")`; by default a series' index):
+
+```kotlin body
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+#! val modelProducer = remember { CartesianChartModelProducer() }
+LaunchedEffect(Unit) {
+    modelProducer.runTransaction {
+        columnModel {
+            series(40, 36, 38, 40, key = "Ankara")
+            series(250, 160, 100, 50, key = "Antalya")
+        }
+    }
+}
+CartesianChartHost(
+    rememberCartesianChart(
+        rememberColumnCartesianLayer(
+            ColumnCartesianLayer.ColumnProvider.series(
+                rememberLineComponent(fill = Fill(MaterialTheme.colorScheme.primary), thickness = 8.dp),
+                rememberLineComponent(fill = Fill(MaterialTheme.colorScheme.tertiary), thickness = 8.dp),
+            ),
+            stackKeyProvider = ColumnCartesianLayer.StackKeyProvider.Stacked,
+            dataLabel = rememberTextComponent(),
+        ),
+        startAxis = VerticalAxis.rememberStart(),
+        bottomAxis = HorizontalAxis.rememberBottom(),
+    ),
+    modelProducer,
+)
+```
+
+A column is a `LineComponent` (`thickness` its width, `shape` its corners), the `ColumnProvider`'s in turn by series (the theme's colors, 16 dp, by default). `dataLabel` writes each stack's total over it (under it where it is negative: `dataLabelPosition`, `dataLabelValueFormatter`, `dataLabelRotationDegrees`); `rangeProvider` and `verticalAxisPosition` are as a line layer's, the range reaching the stacks' sums. A chart can have both kinds of layers: `rememberCartesianChart(rememberColumnCartesianLayer(), rememberLineCartesianLayer(), …)` with `columnModel` and `lineModel` in one transaction.
 
 The axes, `VerticalAxis.rememberStart()` and `rememberEnd()`, `HorizontalAxis.rememberTop()` and `rememberBottom()`, are drawn with the theme's components by default (`rememberAxisLineComponent()`, `rememberAxisTickComponent()`, `rememberAxisGuidelineComponent()`: dashed, `rememberAxisLabelComponent()`); `line`, `tick`, `guideline` and `label` take others or `null`. `valueFormatter` writes the labels (`CartesianValueFormatter.decimal(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix)`, `yPercent()`, or your own: `CartesianValueFormatter { context, value, verticalAxisPosition -> … }`), `itemPlacer` says which values have one: `VerticalAxis.ItemPlacer.step(step)` and `count(count)`, `HorizontalAxis.ItemPlacer.aligned(spacing, offset)`, `segmented()` (labels between the x-values) and `extremes()`. `size` (`BaseAxis.Size.Auto(min, max)`, `Fixed`, `Text`), `labelRotationDegrees`, `tickLength`, `tickPosition`, `lineDrawingOrder`, `titleComponent` and `title` (with `titlePosition`), and the vertical axes' `horizontalLabelPosition` and `verticalLabelPosition`, are Vico's too. Components: `rememberLineComponent`, `rememberShapeComponent` (`fill`, `shape`, `margins`, `strokeFill`, `strokeThickness`) and `rememberTextComponent` (`style`, `lineCount`, `overflow`, `margins`, `padding`, `background`, `minWidth`). `ProvideVicoTheme(VicoTheme(…))` sets the colors the defaults take (`VicoTheme.Light()` and `Dark()`: the system's, by default).
 

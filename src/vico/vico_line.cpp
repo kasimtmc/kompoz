@@ -193,7 +193,9 @@ struct LineLayerImpl : CartesianLayer::Impl {
     CartesianLayerRangeProvider rangeProvider;
     std::optional<AxisPosition> verticalAxisPosition;
 
-    LineCartesianLayer::Line lineOf(int seriesIndex, const ExtraStore& extraStore) const { return lineProvider.getLine(seriesIndex, extraStore); }
+    LineCartesianLayer::Line lineOf(const LineCartesianLayerModel& model, size_t seriesIndex) const {
+        return lineProvider.getLine(model.seriesKeys()[seriesIndex], int(seriesIndex), model.extraStore());
+    }
 
     void draw(CartesianDrawingContext& context, const CartesianChartModel& chartModel, size_t index) override {
         if (index >= chartModel.lineModels.size()) return;
@@ -217,7 +219,7 @@ struct LineLayerImpl : CartesianLayer::Impl {
         canvas.save();
         for (size_t seriesIndex = 0; seriesIndex < model.series().size(); ++seriesIndex) {
             const auto& series = model.series()[seriesIndex];
-            LineCartesianLayer::Line line = lineOf(int(seriesIndex), model.extraStore());
+            LineCartesianLayer::Line line = lineOf(model, seriesIndex);
             float drawingStart = (ltr ? layer.x : layer.right()) + context.layoutDirectionMultiplier() * context.layerDimensions.startPadding() - context.scroll;
             std::vector<Offset> points;
             kt::Range<int> visible = collectPoints(context, line.interpolator, series, drawingStart, line.stroke.dashed, points);
@@ -365,7 +367,7 @@ struct LineLayerImpl : CartesianLayer::Impl {
         const LineCartesianLayerModel& model = chartModel.lineModels[index];
         float maxPointSize = 0;
         for (size_t i = 0; i < model.series().size(); ++i) {
-            LineCartesianLayer::Line line = lineOf(int(i), model.extraStore());
+            LineCartesianLayer::Line line = lineOf(model, i);
             if (line.pointProvider)
                 if (auto p = line.pointProvider->getLargestPoint(model.extraStore())) maxPointSize = std::max(maxPointSize, p->size);
         }
@@ -378,7 +380,7 @@ struct LineLayerImpl : CartesianLayer::Impl {
         const LineCartesianLayerModel& model = chartModel.lineModels[index];
         double minY = model.minY(), maxY = model.maxY();
         for (size_t i = 0; i < model.series().size(); ++i) {
-            LineCartesianLayer::Interpolator interpolator = lineOf(int(i), model.extraStore()).interpolator;
+            LineCartesianLayer::Interpolator interpolator = lineOf(model, i).interpolator;
             std::vector<double> y;
             for (const auto& e : model.series()[i]) y.push_back(e.y);
             kt::Range<double> r = interpolator.getYRange ? interpolator.getYRange(y)
@@ -395,7 +397,7 @@ struct LineLayerImpl : CartesianLayer::Impl {
         const LineCartesianLayerModel& model = chartModel.lineModels[index];
         float largest = 0;
         for (size_t i = 0; i < model.series().size(); ++i) {
-            LineCartesianLayer::Line line = lineOf(int(i), model.extraStore());
+            LineCartesianLayer::Line line = lineOf(model, i);
             float pointSize = 0;
             if (line.pointProvider)
                 if (auto p = line.pointProvider->getLargestPoint(model.extraStore())) pointSize = p->size;
@@ -502,7 +504,7 @@ LineCartesianLayer::PointProvider LineCartesianLayer::PointProvider::single(Poin
 LineCartesianLayer::LineProvider LineCartesianLayer::LineProvider::series(std::vector<Line> lines) {
     if (lines.empty()) throw std::invalid_argument("LineProvider.series: at least one line.");
     LineProvider p;
-    p.getLine = [lines](int seriesIndex, const ExtraStore&) { return lines[size_t(seriesIndex) % lines.size()]; };
+    p.getLine = [lines](const SeriesKey&, int seriesIndex, const ExtraStore&) { return lines[size_t(seriesIndex) % lines.size()]; };
     p.lines = std::move(lines);
     return p;
 }

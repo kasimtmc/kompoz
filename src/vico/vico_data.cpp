@@ -32,15 +32,13 @@ double gcdWithImpl(double a, double b, double threshold) {
 
 double gcdWith(double a, double b) { return roundToNearest(gcdWithImpl(a, b, std::pow(10.0, -kDoubleGcdDecimals - 1)), kDoubleGcdDecimals); }
 
-namespace {
-
-double xDeltaGcdOf(const std::vector<LineCartesianLayerEntry>& entries) {
-    if (entries.empty()) return 1;
+double detail::xDeltaGcdOf(const std::vector<double>& xs) {
+    if (xs.empty()) return 1;
     std::optional<double> gcd;
-    double previous = entries.front().x;
-    for (size_t i = 1; i < entries.size(); ++i) {
-        double delta = std::abs(entries[i].x - previous);
-        previous = entries[i].x;
+    double previous = xs.front();
+    for (size_t i = 1; i < xs.size(); ++i) {
+        double delta = std::abs(xs[i] - previous);
+        previous = xs[i];
         if (delta == 0) continue;
         if (gcd) {
             gcd = gcdWith(*gcd, delta);
@@ -52,61 +50,45 @@ double xDeltaGcdOf(const std::vector<LineCartesianLayerEntry>& entries) {
     return gcd.value_or(1);
 }
 
-} // namespace
-
 // ---- Models ----
 
-LineCartesianLayerModel::LineCartesianLayerModel(std::vector<std::vector<LineCartesianLayerEntry>> series, ExtraStore extraStore)
-    : extraStore_(std::move(extraStore)) {
-    if (series.empty()) throw std::invalid_argument("At least one series should be added.");
-    minX_ = minY_ = std::numeric_limits<double>::infinity();
-    maxX_ = maxY_ = -std::numeric_limits<double>::infinity();
-    for (size_t i = 0; i < series.size(); ++i) {
-        auto& entries = series[i];
-        if (entries.empty()) throw std::invalid_argument("Series can’t be empty.");
-        std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.x < b.x; });
-        for (auto& e : entries) {
-            e.seriesIndex = int(i);
-            minY_ = std::min(minY_, e.y), maxY_ = std::max(maxY_, e.y);
+ColumnCartesianLayerModel::ColumnCartesianLayerModel(std::vector<std::vector<ColumnCartesianLayerEntry>> series, std::vector<SeriesKey> seriesKeys,
+                                                     ExtraStore extraStore)
+    : SeriesLayerModel(std::move(series), std::move(seriesKeys), std::move(extraStore)) {
+    // (each x's negative and positive values summed: the stacked columns' reach, as Vico's getAggregateYRange)
+    std::map<double, std::pair<double, double>> sums;
+    for (const auto& s : series_)
+        for (const auto& e : s) {
+            auto& [negative, positive] = sums[e.x];
+            (e.y < 0 ? negative : positive) += e.y;
         }
-        minX_ = std::min(minX_, entries.front().x), maxX_ = std::max(maxX_, entries.back().x);
-    }
-    series_ = std::move(series);
+    minAggregateY_ = std::numeric_limits<double>::infinity(), maxAggregateY_ = -std::numeric_limits<double>::infinity();
+    for (const auto& [x, sum] : sums) minAggregateY_ = std::min(minAggregateY_, sum.first), maxAggregateY_ = std::max(maxAggregateY_, sum.second);
 }
 
-double LineCartesianLayerModel::getXDeltaGcd() const {
-    std::vector<LineCartesianLayerEntry> entries;  // (all series one after another, as Vico's flattened list)
-    for (const auto& s : series_) entries.insert(entries.end(), s.begin(), s.end());
-    return xDeltaGcdOf(entries);
+namespace {
+
+template <class F>
+void forEachModel(const CartesianChartModel& model, F f) {
+    for (const auto& m : model.lineModels) f(m.minX(), m.maxX(), m.getXDeltaGcd());
+    for (const auto& m : model.columnModels) f(m.minX(), m.maxX(), m.getXDeltaGcd());
 }
 
-void LineCartesianLayerModel::BuilderScope::series(const std::vector<double>& x, const std::vector<double>& y) {
-    std::vector<LineCartesianLayerEntry> entries;
-    for (size_t i = 0; i < std::min(x.size(), y.size()); ++i) entries.push_back({x[i], y[i], int(built.size())});
-    built.push_back(std::move(entries));
-}
-void LineCartesianLayerModel::BuilderScope::series(const std::vector<double>& y) {
-    std::vector<double> x(y.size());
-    for (size_t i = 0; i < y.size(); ++i) x[i] = double(i);
-    series(x, y);
-}
+} // namespace
 
 double CartesianChartModel::minX() const {
     double r = std::numeric_limits<double>::infinity();
-    for (const auto& m : lineModels) r = std::min(r, m.minX());
-    return lineModels.empty() ? 0 : r;
+    forEachModel(*this, [&](double minX, double, double) { r = std::min(r, minX); });
+    return empty() ? 0 : r;
 }
 double CartesianChartModel::maxX() const {
     double r = -std::numeric_limits<double>::infinity();
-    for (const auto& m : lineModels) r = std::max(r, m.maxX());
-    return lineModels.empty() ? 0 : r;
+    forEachModel(*this, [&](double, double maxX, double) { r = std::max(r, maxX); });
+    return empty() ? 0 : r;
 }
 double CartesianChartModel::getXDeltaGcd() const {
     std::optional<double> gcd;
-    for (const auto& m : lineModels) {
-        double g = m.getXDeltaGcd();
-        gcd = gcd ? gcdWith(*gcd, g) : g;
-    }
+    forEachModel(*this, [&](double, double, double g) { gcd = gcd ? gcdWith(*gcd, g) : g; });
     return gcd.value_or(1);
 }
 
@@ -257,7 +239,12 @@ CartesianChartModelProducer::CartesianChartModelProducer() : data_(std::make_sha
 void CartesianChartModelProducer::Transaction::lineModel(const std::function<void(LineCartesianLayerModel::BuilderScope&)>& block) {
     LineCartesianLayerModel::BuilderScope scope;
     block(scope);
-    model_.lineModels.emplace_back(std::move(scope.built));
+    model_.lineModels.emplace_back(std::move(scope.built), std::move(scope.keys));
+}
+void CartesianChartModelProducer::Transaction::columnModel(const std::function<void(ColumnCartesianLayerModel::BuilderScope&)>& block) {
+    ColumnCartesianLayerModel::BuilderScope scope;
+    block(scope);
+    model_.columnModels.emplace_back(std::move(scope.built), std::move(scope.keys));
 }
 void CartesianChartModelProducer::Transaction::extras(const std::function<void(ExtraStore&)>& block) { block(model_.extraStore); }
 
@@ -266,7 +253,9 @@ Task CartesianChartModelProducer::runTransaction(std::function<void(Transaction&
     Transaction transaction;
     block(transaction);
     // (the layers' models carry the transaction's extras, as Vico's completed partials)
-    for (auto& m : transaction.model_.lineModels) m = LineCartesianLayerModel(m.series(), transaction.model_.extraStore);
+    const ExtraStore& extras = transaction.model_.extraStore;
+    for (auto& m : transaction.model_.lineModels) m = LineCartesianLayerModel(m.series(), m.seriesKeys(), extras);
+    for (auto& m : transaction.model_.columnModels) m = ColumnCartesianLayerModel(m.series(), m.seriesKeys(), extras);
     std::optional<CartesianChartModel> model;
     if (!transaction.model_.empty()) model = std::move(transaction.model_);
     {

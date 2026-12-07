@@ -52,7 +52,7 @@ const std::set<std::string, std::less<>> kValueLambdas = {
     "removeIf", "removeAll", "ifEmpty", "ifBlank", "byValue", "rememberScrollableState", "rememberScrollable2DState",
     "staticKompozitionLocalOf", "CustomAccessibilityAction", "setProgress", "onKeyEvent", "onPreviewKeyEvent", "mediaQuery",
     "derivedMediaQuery", "SubkompozLayout", "rememberPagerState", "rememberCarouselState", "contentReceiver", "consume",
-    "CartesianValueFormatter"};  // (Vico's: CartesianValueFormatter { context, value, position -> … })
+    "CartesianValueFormatter", "StackKeyProvider"};  // (Vico's: CartesianValueFormatter { context, value, position -> … })
 
 // Functions whose lambda gives a nullable of what it is given (Compose's contentReceiver { content ->
 // gives what it left of it, null for nothing}): its returns of the two kinds made one type.
@@ -235,7 +235,9 @@ const std::map<std::string, std::string, std::less<>> kReceiverLambdas = {
     // (Vico's: modelProducer.runTransaction { lineModel { series(…) } }, LineCartesianLayerModel.build { series(…) })
     {"runTransaction", "vico::CartesianChartModelProducer::Transaction"},
     {"vico::CartesianChartModelProducer::Transaction.lineModel", "vico::LineCartesianLayerModel::BuilderScope"},
-    {"LineCartesianLayerModel.build", "vico::LineCartesianLayerModel::BuilderScope"}};
+    {"vico::CartesianChartModelProducer::Transaction.columnModel", "vico::ColumnCartesianLayerModel::BuilderScope"},
+    {"LineCartesianLayerModel.build", "vico::LineCartesianLayerModel::BuilderScope"},
+    {"ColumnCartesianLayerModel.build", "vico::ColumnCartesianLayerModel::BuilderScope"}};
 
 // Calls whose arguments by name are the fields of one C++ struct they take (Compose's parameters are
 // its fields): addPath(pathData = …, fill = …) is addPath(VectorPath{.pathData = …, .fill = …}).

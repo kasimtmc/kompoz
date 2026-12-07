@@ -636,6 +636,39 @@ CartesianChartHost(
 
 Bir `Line`'ın `fill`'i çizgiyi boyar (`LineFill.single(fill)` ya da bir y'nin üstünde ve altında `LineFill.double(topFill, bottomFill, splitY)`), `stroke`'u `LineStroke.Continuous(thickness, cap)` ya da `LineStroke.Dashed(thickness, cap, dashLength, gapLength)`'tir, `areaFill`'i onunla y = 0 arasını doldurur (`AreaFill.single(fill, splitY)`, `AreaFill.double(…)`), `pointProvider`'ı her değerin üstüne bir `Point` koyar (bir bileşen, `size` genişliğinde), `interpolator`'ı değerleri birleştirir (`Interpolator.Sharp`, `cubic(curvature)`, `catmullRom(alpha)`), `dataLabel`'ı her değeri noktasının üstüne yazar (`dataLabelPosition`, `dataLabelValueFormatter`, `dataLabelRotationDegrees`). Bir `Fill` bir renk ya da bir fırçadır. Kompoz'un kendine ait bir `Fill`'i de vardır, DrawScope'un biçemi; o hiç çağrılmayan bir değerdir: kompozc `Fill(…)`'i, `Fill.Black`'i ve `Fill.Transparent`'ı Vico'nunki olarak yazar, C++'ta `vico::Fill` denir. Katmanın `pointSpacing`'i iki x değeri arasındaki yerdir (32 dp, noktaların boyu eklenir), `rangeProvider`'ı gösterdiği y aralığıdır: `CartesianLayerRangeProvider.auto()` (varsayılan: 0'dan ya da altından en büyük değerin yukarı yuvarlanmışına), `fixed(minX, maxX, minY, maxY)` ya da `Intrinsic`; `verticalAxisPosition = Axis.Position.Vertical.End` onu bitiş ekseninin ölçeğine koyar.
 
+Sütunlar: işlemde `columnModel { … }`, grafikte `rememberColumnCartesianLayer()`. Her x'in sütunları yığınlar hâlinde yan yana durur; yığınlar arasında `stackSpacing` (8 dp), onların grupları arasında `groupSpacing` (16 dp) vardır; `stackKeyProvider` hangi serilerin bir yığını paylaştığını söyler: `StackKeyProvider.Grouped` (varsayılan: her biri kendi yığınında), `StackKeyProvider.Stacked` (hepsi bir yığında, biri ötekinin üstünde) ya da serilerin anahtarlarından sizin yazdığınız (`series(…, key = "Ankara")`; varsayılan olarak serinin sırası):
+
+```kotlin body
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+#! val modelProducer = remember { CartesianChartModelProducer() }
+LaunchedEffect(Unit) {
+    modelProducer.runTransaction {
+        columnModel {
+            series(40, 36, 38, 40, key = "Ankara")
+            series(250, 160, 100, 50, key = "Antalya")
+        }
+    }
+}
+CartesianChartHost(
+    rememberCartesianChart(
+        rememberColumnCartesianLayer(
+            ColumnCartesianLayer.ColumnProvider.series(
+                rememberLineComponent(fill = Fill(MaterialTheme.colorScheme.primary), thickness = 8.dp),
+                rememberLineComponent(fill = Fill(MaterialTheme.colorScheme.tertiary), thickness = 8.dp),
+            ),
+            stackKeyProvider = ColumnCartesianLayer.StackKeyProvider.Stacked,
+            dataLabel = rememberTextComponent(),
+        ),
+        startAxis = VerticalAxis.rememberStart(),
+        bottomAxis = HorizontalAxis.rememberBottom(),
+    ),
+    modelProducer,
+)
+```
+
+Bir sütun bir `LineComponent`'tir (`thickness` genişliği, `shape` köşeleri); `ColumnProvider`'ınkiler serilere sırayla verilir (varsayılan olarak temanın renkleri, 16 dp). `dataLabel` her yığının toplamını üstüne yazar (eksiyse altına: `dataLabelPosition`, `dataLabelValueFormatter`, `dataLabelRotationDegrees`); `rangeProvider` ve `verticalAxisPosition` çizgi katmanınınkiler gibidir, aralık yığınların toplamlarına uzanır. Bir grafikte iki tür katman da olabilir: bir işlemde `columnModel` ve `lineModel` ile `rememberCartesianChart(rememberColumnCartesianLayer(), rememberLineCartesianLayer(), …)`.
+
 Eksenler, `VerticalAxis.rememberStart()` ve `rememberEnd()`, `HorizontalAxis.rememberTop()` ve `rememberBottom()`, varsayılan olarak temanın bileşenleriyle çizilir (`rememberAxisLineComponent()`, `rememberAxisTickComponent()`, `rememberAxisGuidelineComponent()`: kesikli, `rememberAxisLabelComponent()`); `line`, `tick`, `guideline` ve `label` başkalarını ya da `null` alır. `valueFormatter` etiketleri yazar (`CartesianValueFormatter.decimal(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix)`, `yPercent()` ya da kendi yazdığınız: `CartesianValueFormatter { context, value, verticalAxisPosition -> … }`), `itemPlacer` hangi değerlerin etiketi olacağını söyler: `VerticalAxis.ItemPlacer.step(step)` ve `count(count)`, `HorizontalAxis.ItemPlacer.aligned(spacing, offset)`, `segmented()` (etiketler x değerlerinin arasında) ve `extremes()`. `size` (`BaseAxis.Size.Auto(min, max)`, `Fixed`, `Text`), `labelRotationDegrees`, `tickLength`, `tickPosition`, `lineDrawingOrder`, `titleComponent` ve `title` (`titlePosition` ile), dikey eksenlerin `horizontalLabelPosition`'ı ve `verticalLabelPosition`'ı da Vico'nunkilerdir. Bileşenler: `rememberLineComponent`, `rememberShapeComponent` (`fill`, `shape`, `margins`, `strokeFill`, `strokeThickness`) ve `rememberTextComponent` (`style`, `lineCount`, `overflow`, `margins`, `padding`, `background`, `minWidth`). `ProvideVicoTheme(VicoTheme(…))` varsayılanların aldığı renkleri ayarlar (`VicoTheme.Light()` ve `Dark()`: varsayılan olarak sistemin).
 
 ## Diğer bileşenler

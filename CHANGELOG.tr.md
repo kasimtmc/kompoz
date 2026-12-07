@@ -4,6 +4,14 @@
 
 ## Yayımlanmadı
 
+- **Grafikler: sütunlar** (Vico 2. aşama): `rememberColumnCartesianLayer` ve `ColumnCartesianLayer` (bir
+  `ColumnProvider`'ın `LineComponent`'leri; `groupSpacing`, `stackSpacing`; `StackKeyProvider.Grouped`, `Stacked` ya da
+  serilerin anahtarlarından uygulamanınki; yığınların toplamları değer etiketi olarak, eksilerin altında), işlemde
+  `columnModel { … }`, `ColumnCartesianLayerModel` (toplam aralığıyla), seri anahtarları (`series(…, key = …)`,
+  `SeriesKey`, Vico'daki gibi bir `LineProvider`'ın `getLine(seriesKey, seriesIndex, extraStore)`'i),
+  `CartesianChartModel(models…)`. kompozc: `columnModel`'ın alıcısı, `StackKeyProvider { … }`'ın değeri; ilklendiricisinde gövdeli bir lambda olan bir
+  kurucudan sonraki üye okunur (lambdanın `;`'si bildirimi orada bitiriyordu: `StackKeyProvider.Grouped` çağrılmıyordu). Sınandı:
+  yığınlanmaya göre aralıklar, çizilen sütunlar, Kotlin'de yazılan sütunlar.
 - **Grafikler** (patrykandpatrick'in Vico API'si, 6 aşamanın 1.'si; Compose'da yok): bir
   `CartesianChartModelProducer`'ın beslediği (`runTransaction { lineModel { series(…) } }`, `extras`) ya da bir
   model verilen `CartesianChartHost`; `rememberCartesianChart`, katmanları `VerticalAxis.rememberStart`/`rememberEnd`

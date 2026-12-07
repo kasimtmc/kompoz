@@ -4837,6 +4837,14 @@ TEST(vico_chart_as_its_samples_write_it) {
     CHECK(rule.onNodeWithTag("grafik").node()->contentBounds().height > 192);  // (the axes' room added)
 }
 
+TEST(vico_columns_as_its_samples_write_them) {
+    KompozTestRule rule([] { StackedColumns(); }, {360, 640});
+    rule.waitForIdle();
+    std::vector<std::string> texts = rule.drawnTexts();
+    CHECK((texts == std::vector<std::string>{"7", "3", "yan yana"}));  // (each x's stack's total; the Text after the chart)
+    CHECK(rule.onNodeWithTag("yığın").text() == "yan yana");
+}
+
 int main(int argc, char** argv) {
     for (auto& [name, fn] : registry()) {
         if (argc > 1 && std::string_view(name).find(argv[1]) == std::string_view::npos) continue;

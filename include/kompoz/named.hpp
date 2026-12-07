@@ -1135,6 +1135,10 @@ struct DashLength {};
 struct GapLength {};
 struct Component {};
 struct FitStrategy {};
+struct ColumnProvider {};
+struct GroupSpacing {};
+struct StackKeyProvider {};
+struct StackSpacing {};
 struct Chart {};
 struct TextOverflow {};
 } // namespace detail::names
@@ -1997,6 +2001,10 @@ inline constexpr Param<detail::names::DashLength> dashLength;
 inline constexpr Param<detail::names::GapLength> gapLength;
 inline constexpr Param<detail::names::Component> component;
 inline constexpr Param<detail::names::FitStrategy> fitStrategy;
+inline constexpr Param<detail::names::ColumnProvider> columnProvider;
+inline constexpr Param<detail::names::GroupSpacing> groupSpacing;
+inline constexpr Param<detail::names::StackKeyProvider> stackKeyProvider;
+inline constexpr Param<detail::names::StackSpacing> stackSpacing;
 inline constexpr Param<detail::names::Chart> chart;
 inline constexpr Param<detail::names::TextOverflow> textOverflow;
 } // namespace arg

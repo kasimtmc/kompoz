@@ -27,6 +27,9 @@
 #include "widgets.hpp"
 
 #include <any>
+#include <algorithm>
+#include <variant>
+#include <limits>
 #include <cstdint>
 #include <functional>
 #include <map>

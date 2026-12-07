@@ -18921,3 +18921,45 @@ TEST(vico_chart_host_draws_a_producers_lines_between_its_axes) {
     CHECK(std::find(after.texts.begin(), after.texts.end(), "10") != after.texts.end() &&
           std::find(after.texts.begin(), after.texts.end(), "15") == after.texts.end());  // (y 0..10 now, every 2)
 }
+
+TEST(vico_columns_range_as_they_are_stacked) {
+    using vico::ColumnCartesianLayer;
+    vico::ColumnCartesianLayerModel::BuilderScope b;
+    b.series(1, 2, 3);
+    b.series(4, -1, 2);
+    b.series(std::vector<int>{1, 1, 1}, arg::key = std::string("üçüncü"));
+    vico::ColumnCartesianLayerModel model(b.built, b.keys);
+    CHECK(model.seriesKeys()[0] == vico::SeriesKey(0) && model.seriesKeys()[2] == vico::SeriesKey("üçüncü"));
+    CHECK(model.series()[2][0].seriesKey == vico::SeriesKey("üçüncü"));
+    CHECK(model.minAggregateY() == -1 && model.maxAggregateY() == 6);  // (x 0: 1 + 4 + 1; x 1: −1 below)
+    auto rangeWith = [&](ColumnCartesianLayer::StackKeyProvider provider) {
+        vico::CartesianChart chart({ColumnCartesianLayer(ColumnCartesianLayer::ColumnProvider::series(vico::LineComponent(vico::Fill(colors::Black), 8)),
+                                                         16, provider)});
+        vico::CartesianChartRanges ranges;
+        chart.updateRanges(ranges, vico::CartesianChartModel(model));
+        return std::pair(ranges.getYRange(std::nullopt).minY, ranges.getYRange(std::nullopt).maxY);
+    };
+    vico::ExtraStore none;
+    // Grouped: each series alone (auto: from −1, 4 its own); Stacked: the sums; by key: the first two stacked, the third alone.
+    CHECK((rangeWith(ColumnCartesianLayer::StackKeyProvider::Grouped()) == std::pair(-1.0, 4.0)));
+    CHECK((rangeWith(ColumnCartesianLayer::StackKeyProvider::Stacked()) == std::pair(-1.0, 6.0)));
+    ColumnCartesianLayer::StackKeyProvider byIndex([](const vico::SeriesKey&, int i, const vico::ExtraStore&) { return i < 2 ? 0 : 1; });
+    CHECK((rangeWith(byIndex) == std::pair(-1.0, 5.0)));
+    CHECK(!(byIndex == byIndex) && ColumnCartesianLayer::StackKeyProvider::Stacked() == ColumnCartesianLayer::StackKeyProvider::Stacked());
+}
+
+TEST(vico_chart_host_draws_columns_their_values_tall) {
+    vico::CartesianChartModelProducer producer;
+    KompozTestRule rule([&] {
+        LaunchedEffect(0, [=]() -> Task { co_await producer.runTransaction([](vico::CartesianChartModelProducer::Transaction& t) {
+            t.columnModel([](vico::ColumnCartesianLayerModel::BuilderScope& s) { s.series(2, 4); });
+        }); });
+        vico::CartesianChartHost(vico::rememberCartesianChart(vico::rememberColumnCartesianLayer()), producer);
+    }, {360, 640});
+    rule.waitForIdle();
+    testing::RecordingCanvas canvas;
+    rule.host().draw(canvas);
+    // No axes: the layer area 360 x 192 dp, 0 to 4 (auto). The content (one 32 dp step and the group's half, 8 dp, at each
+    // end: 48 dp) zoomed to fill the width, 7.5 times, as Vico's default zoom does: the theme's 16 dp columns 120 wide.
+    CHECK(canvas.rects.size() == 2 && near(canvas.rects[0].width, 120) && near(canvas.rects[0].height, 96) && near(canvas.rects[1].height, 192));
+}

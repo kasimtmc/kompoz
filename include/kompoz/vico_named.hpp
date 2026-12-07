@@ -174,6 +174,22 @@ struct RememberLineCartesianLayerImpl {
     }
 };
 
+struct RememberColumnCartesianLayerImpl {
+    using P = Params<n::ColumnProvider, n::GroupSpacing, n::StackKeyProvider, n::StackSpacing, n::DataLabel, n::DataLabelPosition,
+                     n::DataLabelValueFormatter, n::DataLabelRotationDegrees, n::RangeProvider, n::VerticalAxisPosition>;
+    template <class... A>
+    static ColumnCartesianLayer call(CallSite site, A&&... args) {
+        static_assert(P::check<A...>());
+        return rememberColumnCartesianLayer(
+            P::get<n::ColumnProvider>(std::optional<ColumnCartesianLayer::ColumnProvider>(), args...), P::get<n::GroupSpacing>(16.f, args...),
+            P::get<n::StackKeyProvider>(ColumnCartesianLayer::StackKeyProvider::Grouped(), args...), P::get<n::StackSpacing>(8.f, args...),
+            P::get<n::DataLabel>(std::optional<TextComponent>(), args...), P::get<n::DataLabelPosition>(Position::Vertical::Top, args...),
+            P::get<n::DataLabelValueFormatter>(CartesianValueFormatter::decimal(), args...), P::get<n::DataLabelRotationDegrees>(0.f, args...),
+            P::get<n::RangeProvider>(CartesianLayerRangeProvider::auto_(), args...),
+            P::get<n::VerticalAxisPosition>(std::optional<AxisPosition>(), args...), site);
+    }
+};
+
 // ---- The chart and its host ----
 
 // rememberCartesianChart(layers…, startAxis = …, …): the layers without names first, then the rest by name.
@@ -246,6 +262,7 @@ inline constexpr Composable<detail::RememberAxisLineImpl<0>> rememberAxisLineCom
 inline constexpr Composable<detail::RememberAxisLineImpl<1>> rememberAxisTickComponent;
 inline constexpr Composable<detail::RememberAxisLineImpl<2>> rememberAxisGuidelineComponent;
 inline constexpr Composable<detail::RememberLineCartesianLayerImpl> rememberLineCartesianLayer;
+inline constexpr Composable<detail::RememberColumnCartesianLayerImpl> rememberColumnCartesianLayer;
 inline constexpr Composable<detail::RememberCartesianChartImpl> rememberCartesianChart;
 inline constexpr Composable<detail::CartesianChartHostImpl> CartesianChartHost;
 
@@ -505,6 +522,22 @@ LineCartesianLayer::LineCartesianLayer(A&&... args) {
     *this = LineCartesianLayer(LineProvider(P::arg<n::LineProvider>(args...)), P::get<n::PointSpacing>(32.f, args...),
                                P::get<n::RangeProvider>(CartesianLayerRangeProvider::auto_(), args...),
                                P::get<n::VerticalAxisPosition>(std::optional<AxisPosition>(), args...));
+}
+
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+ColumnCartesianLayer::ColumnCartesianLayer(A&&... args) : ColumnCartesianLayer(ColumnProvider::series(std::vector<LineComponent>{LineComponent(Fill::Black)})) {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::ColumnProvider, n::GroupSpacing, n::StackKeyProvider, n::StackSpacing, n::DataLabel, n::DataLabelPosition,
+                                       n::DataLabelValueFormatter, n::DataLabelRotationDegrees, n::RangeProvider, n::VerticalAxisPosition>;
+    static_assert(P::check<A...>());
+    *this = ColumnCartesianLayer(ColumnProvider(P::arg<n::ColumnProvider>(args...)), P::get<n::GroupSpacing>(16.f, args...),
+                                 P::get<n::StackKeyProvider>(StackKeyProvider::Grouped(), args...), P::get<n::StackSpacing>(8.f, args...),
+                                 P::get<n::DataLabel>(std::optional<TextComponent>(), args...), P::get<n::DataLabelPosition>(Position::Vertical::Top, args...),
+                                 P::get<n::DataLabelValueFormatter>(CartesianValueFormatter::decimal(), args...),
+                                 P::get<n::DataLabelRotationDegrees>(0.f, args...),
+                                 P::get<n::RangeProvider>(CartesianLayerRangeProvider::auto_(), args...),
+                                 P::get<n::VerticalAxisPosition>(std::optional<AxisPosition>(), args...));
 }
 
 } // namespace kompoz::vico

@@ -21,69 +21,201 @@ struct RememberHorizontalAxis;
 struct RememberLine;
 } // namespace detail
 
-// One series' point (Vico's LineCartesianLayerModel.Entry).
+// A series' key (Vico's Any): a number, a text or Unit; by default the series' index. A column
+// layer's StackKeyProvider stacks the series by theirs.
+class SeriesKey {
+public:
+    SeriesKey() = default;
+    template <class N>
+        requires(std::is_integral_v<N> && !std::is_same_v<N, bool>)
+    SeriesKey(N n) : value_((long long)n) {}
+    template <class N>
+        requires std::is_floating_point_v<N>
+    SeriesKey(N n) : value_(double(n)) {}
+    SeriesKey(std::string s) : value_(std::move(s)) {}
+    SeriesKey(const char* s) : value_(std::string(s)) {}
+    SeriesKey(kt::UnitValue) {}
+    bool isUnit() const { return std::holds_alternative<std::monostate>(value_); }
+    friend bool operator==(const SeriesKey&, const SeriesKey&) = default;
+    friend auto operator<=>(const SeriesKey&, const SeriesKey&) = default;
+
+private:
+    std::variant<std::monostate, long long, double, std::string> value_;
+};
+
+// One series' point (Vico's LineCartesianLayerModel.Entry): its key and index the series'.
 struct LineCartesianLayerEntry {
     double x = 0, y = 0;
+    SeriesKey seriesKey;
     int seriesIndex = 0;
     friend bool operator==(const LineCartesianLayerEntry&, const LineCartesianLayerEntry&) = default;
 };
+// One column's value (Vico's ColumnCartesianLayerModel.Entry).
+struct ColumnCartesianLayerEntry {
+    double x = 0, y = 0;
+    SeriesKey seriesKey;
+    int seriesIndex = 0;
+    friend bool operator==(const ColumnCartesianLayerEntry&, const ColumnCartesianLayerEntry&) = default;
+};
 
-// A line layer's data (Vico's LineCartesianLayerModel): series of points, each sorted by x.
-class LineCartesianLayerModel {
+namespace detail {
+double xDeltaGcdOf(const std::vector<double>& xs);  // (the entries' x-values, one series after another)
+template <class C>
+concept NumberCollection = requires(const C& c) {
+    std::begin(c);
+    requires std::is_arithmetic_v<std::remove_cvref_t<decltype(*std::begin(c))>>;
+};
+} // namespace detail
+
+// A layer's data in series (what Vico's line and column models share): each series sorted by x, its
+// entries given its key and index; the ranges of x and y.
+template <class E>
+class SeriesLayerModel {
 public:
-    explicit LineCartesianLayerModel(std::vector<std::vector<LineCartesianLayerEntry>> series, ExtraStore extraStore = {});
-    const std::vector<std::vector<LineCartesianLayerEntry>>& series() const { return series_; }
+    explicit SeriesLayerModel(std::vector<std::vector<E>> series, std::vector<SeriesKey> seriesKeys = {}, ExtraStore extraStore = {})
+        : extraStore_(std::move(extraStore)) {
+        if (series.empty()) throw std::invalid_argument("At least one series should be added.");
+        if (seriesKeys.empty())
+            for (size_t i = 0; i < series.size(); ++i) seriesKeys.push_back(SeriesKey(int(i)));
+        if (seriesKeys.size() != series.size()) throw std::invalid_argument("`series` and `seriesKeys` must have the same size.");
+        for (size_t i = 0; i < seriesKeys.size(); ++i)
+            for (size_t j = i + 1; j < seriesKeys.size(); ++j)
+                if (seriesKeys[i] == seriesKeys[j]) throw std::invalid_argument("Series keys must be unique.");
+        minX_ = minY_ = std::numeric_limits<double>::infinity();
+        maxX_ = maxY_ = -std::numeric_limits<double>::infinity();
+        for (size_t i = 0; i < series.size(); ++i) {
+            auto& entries = series[i];
+            if (entries.empty()) throw std::invalid_argument("Series can’t be empty.");
+            std::stable_sort(entries.begin(), entries.end(), [](const E& a, const E& b) { return a.x < b.x; });
+            for (E& e : entries) {
+                e.seriesKey = seriesKeys[i], e.seriesIndex = int(i);
+                minY_ = std::min(minY_, e.y), maxY_ = std::max(maxY_, e.y);
+            }
+            minX_ = std::min(minX_, entries.front().x), maxX_ = std::max(maxX_, entries.back().x);
+        }
+        series_ = std::move(series), seriesKeys_ = std::move(seriesKeys);
+    }
+    const std::vector<std::vector<E>>& series() const { return series_; }
+    const std::vector<SeriesKey>& seriesKeys() const { return seriesKeys_; }
     double minX() const { return minX_; }
     double maxX() const { return maxX_; }
     double minY() const { return minY_; }
     double maxY() const { return maxY_; }
     const ExtraStore& extraStore() const { return extraStore_; }
-    double getXDeltaGcd() const;
-    friend bool operator==(const LineCartesianLayerModel&, const LineCartesianLayerModel&) = default;
+    double getXDeltaGcd() const {
+        std::vector<double> xs;
+        for (const auto& s : series_)
+            for (const E& e : s) xs.push_back(e.x);
+        return detail::xDeltaGcdOf(xs);
+    }
+    friend bool operator==(const SeriesLayerModel&, const SeriesLayerModel&) = default;
 
-    // lineModel { series(13, 8, 7) ; series(x = listOf(…), y = listOf(…)) }
+    // lineModel { series(13, 8, 7); series(x = listOf(…), y = listOf(…), key = "b") }: each a series,
+    // its key by its place or by name (none: its index).
     class BuilderScope {
     public:
-        void series(const std::vector<double>& x, const std::vector<double>& y);
-        void series(const std::vector<double>& y);
+        void series(const std::vector<double>& x, const std::vector<double>& y, std::optional<SeriesKey> key = std::nullopt) {
+            std::vector<E> entries;
+            for (size_t i = 0; i < std::min(x.size(), y.size()); ++i) entries.push_back(E{x[i], y[i]});
+            keys.push_back(key ? *key : SeriesKey(int(built.size())));
+            built.push_back(std::move(entries));
+        }
+        template <detail::NumberCollection C>
+        void series(const C& y, std::optional<SeriesKey> key = std::nullopt) {
+            std::vector<double> xs, ys(std::begin(y), std::end(y));
+            for (size_t i = 0; i < ys.size(); ++i) xs.push_back(double(i));
+            series(xs, ys, std::move(key));
+        }
+        template <detail::NumberCollection C1, detail::NumberCollection C2>
+        void series(const C1& x, const C2& y, std::optional<SeriesKey> key = std::nullopt) {
+            series(std::vector<double>(std::begin(x), std::end(x)), std::vector<double>(std::begin(y), std::end(y)), std::move(key));
+        }
         template <class... N>
             requires(sizeof...(N) > 0 && (std::is_arithmetic_v<std::decay_t<N>> && ...))
         void series(N... y) {
             series(std::vector<double>{double(y)...});
         }
-        // (any collection of numbers: Kotlin's Collection<Number>, a list of Ints)
-        template <class C>
-            requires(!std::is_same_v<std::remove_cvref_t<C>, std::vector<double>> &&
-                     std::is_arithmetic_v<std::remove_cvref_t<decltype(*std::begin(std::declval<const C&>()))>>)
-        void series(const C& y) {
-            series(std::vector<double>(std::begin(y), std::end(y)));
+        // (key = … by name, last)
+        template <class... A>
+            requires(sizeof...(A) > 1 && ::kompoz::detail::anyNamedArgument<A...>)
+        void series(A&&... args) {
+            auto all = std::forward_as_tuple(std::forward<A>(args)...);
+            SeriesKey key(std::get<sizeof...(A) - 1>(all).value);
+            [&]<size_t... I>(std::index_sequence<I...>) {
+                if constexpr (sizeof...(I) == 1 && (detail::NumberCollection<std::remove_cvref_t<std::tuple_element_t<I, std::tuple<A...>>>> && ...))
+                    series(std::get<I>(all)..., std::optional<SeriesKey>(key));
+                else if constexpr (sizeof...(I) == 2 &&
+                                   (detail::NumberCollection<std::remove_cvref_t<std::tuple_element_t<I, std::tuple<A...>>>> && ...))
+                    series(std::get<I>(all)..., std::optional<SeriesKey>(key));
+                else
+                    series(std::vector<double>{double(std::get<I>(all))...}, std::optional<SeriesKey>(key));
+            }(std::make_index_sequence<sizeof...(A) - 1>{});
         }
-        template <class C1, class C2>
-            requires(!(std::is_same_v<std::remove_cvref_t<C1>, std::vector<double>> && std::is_same_v<std::remove_cvref_t<C2>, std::vector<double>>) &&
-                     std::is_arithmetic_v<std::remove_cvref_t<decltype(*std::begin(std::declval<const C1&>()))>> &&
-                     std::is_arithmetic_v<std::remove_cvref_t<decltype(*std::begin(std::declval<const C2&>()))>>)
-        void series(const C1& x, const C2& y) {
-            series(std::vector<double>(std::begin(x), std::end(x)), std::vector<double>(std::begin(y), std::end(y)));
-        }
-        std::vector<std::vector<LineCartesianLayerEntry>> built;
+        std::vector<std::vector<E>> built;
+        std::vector<SeriesKey> keys;
     };
 
-private:
-    std::vector<std::vector<LineCartesianLayerEntry>> series_;
+protected:
+    std::vector<std::vector<E>> series_;
+    std::vector<SeriesKey> seriesKeys_;
     double minX_ = 0, maxX_ = 0, minY_ = 0, maxY_ = 0;
     ExtraStore extraStore_;
 };
 
-// A chart's data (Vico's CartesianChartModel): its layers' models (a line one for now), the extras.
+// A line layer's data (Vico's LineCartesianLayerModel): series of points.
+class LineCartesianLayerModel : public SeriesLayerModel<LineCartesianLayerEntry> {
+public:
+    using SeriesLayerModel::SeriesLayerModel;
+    // LineCartesianLayerModel.build { series(…) }
+    static LineCartesianLayerModel build(const std::function<void(BuilderScope&)>& block) {
+        BuilderScope scope;
+        block(scope);
+        return LineCartesianLayerModel(std::move(scope.built), std::move(scope.keys));
+    }
+    friend bool operator==(const LineCartesianLayerModel&, const LineCartesianLayerModel&) = default;
+};
+
+// A column layer's data (Vico's ColumnCartesianLayerModel): series of columns; the sums of each x's
+// negative and positive values give the stacked range (minAggregateY, maxAggregateY).
+class ColumnCartesianLayerModel : public SeriesLayerModel<ColumnCartesianLayerEntry> {
+public:
+    explicit ColumnCartesianLayerModel(std::vector<std::vector<ColumnCartesianLayerEntry>> series, std::vector<SeriesKey> seriesKeys = {},
+                                       ExtraStore extraStore = {});
+    double minAggregateY() const { return minAggregateY_; }
+    double maxAggregateY() const { return maxAggregateY_; }
+    // ColumnCartesianLayerModel.build { series(…) }
+    static ColumnCartesianLayerModel build(const std::function<void(BuilderScope&)>& block) {
+        BuilderScope scope;
+        block(scope);
+        return ColumnCartesianLayerModel(std::move(scope.built), std::move(scope.keys));
+    }
+    friend bool operator==(const ColumnCartesianLayerModel&, const ColumnCartesianLayerModel&) = default;
+
+private:
+    double minAggregateY_ = 0, maxAggregateY_ = 0;
+};
+
+// A chart's data (Vico's CartesianChartModel): its layers' models, each kind in the order of its
+// layers, and the extras. CartesianChartModel(lineModel, columnModel, …) as Vico's.
 class CartesianChartModel {
 public:
-    std::vector<LineCartesianLayerModel> lineModels;  // (one per line layer, in order)
+    std::vector<LineCartesianLayerModel> lineModels;
+    std::vector<ColumnCartesianLayerModel> columnModels;
     ExtraStore extraStore;
+    CartesianChartModel() = default;
+    template <class... M>
+        requires(sizeof...(M) > 0 && ((std::is_same_v<std::remove_cvref_t<M>, LineCartesianLayerModel> ||
+                                       std::is_same_v<std::remove_cvref_t<M>, ColumnCartesianLayerModel>) && ...))
+    explicit CartesianChartModel(M&&... models) {
+        (add(std::forward<M>(models)), ...);
+    }
+    void add(LineCartesianLayerModel m) { lineModels.push_back(std::move(m)); }
+    void add(ColumnCartesianLayerModel m) { columnModels.push_back(std::move(m)); }
     double minX() const;
     double maxX() const;
     double width() const { return maxX() - minX(); }
     double getXDeltaGcd() const;
-    bool empty() const { return lineModels.empty(); }
+    bool empty() const { return lineModels.empty() && columnModels.empty(); }
     friend bool operator==(const CartesianChartModel&, const CartesianChartModel&) = default;
 };
 
@@ -433,7 +565,7 @@ public:
         virtual bool equals(const Impl& other) const { return this == &other; }
         // Which of the model's lists its model is in: the chart hands each layer the next one of its
         // kind (`index`), as Vico's gives each the first model of its type not yet taken.
-        enum class ModelKind { Line };
+        enum class ModelKind { Line, Column };
         virtual ModelKind modelKind() const = 0;
     };
     CartesianLayer() = default;
@@ -562,7 +694,7 @@ public:
     };
     // Which line a series gets (Vico's LineProvider): series(lines) repeats them.
     struct LineProvider {
-        std::function<Line(int seriesIndex, const ExtraStore&)> getLine;
+        std::function<Line(const SeriesKey& seriesKey, int seriesIndex, const ExtraStore&)> getLine;
         std::vector<Line> lines;  // (series(): what it repeats)
         static LineProvider series(std::vector<Line> lines);
         template <class... L>
@@ -590,6 +722,57 @@ LineCartesianLayer::Line rememberLine(std::optional<LineCartesianLayer::LineFill
                                       LineCartesianLayer::Interpolator interpolator, std::optional<TextComponent> dataLabel,
                                       Position::Vertical dataLabelPosition, CartesianValueFormatter dataLabelValueFormatter, float dataLabelRotationDegrees,
                                       CallSite site);
+} // namespace detail
+
+// Columns (Vico's ColumnCartesianLayer): each x's columns side by side in stacks (StackKeyProvider:
+// Grouped puts each series in a stack of its own, Stacked all in one), the stacks `stackSpacing`
+// apart, the groups of them `groupSpacing` apart; a stack's total written over it (`dataLabel`).
+class ColumnCartesianLayer : public CartesianLayer {
+public:
+    // Which column an entry gets (Vico's ColumnProvider): series(columns) repeats them. An app's own
+    // sets both functions.
+    struct ColumnProvider {
+        std::function<LineComponent(const ColumnCartesianLayerEntry& entry, const ExtraStore&)> getColumn;
+        std::function<LineComponent(const SeriesKey& seriesKey, int seriesIndex, const ExtraStore&)> getWidestSeriesColumn;
+        std::vector<LineComponent> columns;  // (series(): what it repeats)
+        static ColumnProvider series(std::vector<LineComponent> columns);
+        template <class... L>
+            requires(sizeof...(L) > 0 && (std::is_convertible_v<L, LineComponent> && ...))
+        static ColumnProvider series(L... columns) {
+            return series(std::vector<LineComponent>{LineComponent(columns)...});
+        }
+        friend bool operator==(const ColumnProvider& a, const ColumnProvider& b) { return !a.columns.empty() && a.columns == b.columns; }
+    };
+    // Which stack a series goes in (Vico's StackKeyProvider): series with the same key are stacked.
+    // StackKeyProvider { seriesKey, seriesIndex, extraStore -> … } makes one.
+    struct StackKeyProvider {
+        std::function<SeriesKey(const SeriesKey& seriesKey, int seriesIndex, const ExtraStore&)> getStackKey;
+        std::string key;  // (Grouped's and Stacked's: equal ones are the same; an app's own is only itself)
+        StackKeyProvider() = default;
+        template <class F>
+            requires std::is_invocable_v<F&, const SeriesKey&, int, const ExtraStore&>
+        StackKeyProvider(F f) : getStackKey([f](const SeriesKey& k, int i, const ExtraStore& e) { return SeriesKey(f(k, i, e)); }) {}
+        static StackKeyProvider Grouped();
+        static StackKeyProvider Stacked();
+        friend bool operator==(const StackKeyProvider& a, const StackKeyProvider& b) { return !a.key.empty() && a.key == b.key; }
+    };
+    ColumnCartesianLayer(ColumnProvider columnProvider, float groupSpacing = 16, StackKeyProvider stackKeyProvider = StackKeyProvider::Grouped(),
+                         float stackSpacing = 8, std::optional<TextComponent> dataLabel = std::nullopt,
+                         Position::Vertical dataLabelPosition = Position::Vertical::Top,
+                         CartesianValueFormatter dataLabelValueFormatter = CartesianValueFormatter::decimal(), float dataLabelRotationDegrees = 0,
+                         CartesianLayerRangeProvider rangeProvider = CartesianLayerRangeProvider::auto_(),
+                         std::optional<AxisPosition> verticalAxisPosition = std::nullopt);
+    template <class... A>
+        requires(::kompoz::detail::anyNamedArgument<A...>)
+    explicit ColumnCartesianLayer(A&&... args);  // (vico_named.hpp)
+};
+
+namespace detail {
+ColumnCartesianLayer rememberColumnCartesianLayer(std::optional<ColumnCartesianLayer::ColumnProvider> columnProvider, float groupSpacing,
+                                                  ColumnCartesianLayer::StackKeyProvider stackKeyProvider, float stackSpacing,
+                                                  std::optional<TextComponent> dataLabel, Position::Vertical dataLabelPosition,
+                                                  CartesianValueFormatter dataLabelValueFormatter, float dataLabelRotationDegrees,
+                                                  CartesianLayerRangeProvider rangeProvider, std::optional<AxisPosition> verticalAxisPosition, CallSite site);
 } // namespace detail
 
 // ---- The chart ----
@@ -638,6 +821,7 @@ public:
     class Transaction {
     public:
         void lineModel(const std::function<void(LineCartesianLayerModel::BuilderScope&)>& block);
+        void columnModel(const std::function<void(ColumnCartesianLayerModel::BuilderScope&)>& block);
         void extras(const std::function<void(ExtraStore&)>& block);
 
     private:

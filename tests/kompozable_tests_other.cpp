@@ -57,3 +57,32 @@ fun TemperatureChart() {
         modifier = Modifier.testTag("grafik"),
     )
 }
+
+// Columns as Vico's samples write them: two series by key, stacked by a provider of the test's (both in one stack:
+// 3 + 4 over the first x), their totals written over them.
+@Kompozable
+fun StackedColumns() {
+    val modelProducer = remember { CartesianChartModelProducer() }
+    LaunchedEffect(Unit) {
+        modelProducer.runTransaction {
+            columnModel {
+                series(3, 1, key = "a")
+                series(listOf(4, 2), key = "b")
+            }
+        }
+    }
+    CartesianChartHost(
+        rememberCartesianChart(
+            rememberColumnCartesianLayer(
+                stackKeyProvider = ColumnCartesianLayer.StackKeyProvider { _, _, _ -> "hepsi" },
+                dataLabel = rememberTextComponent(),
+            ),
+        ),
+        modelProducer,
+    )
+    // (a static function read as a property after a constructor whose initializer has a lambda with a body: kompozc
+    // reads vico_cartesian.hpp's StackKeyProvider so, the lambda's `;` ending no declaration)
+    val grouped = ColumnCartesianLayer.StackKeyProvider.Grouped
+    Text(if (grouped == ColumnCartesianLayer.StackKeyProvider.Grouped) "yan yana" else "?", modifier = Modifier.testTag("yığın"))
+}
+

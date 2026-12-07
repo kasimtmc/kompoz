@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+- **Charts: columns** (Vico stage 2): `rememberColumnCartesianLayer` and `ColumnCartesianLayer` (a `ColumnProvider`'s
+  `LineComponent`s; `groupSpacing`, `stackSpacing`; `StackKeyProvider.Grouped`, `Stacked` or the app's own from the
+  series' keys; the stacks' totals as data labels, under negative ones), `columnModel { … }` in a transaction,
+  `ColumnCartesianLayerModel` (its aggregate range), series keys (`series(…, key = …)`, `SeriesKey`, a
+  `LineProvider`'s `getLine(seriesKey, seriesIndex, extraStore)` as Vico's), `CartesianChartModel(models…)`. kompozc:
+  `columnModel`'s receiver, `StackKeyProvider { … }`'s value; a header's member after a constructor whose initializer
+  has a lambda with a body is read (its `;` ended the declaration there: `StackKeyProvider.Grouped` wasn't called). Tested: the ranges as stacked, columns drawn, columns
+  written in Kotlin.
 - **Charts** (patrykandpatrick's Vico API, stage 1 of 6; Compose has none): `CartesianChartHost` fed by a
   `CartesianChartModelProducer` (`runTransaction { lineModel { series(…) } }`, `extras`) or given a model;
   `rememberCartesianChart`, its layers between `VerticalAxis.rememberStart`/`rememberEnd` and
