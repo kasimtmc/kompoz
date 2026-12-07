@@ -35,7 +35,7 @@ else()
     if(MINGW)  # no MinGW runtime DLLs to ship either
         target_link_options(showcase PRIVATE -static)
     endif()
-    # The library's bundled fonts and the showcase's images and vectors next to the binary, as the
+    # The framework's bundled fonts and the showcase's images and vectors next to the binary, as the
     # mobile builds ship them in their assets: copied on every build, so an edited one is there
     # without the binary being linked again.
     add_custom_target(showcase_assets ALL

@@ -345,6 +345,6 @@ Arapça, İbranice ya da Farsça metin sağdan sola yerleştirilir; karışık m
 
 ## Ayrıca bakın
 
-- [Kaynaklar](resources.md): font dosyaları ve kütüphanenin kendi metinleri.
+- [Kaynaklar](resources.md): font dosyaları ve framework'ün kendi metinleri.
 - [Tema](theming.md): yazı ölçeği.
 - [Erişilebilirlik](accessibility.md): metnin nasıl sesli okunduğu.

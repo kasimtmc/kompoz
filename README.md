@@ -6,7 +6,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-A declarative, cross-platform UI library for C++20 in the style of Jetpack Compose: the same mental
+A declarative, cross-platform UI framework for C++20 in the style of Jetpack Compose: the same mental
 model (composable functions, state, recomposition, modifiers), the same names, and Material 3 components
 that look and behave like Compose's. Composables are written as Compose writes them, `@Kompozable fun`s
 in Kotlin's syntax, inside `.cpp` files: Kompoz's compiler, kompozc, turns them into C++ as the build
@@ -92,7 +92,7 @@ kompoz::Application kompoz::createApplication(int, char**) {
   regions.
 - **Platform integration**: the system's dark mode; dynamic color, from a source the app (or its user) picks: the
   system's palette (the wallpaper's on Android 12+, the desktop's accent color on Linux and Windows) or the wallpaper itself (Linux
-  desktops, Windows, Android 8.1+); system font scale; the system language (the library's own texts in English or
+  desktops, Windows, Android 8.1+); system font scale; the system language (the framework's own texts in English or
   Turkish, `LocalStrings`, and right-to-left layouts); clipboard, haptics, URIs, the IME.
 - **Tools**: headless UI tests (`KompozTestRule`), previews (`KOMPOZ_PREVIEW`), rebuild-and-restart on save
   that keeps the app's state (`scripts/dev.sh`), scripted screenshots, frame profiling, packaging for every
@@ -390,7 +390,7 @@ Layout of the repository:
 | `scripts/` | `fetch-deps.sh` (the vendored dependencies), `dev.sh`, `package.sh` |
 | `docs/` | [components.md](docs/components.md) (every API and its status, the build log), screenshots |
 
-The showcase's texts are in Turkish, and it gives the library's own texts in Turkish too (`LocalStrings`).
+The showcase's texts are in Turkish, and it gives the framework's own texts in Turkish too (`LocalStrings`).
 
 ## Development
 
@@ -561,7 +561,7 @@ Commands: `click x y`, `rclick x y`, `move x y`, `down x y` / `up x y` (holding 
 time, for work on other threads), `shot file.png`, `quit`. Environment variables: `KOMPOZ_TRACE=1` logs how many scopes ran or were skipped in each recomposition;
 `KOMPOZ_FONT_SCALE=1.3` stands in for the system's font scale on the desktop, `KOMPOZ_SCALE=2.625` for a phone's
 density; `KOMPOZ_NO_DESKTOP_ACCENT=1` and `KOMPOZ_NO_WALLPAPER_COLORS=1` leave out the desktop's accent color and the
-wallpaper's colors (screenshots the same on every machine); `KOMPOZ_LANGUAGE=tr|en` stands in for the system language of the library's own texts;
+wallpaper's colors (screenshots the same on every machine); `KOMPOZ_LANGUAGE=tr|en` stands in for the system language of the framework's own texts;
 `KOMPOZ_STATE_FILE=file` keeps the saved state across runs; `KOMPOZ_PREVIEW=name` shows a preview.
 
 `KOMPOZ_PROFILE=1` logs frame times: for each slow frame the input, compose + layout, drawing and present times, the
@@ -602,7 +602,7 @@ that looks the same) is neither drawn nor shown. `KOMPOZ_DAMAGE_SHOW=1` outlines
 4. The recompose highlighter's counts don't reset after 3 seconds as the snippets' do; they add up.
 5. Lazy lists don't reuse items' compositions by `contentType` (Compose's SubcomposeLayout pool); measured, it
    wasn't needed yet.
-6. The library's own texts (`LocalStrings`) come in English and Turkish only; an app in another language provides
+6. The framework's own texts (`LocalStrings`) come in English and Turkish only; an app in another language provides
    its own `Strings`.
 
 ## Contributing

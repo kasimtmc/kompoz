@@ -87,7 +87,7 @@ A data class (or a C++ type with `operator==`) compares by value: when a provide
 | `LocalMinimumInteractiveComponentSize` | The smallest touch target components keep (48 dp). |
 | `LocalTextSelectionColors` | The colors of selected text and its handles. |
 | `LocalScrollbarStyle` | How scrollbars look. |
-| `LocalStrings` | The library's own texts, in English or Turkish (see [Resources](resources.md)). |
+| `LocalStrings` | The framework's own texts, in English or Turkish (see [Resources](resources.md)). |
 | `LocalUiMediaScope` | The window's size, pointer and keyboard, for `mediaQuery`. |
 
 ## When to use one

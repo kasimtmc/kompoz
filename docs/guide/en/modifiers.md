@@ -190,7 +190,7 @@ fun Modifier.underline(color: Color) = drawBehind {
 
 ### Modifier elements
 
-Underneath, a modifier is a list of `ModifierElement`s. An element can take part in measuring, drawing and input; `then(std::make_shared<MyElement>(…))` adds one. This is a lower-level API, in C++ (see [Writing in C++](cpp.md)), used by the library's own modifiers; the functions above cover most needs. If you write an element, implement `equals` so that a composable called with an equal modifier can still be skipped.
+Underneath, a modifier is a list of `ModifierElement`s. An element can take part in measuring, drawing and input; `then(std::make_shared<MyElement>(…))` adds one. This is a lower-level API, in C++ (see [Writing in C++](cpp.md)), used by the framework's own modifiers; the functions above cover most needs. If you write an element, implement `equals` so that a composable called with an equal modifier can still be skipped.
 
 ## See also
 

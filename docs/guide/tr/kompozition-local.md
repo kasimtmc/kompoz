@@ -87,7 +87,7 @@ Bir data class (ya da `operator==`'ı olan bir C++ türü) değerle karşılaşt
 | `LocalMinimumInteractiveComponentSize` | Bileşenlerin koruduğu en küçük dokunma hedefi (48 dp). |
 | `LocalTextSelectionColors` | Seçili metnin ve tutamaçlarının renkleri. |
 | `LocalScrollbarStyle` | Kaydırma çubuklarının nasıl göründüğü. |
-| `LocalStrings` | Kütüphanenin kendi metinleri, İngilizce ya da Türkçe (bkz. [Kaynaklar](resources.md)). |
+| `LocalStrings` | Framework'ün kendi metinleri, İngilizce ya da Türkçe (bkz. [Kaynaklar](resources.md)). |
 | `LocalUiMediaScope` | `mediaQuery` için pencerenin boyutu, işaretçisi ve klavyesi. |
 
 ## Ne zaman kullanılmalı

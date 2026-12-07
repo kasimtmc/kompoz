@@ -104,7 +104,7 @@ The same, by hand, for when you want to know or do it yourself:
 
 On Linux, install these from your distribution's packages: `scripts/kompoz-install-en.sh` (in Turkish, `scripts/kompoz-install-tr.sh`) asks which compiler, targets and options you want, and installs them with pacman, apt or dnf from your configured repositories. For Android, the web and Windows, Kompoz builds FreeType, HarfBuzz, zlib and libpng from source; `scripts/fetch-deps.sh` downloads them (see below).
 
-## Build the library and the showcase
+## Build the framework and the showcase
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

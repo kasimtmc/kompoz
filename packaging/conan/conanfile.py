@@ -21,7 +21,7 @@ class KompozConan(ConanFile):
     license = "Apache-2.0"
     url = "https://github.com/kasimtmc/kompoz"
     homepage = "https://github.com/kasimtmc/kompoz"
-    description = "Jetpack Compose's model and API in C++20: a declarative UI library."
+    description = "Jetpack Compose's model and API in C++20: a declarative UI framework."
     topics = ("ui", "gui", "compose", "declarative")
     package_type = "static-library"
     settings = "os", "arch", "compiler", "build_type"

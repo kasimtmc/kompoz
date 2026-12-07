@@ -1,7 +1,7 @@
 {
   "name": "kompoz",
   "version": "0.1.1",
-  "description": "Jetpack Compose's model and API in C++20: a declarative UI library for Linux, Windows, macOS, Android and the web.",
+  "description": "Jetpack Compose's model and API in C++20: a declarative UI framework for Linux, Windows, macOS, Android and the web.",
   "homepage": "https://github.com/kasimtmc/kompoz",
   "license": "Apache-2.0",
   "dependencies": [
