@@ -4845,6 +4845,15 @@ TEST(vico_columns_as_its_samples_write_them) {
     CHECK(rule.onNodeWithTag("yığın").text() == "yan yana");
 }
 
+TEST(vico_candles_as_its_samples_write_them) {
+    KompozTestRule rule([] { PriceCandles(); }, {360, 640});
+    rule.waitForIdle();
+    std::vector<std::string> texts = rule.drawnTexts();
+    // (the start axis from 0 to 13, every 2: 13 has no divisor a step over the room a label needs)
+    CHECK((texts == std::vector<std::string>{"2", "4", "6", "8", "10", "12", "0"}));
+    CHECK(rule.onNodeWithTag("mumlar").node()->contentBounds().height > 192);
+}
+
 int main(int argc, char** argv) {
     for (auto& [name, fn] : registry()) {
         if (argc > 1 && std::string_view(name).find(argv[1]) == std::string_view::npos) continue;

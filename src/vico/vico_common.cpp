@@ -151,6 +151,16 @@ const ShapeComponent::Data& ShapeComponent::data() const { return static_cast<co
 Fill ShapeComponent::fill() const { return data().fill; }
 Shape ShapeComponent::shape() const { return data().shape; }
 Fill ShapeComponent::strokeFill() const { return data().strokeFill; }
+Insets ShapeComponent::margins() const { return data().margins; }
+float ShapeComponent::strokeThickness() const { return data().strokeThickness; }
+std::vector<Shadow> ShapeComponent::shadows() const { return data().shadows; }
+Fill ShapeComponent::effectiveStrokeFill() const { return data().strokeFill.color().alpha() == 0 ? data().fill : data().strokeFill; }
+ShapeComponent ShapeComponent::copy(std::optional<Fill> fill, std::optional<Shape> shape, std::optional<Insets> margins, std::optional<Fill> strokeFill,
+                                    std::optional<float> strokeThickness, std::optional<std::vector<Shadow>> shadows) const {
+    const Data& d = data();
+    return ShapeComponent(fill.value_or(d.fill), shape.value_or(d.shape), margins.value_or(d.margins), strokeFill.value_or(d.strokeFill),
+                          strokeThickness.value_or(d.strokeThickness), shadows.value_or(d.shadows));
+}
 
 LineComponent::LineComponent(Fill fill, float thickness, Shape shape, Insets margins, Fill strokeFill, float strokeThickness, std::vector<Shadow> shadows)
     : ShapeComponent(std::move(fill), std::move(shape), margins, std::move(strokeFill), strokeThickness, std::move(shadows)) {
@@ -159,6 +169,13 @@ LineComponent::LineComponent(Fill fill, float thickness, Shape shape, Insets mar
     impl_ = d;
 }
 float LineComponent::thickness() const { return data().thickness; }
+LineComponent LineComponent::copy(std::optional<Fill> fill, std::optional<float> thickness, std::optional<Shape> shape, std::optional<Insets> margins,
+                                  std::optional<Fill> strokeFill, std::optional<float> strokeThickness,
+                                  std::optional<std::vector<Shadow>> shadows) const {
+    const Data& d = data();
+    return LineComponent(fill.value_or(d.fill), thickness.value_or(d.thickness), shape.value_or(d.shape), margins.value_or(d.margins),
+                         strokeFill.value_or(d.strokeFill), strokeThickness.value_or(d.strokeThickness), shadows.value_or(d.shadows));
+}
 void LineComponent::drawHorizontal(DrawingContext& context, float left, float right, float y, float thicknessFactor) const {
     float half = thicknessFactor * thickness() / 2;
     draw(context, left, y - half, right, y + half);

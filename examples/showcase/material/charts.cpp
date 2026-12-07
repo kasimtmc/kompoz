@@ -59,6 +59,7 @@ fun ChartsSection() {
     }
     ChartsTwoLinesSection()
     ChartsColumnsSection()
+    ChartsCandlesSection()
 }
 
 // Both cities at once: points on the lines, the second dashed and on the end axis's scale, the
@@ -145,6 +146,47 @@ fun ChartsColumnsSection() {
                 bottomAxis = HorizontalAxis.rememberBottom(
                     valueFormatter = CartesianValueFormatter { _, x, _ -> chartMonths[x.toInt() % 12] },
                     itemPlacer = HorizontalAxis.ItemPlacer.aligned(spacing = { 2 }),
+                ),
+            ),
+            modelProducer,
+        )
+    }
+}
+
+// Twenty days of a price: each day's opening, closing, low and high.
+val chartOpening = listOf(100, 104, 103, 107, 106, 110, 108, 105, 109, 113, 112, 116, 114, 111, 115, 118, 117, 121, 119, 123)
+val chartClosing = listOf(104, 103, 107, 106, 110, 108, 105, 109, 113, 112, 116, 114, 111, 115, 118, 117, 121, 119, 123, 122)
+val chartLow = listOf(98, 101, 102, 104, 104, 106, 103, 103, 107, 110, 110, 112, 109, 110, 113, 115, 116, 117, 118, 120)
+val chartHigh = listOf(106, 106, 109, 109, 112, 111, 109, 111, 115, 115, 118, 118, 115, 117, 120, 120, 123, 122, 125, 125)
+
+// The price as candles: by its change from the opening (absolute), or hollow and filled by that and
+// colored by its change from the day before (absoluteRelative).
+@Kompozable
+fun ChartsCandlesSection() {
+    val modelProducer = remember { CartesianChartModelProducer() }
+    var relative by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        modelProducer.runTransaction {
+            candlestickModel(opening = chartOpening, closing = chartClosing, low = chartLow, high = chartHigh)
+        }
+    }
+    val absolute = CandlestickCartesianLayer.CandleProvider.absolute()
+    val absoluteRelative = CandlestickCartesianLayer.CandleProvider.absoluteRelative()
+    Section("CandlestickCartesianLayer · CandleProvider (Vico)") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !relative, onClick = { relative = false }, label = { Text("absolute") })
+            FilterChip(selected = relative, onClick = { relative = true }, label = { Text("absoluteRelative") })
+        }
+        CartesianChartHost(
+            rememberCartesianChart(
+                rememberCandlestickCartesianLayer(
+                    if (relative) absoluteRelative else absolute,
+                    rangeProvider = CartesianLayerRangeProvider.fixed(minY = 95.0, maxY = 130.0),
+                ),
+                startAxis = VerticalAxis.rememberStart(itemPlacer = VerticalAxis.ItemPlacer.step(step = { 5.0 })),
+                bottomAxis = HorizontalAxis.rememberBottom(
+                    valueFormatter = CartesianValueFormatter { _, x, _ -> "${x.toInt() + 1}" },
+                    itemPlacer = HorizontalAxis.ItemPlacer.aligned(spacing = { 5 }),
                 ),
             ),
             modelProducer,

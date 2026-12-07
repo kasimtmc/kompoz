@@ -72,6 +72,7 @@ template <class F>
 void forEachModel(const CartesianChartModel& model, F f) {
     for (const auto& m : model.lineModels) f(m.minX(), m.maxX(), m.getXDeltaGcd());
     for (const auto& m : model.columnModels) f(m.minX(), m.maxX(), m.getXDeltaGcd());
+    for (const auto& m : model.candlestickModels) f(m.minX(), m.maxX(), m.getXDeltaGcd());
 }
 
 } // namespace
@@ -256,6 +257,7 @@ Task CartesianChartModelProducer::runTransaction(std::function<void(Transaction&
     const ExtraStore& extras = transaction.model_.extraStore;
     for (auto& m : transaction.model_.lineModels) m = LineCartesianLayerModel(m.series(), m.seriesKeys(), extras);
     for (auto& m : transaction.model_.columnModels) m = ColumnCartesianLayerModel(m.series(), m.seriesKeys(), extras);
+    for (auto& m : transaction.model_.candlestickModels) m = CandlestickCartesianLayerModel(m.series(), m.key(), extras);
     std::optional<CartesianChartModel> model;
     if (!transaction.model_.empty()) model = std::move(transaction.model_);
     {

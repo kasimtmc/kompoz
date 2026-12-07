@@ -669,6 +669,34 @@ CartesianChartHost(
 
 A column is a `LineComponent` (`thickness` its width, `shape` its corners), the `ColumnProvider`'s in turn by series (the theme's colors, 16 dp, by default). `dataLabel` writes each stack's total over it (under it where it is negative: `dataLabelPosition`, `dataLabelValueFormatter`, `dataLabelRotationDegrees`); `rangeProvider` and `verticalAxisPosition` are as a line layer's, the range reaching the stacks' sums. A chart can have both kinds of layers: `rememberCartesianChart(rememberColumnCartesianLayer(), rememberLineCartesianLayer(), …)` with `columnModel` and `lineModel` in one transaction.
 
+Candles: `candlestickModel(x, opening, closing, low, high)` in a transaction (without `x`: 0, 1, 2…), `rememberCandlestickCartesianLayer()` in the chart. Each candle's body reaches from its opening to its closing price, its wicks to its low and its high:
+
+```kotlin body
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+#! val modelProducer = remember { CartesianChartModelProducer() }
+LaunchedEffect(Unit) {
+    modelProducer.runTransaction {
+        candlestickModel(
+            opening = listOf(100, 104, 103, 107),
+            closing = listOf(104, 103, 107, 106),
+            low = listOf(98, 101, 102, 104),
+            high = listOf(106, 106, 109, 109),
+        )
+    }
+}
+CartesianChartHost(
+    rememberCartesianChart(
+        rememberCandlestickCartesianLayer(CandlestickCartesianLayer.CandleProvider.absoluteRelative()),
+        startAxis = VerticalAxis.rememberStart(),
+        bottomAxis = HorizontalAxis.rememberBottom(),
+    ),
+    modelProducer,
+)
+```
+
+Each entry says how its price changed: `absoluteChange` from its opening, `relativeChange` from the closing before (`Change.Bullish`, `Bearish`, `Neutral`). The `CandleProvider` chooses a `Candle` (a `body` and its `topWick` and `bottomWick`, `LineComponent`s; the wicks by default the body's color, 1 dp) by them: `CandleProvider.absolute(bullish, neutral, bearish)` (the default: the theme's green, its text color and its red, filled, 8 dp) or `CandleProvider.absoluteRelative(…)` (hollow where the price rose from the opening or held, filled where it fell, colored by the change from the day before). `minCandleBodyHeight` keeps a body that held visible (1 dp), `candleSpacing` is the room between two candles (4 dp), `scaleCandleWicks` widens the wicks with the zoom too; `rangeProvider` and `verticalAxisPosition` are as the other layers'.
+
 The axes, `VerticalAxis.rememberStart()` and `rememberEnd()`, `HorizontalAxis.rememberTop()` and `rememberBottom()`, are drawn with the theme's components by default (`rememberAxisLineComponent()`, `rememberAxisTickComponent()`, `rememberAxisGuidelineComponent()`: dashed, `rememberAxisLabelComponent()`); `line`, `tick`, `guideline` and `label` take others or `null`. `valueFormatter` writes the labels (`CartesianValueFormatter.decimal(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix)`, `yPercent()`, or your own: `CartesianValueFormatter { context, value, verticalAxisPosition -> … }`), `itemPlacer` says which values have one: `VerticalAxis.ItemPlacer.step(step)` and `count(count)`, `HorizontalAxis.ItemPlacer.aligned(spacing, offset)`, `segmented()` (labels between the x-values) and `extremes()`. `size` (`BaseAxis.Size.Auto(min, max)`, `Fixed`, `Text`), `labelRotationDegrees`, `tickLength`, `tickPosition`, `lineDrawingOrder`, `titleComponent` and `title` (with `titlePosition`), and the vertical axes' `horizontalLabelPosition` and `verticalLabelPosition`, are Vico's too. Components: `rememberLineComponent`, `rememberShapeComponent` (`fill`, `shape`, `margins`, `strokeFill`, `strokeThickness`) and `rememberTextComponent` (`style`, `lineCount`, `overflow`, `margins`, `padding`, `background`, `minWidth`). `ProvideVicoTheme(VicoTheme(…))` sets the colors the defaults take (`VicoTheme.Light()` and `Dark()`: the system's, by default).
 
 ## Other components

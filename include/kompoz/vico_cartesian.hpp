@@ -19,6 +19,8 @@ struct RememberVerticalAxis;
 template <AxisPosition P>
 struct RememberHorizontalAxis;
 struct RememberLine;
+struct RememberAbsoluteCandles;
+struct RememberAbsoluteRelativeCandles;
 } // namespace detail
 
 // A series' key (Vico's Any): a number, a text or Unit; by default the series' index. A column
@@ -195,27 +197,72 @@ private:
     double minAggregateY_ = 0, maxAggregateY_ = 0;
 };
 
+// A candlestick layer's data (Vico's CandlestickCartesianLayerModel): one series of candles, each an
+// x's opening, closing, low and high prices, and how it changed: from its opening (absoluteChange)
+// and from the candle before's closing (relativeChange).
+class CandlestickCartesianLayerModel {
+public:
+    enum class Change { Bullish, Bearish, Neutral };
+    struct Entry {
+        double x = 0, opening = 0, closing = 0, low = 0, high = 0;
+        Change absoluteChange = Change::Neutral, relativeChange = Change::Neutral;
+        Entry(double x, double opening, double closing, double low, double high, Change absoluteChange, Change relativeChange);
+        friend bool operator==(const Entry&, const Entry&) = default;
+    };
+    explicit CandlestickCartesianLayerModel(std::vector<Entry> series, SeriesKey key = SeriesKey(0), ExtraStore extraStore = {});
+    const std::vector<Entry>& series() const { return series_; }
+    const SeriesKey& key() const { return key_; }
+    double minX() const { return minX_; }
+    double maxX() const { return maxX_; }
+    double minY() const { return minY_; }
+    double maxY() const { return maxY_; }
+    const ExtraStore& extraStore() const { return extraStore_; }
+    double getXDeltaGcd() const;
+    friend bool operator==(const CandlestickCartesianLayerModel&, const CandlestickCartesianLayerModel&) = default;
+    // CandlestickCartesianLayerModel.build(x, opening, closing, low, high, key) (no x: 0, 1, 2…), the
+    // changes worked out from the prices.
+    static CandlestickCartesianLayerModel build(const std::vector<double>& x, const std::vector<double>& opening, const std::vector<double>& closing,
+                                                const std::vector<double>& low, const std::vector<double>& high, SeriesKey key = SeriesKey(0));
+    static CandlestickCartesianLayerModel build(const std::vector<double>& opening, const std::vector<double>& closing, const std::vector<double>& low,
+                                                const std::vector<double>& high, SeriesKey key = SeriesKey(0));
+    template <class... A>
+        requires(sizeof...(A) >= 4)
+    static CandlestickCartesianLayerModel build(A&&... args);  // (any collections of numbers; key by name: vico_named.hpp)
+
+private:
+    // (what the build overloads all come to: x given)
+    static CandlestickCartesianLayerModel fromPrices(const std::vector<double>& x, const std::vector<double>& opening, const std::vector<double>& closing,
+                                                     const std::vector<double>& low, const std::vector<double>& high, SeriesKey key);
+    std::vector<Entry> series_;
+    SeriesKey key_;
+    double minX_ = 0, maxX_ = 0, minY_ = 0, maxY_ = 0;
+    ExtraStore extraStore_;
+};
+
 // A chart's data (Vico's CartesianChartModel): its layers' models, each kind in the order of its
 // layers, and the extras. CartesianChartModel(lineModel, columnModel, …) as Vico's.
 class CartesianChartModel {
 public:
     std::vector<LineCartesianLayerModel> lineModels;
     std::vector<ColumnCartesianLayerModel> columnModels;
+    std::vector<CandlestickCartesianLayerModel> candlestickModels;
     ExtraStore extraStore;
     CartesianChartModel() = default;
     template <class... M>
         requires(sizeof...(M) > 0 && ((std::is_same_v<std::remove_cvref_t<M>, LineCartesianLayerModel> ||
-                                       std::is_same_v<std::remove_cvref_t<M>, ColumnCartesianLayerModel>) && ...))
+                                       std::is_same_v<std::remove_cvref_t<M>, ColumnCartesianLayerModel> ||
+                                       std::is_same_v<std::remove_cvref_t<M>, CandlestickCartesianLayerModel>) && ...))
     explicit CartesianChartModel(M&&... models) {
         (add(std::forward<M>(models)), ...);
     }
     void add(LineCartesianLayerModel m) { lineModels.push_back(std::move(m)); }
     void add(ColumnCartesianLayerModel m) { columnModels.push_back(std::move(m)); }
+    void add(CandlestickCartesianLayerModel m) { candlestickModels.push_back(std::move(m)); }
     double minX() const;
     double maxX() const;
     double width() const { return maxX() - minX(); }
     double getXDeltaGcd() const;
-    bool empty() const { return lineModels.empty() && columnModels.empty(); }
+    bool empty() const { return lineModels.empty() && columnModels.empty() && candlestickModels.empty(); }
     friend bool operator==(const CartesianChartModel&, const CartesianChartModel&) = default;
 };
 
@@ -565,7 +612,7 @@ public:
         virtual bool equals(const Impl& other) const { return this == &other; }
         // Which of the model's lists its model is in: the chart hands each layer the next one of its
         // kind (`index`), as Vico's gives each the first model of its type not yet taken.
-        enum class ModelKind { Line, Column };
+        enum class ModelKind { Line, Column, Candlestick };
         virtual ModelKind modelKind() const = 0;
     };
     CartesianLayer() = default;
@@ -775,6 +822,56 @@ ColumnCartesianLayer rememberColumnCartesianLayer(std::optional<ColumnCartesianL
                                                   CartesianLayerRangeProvider rangeProvider, std::optional<AxisPosition> verticalAxisPosition, CallSite site);
 } // namespace detail
 
+// Candles (Vico's CandlestickCartesianLayer): each x's body from its opening to its closing price,
+// its wicks to its low and its high; the candle a CandleProvider gives for how it changed.
+class CandlestickCartesianLayer : public CartesianLayer {
+public:
+    // A candle (Vico's Candle): its body and wicks, LineComponents; the wicks by default the body's
+    // color, 1 dp, square.
+    struct Candle {
+        LineComponent body, topWick, bottomWick;
+        explicit Candle(LineComponent body);
+        Candle(LineComponent body, LineComponent topWick);
+        Candle(LineComponent body, LineComponent topWick, LineComponent bottomWick);
+        template <class... A>
+            requires(::kompoz::detail::anyNamedArgument<A...>)
+        explicit Candle(A&&... args);  // (Candle(body = …, topWick = …): vico_named.hpp)
+        float width() const { return std::max({body.thickness(), topWick.thickness(), bottomWick.thickness()}); }
+        friend bool operator==(const Candle&, const Candle&) = default;
+    };
+    // Which candle an entry gets (Vico's CandleProvider): absolute() by its change from its opening,
+    // absoluteRelative() by that and its change from the candle before (remembered: vico_named.hpp).
+    // An app's own sets both functions.
+    struct CandleProvider {
+        std::function<Candle(const CandlestickCartesianLayerModel::Entry& entry, const SeriesKey& key, const ExtraStore&)> getCandle;
+        std::function<Candle(const SeriesKey& key, const ExtraStore&)> getWidestCandle;
+        std::vector<Candle> candles;  // (absolute's and absoluteRelative's: equal ones are the same)
+        static CandleProvider Absolute(Candle bullish, Candle neutral, Candle bearish);
+        static CandleProvider AbsoluteRelative(std::array<Candle, 9> candles);  // (absolutely bullish, neutral, bearish; each relatively the same)
+        static constexpr Composable<detail::RememberAbsoluteCandles> absolute{};
+        static constexpr Composable<detail::RememberAbsoluteRelativeCandles> absoluteRelative{};
+        friend bool operator==(const CandleProvider& a, const CandleProvider& b) { return !a.candles.empty() && a.candles == b.candles; }
+    };
+    CandlestickCartesianLayer(CandleProvider candleProvider, float minCandleBodyHeight = 1, float candleSpacing = 4, bool scaleCandleWicks = false,
+                              CartesianLayerRangeProvider rangeProvider = CartesianLayerRangeProvider::auto_(),
+                              std::optional<AxisPosition> verticalAxisPosition = std::nullopt);
+    template <class... A>
+        requires(::kompoz::detail::anyNamedArgument<A...>)
+    explicit CandlestickCartesianLayer(A&&... args);  // (vico_named.hpp)
+};
+
+namespace detail {
+CandlestickCartesianLayer rememberCandlestickCartesianLayer(std::optional<CandlestickCartesianLayer::CandleProvider> candleProvider,
+                                                            float minCandleBodyHeight, float candleSpacing, bool scaleCandleWicks,
+                                                            CartesianLayerRangeProvider rangeProvider, std::optional<AxisPosition> verticalAxisPosition,
+                                                            CallSite site);
+CandlestickCartesianLayer::CandleProvider rememberAbsoluteCandles(std::optional<CandlestickCartesianLayer::Candle> bullish,
+                                                                  std::optional<CandlestickCartesianLayer::Candle> neutral,
+                                                                  std::optional<CandlestickCartesianLayer::Candle> bearish, CallSite site);
+CandlestickCartesianLayer::CandleProvider rememberAbsoluteRelativeCandles(std::array<std::optional<CandlestickCartesianLayer::Candle>, 9> candles,
+                                                                          CallSite site);
+} // namespace detail
+
 // ---- The chart ----
 
 // Layers between axes (Vico's CartesianChart).
@@ -822,6 +919,18 @@ public:
     public:
         void lineModel(const std::function<void(LineCartesianLayerModel::BuilderScope&)>& block);
         void columnModel(const std::function<void(ColumnCartesianLayerModel::BuilderScope&)>& block);
+        // candlestickModel(x, opening, closing, low, high, key) or without x (0, 1, 2…): the prices'
+        // collections, the key by its place or by name.
+        void candlestickModel(const std::vector<double>& x, const std::vector<double>& opening, const std::vector<double>& closing,
+                              const std::vector<double>& low, const std::vector<double>& high, SeriesKey key = SeriesKey(0));
+        void candlestickModel(const std::vector<double>& opening, const std::vector<double>& closing, const std::vector<double>& low,
+                              const std::vector<double>& high, SeriesKey key = SeriesKey(0));
+        template <class... A>
+            requires(sizeof...(A) >= 4)
+        void candlestickModel(A&&... args) {
+            add(CandlestickCartesianLayerModel::build(std::forward<A>(args)...));
+        }
+        void add(CandlestickCartesianLayerModel model) { model_.candlestickModels.push_back(std::move(model)); }
         void extras(const std::function<void(ExtraStore&)>& block);
 
     private:

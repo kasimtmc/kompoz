@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **Charts: candlesticks** (Vico stage 3): `rememberCandlestickCartesianLayer` and `CandlestickCartesianLayer` (bodies from
+  the opening to the closing price, wicks to the low and the high; `minCandleBodyHeight`, `candleSpacing`,
+  `scaleCandleWicks`), `Candle`, `CandleProvider.absolute` and `absoluteRelative` (the theme's candles by each price's
+  change from its opening and from the closing before), `candlestickModel(x, opening, closing, low, high, key)` in a
+  transaction, `CandlestickCartesianLayerModel` (`Change`, `build`); `LineComponent.copy` and `ShapeComponent.copy`.
+  Tested: the changes, candles drawn, candles written in Kotlin.
 - **Charts: columns** (Vico stage 2): `rememberColumnCartesianLayer` and `ColumnCartesianLayer` (a `ColumnProvider`'s
   `LineComponent`s; `groupSpacing`, `stackSpacing`; `StackKeyProvider.Grouped`, `Stacked` or the app's own from the
   series' keys; the stacks' totals as data labels, under negative ones), `columnModel { … }` in a transaction,

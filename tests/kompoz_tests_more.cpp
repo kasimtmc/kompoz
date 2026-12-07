@@ -18963,3 +18963,44 @@ TEST(vico_chart_host_draws_columns_their_values_tall) {
     // end: 48 dp) zoomed to fill the width, 7.5 times, as Vico's default zoom does: the theme's 16 dp columns 120 wide.
     CHECK(canvas.rects.size() == 2 && near(canvas.rects[0].width, 120) && near(canvas.rects[0].height, 96) && near(canvas.rects[1].height, 192));
 }
+
+TEST(vico_candles_say_how_their_prices_changed) {
+    using Change = vico::CandlestickCartesianLayerModel::Change;
+    vico::CandlestickCartesianLayerModel m = vico::CandlestickCartesianLayerModel::build(
+        std::vector<int>{10, 12, 12, 9}, std::vector<int>{12, 12, 9, 11}, std::vector<int>{9, 11, 8, 8}, std::vector<int>{13, 13, 12, 12});
+    const auto& s = m.series();
+    // From each opening: up, held, down, up; from the closing before (0 before the first): up, held, down, up.
+    CHECK(s[0].absoluteChange == Change::Bullish && s[1].absoluteChange == Change::Neutral && s[2].absoluteChange == Change::Bearish &&
+          s[3].absoluteChange == Change::Bullish);
+    CHECK(s[0].relativeChange == Change::Bullish && s[1].relativeChange == Change::Neutral && s[2].relativeChange == Change::Bearish &&
+          s[3].relativeChange == Change::Bullish);
+    CHECK(m.minY() == 8 && m.maxY() == 13 && m.minX() == 0 && m.maxX() == 3 && m.key() == vico::SeriesKey(0));
+    bool threw = false;
+    try {
+        vico::CandlestickCartesianLayerModel::build(std::vector<int>{5}, std::vector<int>{6}, std::vector<int>{7}, std::vector<int>{8});
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);  // (a low over the opening)
+}
+
+TEST(vico_chart_host_draws_candles_bodies_and_wicks) {
+    vico::CartesianChartModelProducer producer;
+    KompozTestRule rule([&] {
+        LaunchedEffect(0, [=]() -> Task { co_await producer.runTransaction([](vico::CartesianChartModelProducer::Transaction& t) {
+            t.candlestickModel(std::vector<int>{10, 12, 12, 9}, std::vector<int>{12, 12, 9, 11}, std::vector<int>{9, 11, 8, 8},
+                               std::vector<int>{13, 13, 12, 12});
+        }); });
+        vico::CartesianChartHost(vico::rememberCartesianChart(vico::rememberCandlestickCartesianLayer()), producer);
+    }, {360, 640});
+    rule.waitForIdle();
+    testing::RecordingCanvas canvas;
+    rule.host().draw(canvas);
+    // 0 to 13 (auto) over 192 dp. Candles 8 dp wide and 4 apart: 44 dp of content zoomed to the 360 dp width, the bodies
+    // with it (the wicks not, 1 dp: scaleCandleWicks off). Each candle a body, a top wick, a bottom wick where they reach.
+    float zoom = 360.f / 44, unit = 192.f / 13;
+    CHECK(canvas.rects.size() == 11);  // (the third's top wick, from its high to its opening, both 12, is nothing to draw)
+    CHECK(near(canvas.rects[0].width, 8 * zoom) && near(canvas.rects[0].height, 2 * unit));  // 10 to 12
+    CHECK(near(canvas.rects[1].width, 1) && near(canvas.rects[1].height, 1 * unit) && near(canvas.rects[2].height, 1 * unit));  // to 13, to 9
+    CHECK(near(canvas.rects[3].height, 1));  // (held at 12: the minimum body height)
+}

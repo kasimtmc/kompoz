@@ -86,3 +86,23 @@ fun StackedColumns() {
     Text(if (grouped == ColumnCartesianLayer.StackKeyProvider.Grouped) "yan yana" else "?", modifier = Modifier.testTag("yığın"))
 }
 
+
+// Candles as Vico's samples write them: the prices by name, the candles chosen by their change from the opening and
+// from the candle before, theme colors.
+@Kompozable
+fun PriceCandles() {
+    val modelProducer = remember { CartesianChartModelProducer() }
+    LaunchedEffect(Unit) {
+        modelProducer.runTransaction {
+            candlestickModel(opening = listOf(10, 12, 12), closing = listOf(12, 12, 9), low = listOf(9, 11, 8), high = listOf(13, 13, 12))
+        }
+    }
+    CartesianChartHost(
+        rememberCartesianChart(
+            rememberCandlestickCartesianLayer(CandlestickCartesianLayer.CandleProvider.absoluteRelative()),
+            startAxis = VerticalAxis.rememberStart(),
+        ),
+        modelProducer,
+        modifier = Modifier.testTag("mumlar"),
+    )
+}

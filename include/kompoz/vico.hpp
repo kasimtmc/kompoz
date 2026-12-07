@@ -27,6 +27,7 @@
 #include "widgets.hpp"
 
 #include <any>
+#include <array>
 #include <algorithm>
 #include <variant>
 #include <limits>
@@ -177,7 +178,18 @@ public:
                             float strokeThickness = 0, std::vector<Shadow> shadows = {});
     Fill fill() const;
     Shape shape() const;
+    Insets margins() const;
     Fill strokeFill() const;
+    float strokeThickness() const;
+    std::vector<Shadow> shadows() const;
+    Fill effectiveStrokeFill() const;  // (its stroke's where that shows, else its fill: Vico's, a wick's color)
+    // A copy with other values where given (Vico's copy(fill = …, …); by name: vico_named.hpp).
+    ShapeComponent copy(std::optional<Fill> fill = std::nullopt, std::optional<Shape> shape = std::nullopt, std::optional<Insets> margins = std::nullopt,
+                        std::optional<Fill> strokeFill = std::nullopt, std::optional<float> strokeThickness = std::nullopt,
+                        std::optional<std::vector<Shadow>> shadows = std::nullopt) const;
+    template <class... A>
+        requires(::kompoz::detail::anyNamedArgument<A...>)
+    ShapeComponent copy(A&&... args) const;
     // ShapeComponent(fill = …, shape = …, …) (vico_named.hpp)
     template <class... A>
         requires(::kompoz::detail::anyNamedArgument<A...>)
@@ -195,6 +207,12 @@ public:
     explicit LineComponent(Fill fill, float thickness = 1, Shape shape = RectangleShape, Insets margins = {}, Fill strokeFill = Fill::Transparent,
                            float strokeThickness = 0, std::vector<Shadow> shadows = {});
     float thickness() const;
+    LineComponent copy(std::optional<Fill> fill = std::nullopt, std::optional<float> thickness = std::nullopt, std::optional<Shape> shape = std::nullopt,
+                       std::optional<Insets> margins = std::nullopt, std::optional<Fill> strokeFill = std::nullopt,
+                       std::optional<float> strokeThickness = std::nullopt, std::optional<std::vector<Shadow>> shadows = std::nullopt) const;
+    template <class... A>
+        requires(::kompoz::detail::anyNamedArgument<A...>)
+    LineComponent copy(A&&... args) const;
     // LineComponent(fill = …, thickness = …, …) (vico_named.hpp)
     template <class... A>
         requires(::kompoz::detail::anyNamedArgument<A...>)

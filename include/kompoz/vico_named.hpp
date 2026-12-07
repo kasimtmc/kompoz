@@ -190,6 +190,53 @@ struct RememberColumnCartesianLayerImpl {
     }
 };
 
+// ---- Candles ----
+
+struct RememberAbsoluteCandles {
+    using P = Params<n::Bullish, n::Neutral, n::Bearish>;
+    template <class... A>
+    static CandlestickCartesianLayer::CandleProvider call(CallSite site, A&&... args) {
+        static_assert(P::check<A...>());
+        using O = std::optional<CandlestickCartesianLayer::Candle>;
+        return rememberAbsoluteCandles(P::get<n::Bullish>(O(), args...), P::get<n::Neutral>(O(), args...), P::get<n::Bearish>(O(), args...), site);
+    }
+};
+struct RememberAbsoluteRelativeCandles {
+    using P = Params<n::AbsolutelyBullishRelativelyBullish, n::AbsolutelyBullishRelativelyNeutral, n::AbsolutelyBullishRelativelyBearish,
+                     n::AbsolutelyNeutralRelativelyBullish, n::AbsolutelyNeutralRelativelyNeutral, n::AbsolutelyNeutralRelativelyBearish,
+                     n::AbsolutelyBearishRelativelyBullish, n::AbsolutelyBearishRelativelyNeutral, n::AbsolutelyBearishRelativelyBearish>;
+    template <class... A>
+    static CandlestickCartesianLayer::CandleProvider call(CallSite site, A&&... args) {
+        static_assert(P::check<A...>());
+        using O = std::optional<CandlestickCartesianLayer::Candle>;
+        return rememberAbsoluteRelativeCandles(
+            {P::get<n::AbsolutelyBullishRelativelyBullish>(O(), args...), P::get<n::AbsolutelyBullishRelativelyNeutral>(O(), args...),
+             P::get<n::AbsolutelyBullishRelativelyBearish>(O(), args...), P::get<n::AbsolutelyNeutralRelativelyBullish>(O(), args...),
+             P::get<n::AbsolutelyNeutralRelativelyNeutral>(O(), args...), P::get<n::AbsolutelyNeutralRelativelyBearish>(O(), args...),
+             P::get<n::AbsolutelyBearishRelativelyBullish>(O(), args...), P::get<n::AbsolutelyBearishRelativelyNeutral>(O(), args...),
+             P::get<n::AbsolutelyBearishRelativelyBearish>(O(), args...)},
+            site);
+    }
+};
+struct RememberCandlestickCartesianLayerImpl {
+    using P = Params<n::CandleProvider, n::MinCandleBodyHeight, n::CandleSpacing, n::ScaleCandleWicks, n::RangeProvider, n::VerticalAxisPosition>;
+    template <class... A>
+    static CandlestickCartesianLayer call(CallSite site, A&&... args) {
+        static_assert(P::check<A...>());
+        return rememberCandlestickCartesianLayer(P::get<n::CandleProvider>(std::optional<CandlestickCartesianLayer::CandleProvider>(), args...),
+                                                 P::get<n::MinCandleBodyHeight>(1.f, args...), P::get<n::CandleSpacing>(4.f, args...),
+                                                 P::get<n::ScaleCandleWicks>(false, args...),
+                                                 P::get<n::RangeProvider>(CartesianLayerRangeProvider::auto_(), args...),
+                                                 P::get<n::VerticalAxisPosition>(std::optional<AxisPosition>(), args...), site);
+    }
+};
+
+// A collection of numbers as doubles.
+template <class C>
+std::vector<double> doubles(const C& c) {
+    return std::vector<double>(std::begin(c), std::end(c));
+}
+
 // ---- The chart and its host ----
 
 // rememberCartesianChart(layers…, startAxis = …, …): the layers without names first, then the rest by name.
@@ -263,6 +310,7 @@ inline constexpr Composable<detail::RememberAxisLineImpl<1>> rememberAxisTickCom
 inline constexpr Composable<detail::RememberAxisLineImpl<2>> rememberAxisGuidelineComponent;
 inline constexpr Composable<detail::RememberLineCartesianLayerImpl> rememberLineCartesianLayer;
 inline constexpr Composable<detail::RememberColumnCartesianLayerImpl> rememberColumnCartesianLayer;
+inline constexpr Composable<detail::RememberCandlestickCartesianLayerImpl> rememberCandlestickCartesianLayer;
 inline constexpr Composable<detail::RememberCartesianChartImpl> rememberCartesianChart;
 inline constexpr Composable<detail::CartesianChartHostImpl> CartesianChartHost;
 
@@ -538,6 +586,87 @@ ColumnCartesianLayer::ColumnCartesianLayer(A&&... args) : ColumnCartesianLayer(C
                                  P::get<n::DataLabelRotationDegrees>(0.f, args...),
                                  P::get<n::RangeProvider>(CartesianLayerRangeProvider::auto_(), args...),
                                  P::get<n::VerticalAxisPosition>(std::optional<AxisPosition>(), args...));
+}
+
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+ShapeComponent ShapeComponent::copy(A&&... args) const {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::Fill, n::Shape, n::Margins, n::StrokeFill, n::StrokeThickness, n::Shadows>;
+    static_assert(P::check<A...>());
+    return copy(P::get<n::Fill>(std::optional<Fill>(), args...), P::get<n::Shape>(std::optional<Shape>(), args...),
+                P::get<n::Margins>(std::optional<Insets>(), args...), P::get<n::StrokeFill>(std::optional<Fill>(), args...),
+                P::get<n::StrokeThickness>(std::optional<float>(), args...), P::get<n::Shadows>(std::optional<std::vector<Shadow>>(), args...));
+}
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+LineComponent LineComponent::copy(A&&... args) const {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::Fill, n::Thickness, n::Shape, n::Margins, n::StrokeFill, n::StrokeThickness, n::Shadows>;
+    static_assert(P::check<A...>());
+    return copy(P::get<n::Fill>(std::optional<Fill>(), args...), P::get<n::Thickness>(std::optional<float>(), args...),
+                P::get<n::Shape>(std::optional<Shape>(), args...), P::get<n::Margins>(std::optional<Insets>(), args...),
+                P::get<n::StrokeFill>(std::optional<Fill>(), args...), P::get<n::StrokeThickness>(std::optional<float>(), args...),
+                P::get<n::Shadows>(std::optional<std::vector<Shadow>>(), args...));
+}
+
+template <class... A>
+    requires(sizeof...(A) >= 4)
+CandlestickCartesianLayerModel CandlestickCartesianLayerModel::build(A&&... args) {
+    namespace n = ::kompoz::detail::names;
+    using WithX = ::kompoz::detail::Params<n::X, n::Opening, n::Closing, n::Low, n::High, n::Key>;
+    using NoX = ::kompoz::detail::Params<n::Opening, n::Closing, n::Low, n::High, n::Key>;
+    constexpr size_t positional = WithX::template positional<A...>();
+    // (x given: by name, or a fifth collection without one)
+    constexpr bool withX = [] {
+        if constexpr (::kompoz::detail::countOf<n::X, A...> > 0) return true;
+        else if constexpr (positional >= 5) return detail::NumberCollection<std::remove_cvref_t<std::tuple_element_t<4, std::tuple<A...>>>>;
+        else return false;
+    }();
+    auto key = [&](auto p) { return p.template get<n::Key>(SeriesKey(0), args...); };
+    if constexpr (withX) {
+        static_assert(WithX::check<A...>());
+        return fromPrices(detail::doubles(WithX::arg<n::X>(args...)), detail::doubles(WithX::arg<n::Opening>(args...)),
+                     detail::doubles(WithX::arg<n::Closing>(args...)), detail::doubles(WithX::arg<n::Low>(args...)),
+                     detail::doubles(WithX::arg<n::High>(args...)), key(WithX()));
+    } else {
+        static_assert(NoX::check<A...>());
+        std::vector<double> opening = detail::doubles(NoX::arg<n::Opening>(args...));
+        std::vector<double> x(opening.size());
+        for (size_t i = 0; i < x.size(); ++i) x[i] = double(i);
+        return fromPrices(x, opening, detail::doubles(NoX::arg<n::Closing>(args...)), detail::doubles(NoX::arg<n::Low>(args...)),
+                          detail::doubles(NoX::arg<n::High>(args...)), key(NoX()));
+    }
+}
+
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+CandlestickCartesianLayer::Candle::Candle(A&&... args) : Candle(LineComponent(Fill::Black)) {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::Body, n::TopWick, n::BottomWick>;
+    static_assert(P::check<A...>());
+    LineComponent body(P::arg<n::Body>(args...));
+    if constexpr (P::template given<n::BottomWick, A...>()) {
+        LineComponent top = P::get<n::TopWick>(Candle(body).topWick, args...);
+        *this = Candle(body, top, LineComponent(P::arg<n::BottomWick>(args...)));
+    } else if constexpr (P::template given<n::TopWick, A...>()) {
+        *this = Candle(body, LineComponent(P::arg<n::TopWick>(args...)));
+    } else {
+        *this = Candle(body);
+    }
+}
+
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+CandlestickCartesianLayer::CandlestickCartesianLayer(A&&... args) : CandlestickCartesianLayer(CandleProvider{}) {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::CandleProvider, n::MinCandleBodyHeight, n::CandleSpacing, n::ScaleCandleWicks, n::RangeProvider,
+                                       n::VerticalAxisPosition>;
+    static_assert(P::check<A...>());
+    *this = CandlestickCartesianLayer(CandleProvider(P::arg<n::CandleProvider>(args...)), P::get<n::MinCandleBodyHeight>(1.f, args...),
+                                      P::get<n::CandleSpacing>(4.f, args...), P::get<n::ScaleCandleWicks>(false, args...),
+                                      P::get<n::RangeProvider>(CartesianLayerRangeProvider::auto_(), args...),
+                                      P::get<n::VerticalAxisPosition>(std::optional<AxisPosition>(), args...));
 }
 
 } // namespace kompoz::vico

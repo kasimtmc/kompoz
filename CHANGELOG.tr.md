@@ -4,6 +4,12 @@
 
 ## Yayımlanmadı
 
+- **Grafikler: mumlar** (Vico 3. aşama): `rememberCandlestickCartesianLayer` ve `CandlestickCartesianLayer` (açılıştan
+  kapanış fiyatına gövdeler, en düşüğe ve en yükseğe fitiller; `minCandleBodyHeight`, `candleSpacing`,
+  `scaleCandleWicks`), `Candle`, `CandleProvider.absolute` ve `absoluteRelative` (her fiyatın açılışından ve bir önceki
+  kapanıştan değişimine göre temanın mumları), işlemde `candlestickModel(x, opening, closing, low, high, key)`,
+  `CandlestickCartesianLayerModel` (`Change`, `build`); `LineComponent.copy` ve `ShapeComponent.copy`. Sınandı:
+  değişimler, çizilen mumlar, Kotlin'de yazılan mumlar.
 - **Grafikler: sütunlar** (Vico 2. aşama): `rememberColumnCartesianLayer` ve `ColumnCartesianLayer` (bir
   `ColumnProvider`'ın `LineComponent`'leri; `groupSpacing`, `stackSpacing`; `StackKeyProvider.Grouped`, `Stacked` ya da
   serilerin anahtarlarından uygulamanınki; yığınların toplamları değer etiketi olarak, eksilerin altında), işlemde

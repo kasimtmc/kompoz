@@ -98,6 +98,7 @@ add_library(kompoz_core STATIC
     src/vico/vico_axis.cpp
     src/vico/vico_line.cpp
     src/vico/vico_column.cpp
+    src/vico/vico_candlestick.cpp
     src/vico/vico_chart.cpp
     src/text_mask.cpp
     src/flexbox.cpp

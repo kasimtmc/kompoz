@@ -669,6 +669,34 @@ CartesianChartHost(
 
 Bir sütun bir `LineComponent`'tir (`thickness` genişliği, `shape` köşeleri); `ColumnProvider`'ınkiler serilere sırayla verilir (varsayılan olarak temanın renkleri, 16 dp). `dataLabel` her yığının toplamını üstüne yazar (eksiyse altına: `dataLabelPosition`, `dataLabelValueFormatter`, `dataLabelRotationDegrees`); `rangeProvider` ve `verticalAxisPosition` çizgi katmanınınkiler gibidir, aralık yığınların toplamlarına uzanır. Bir grafikte iki tür katman da olabilir: bir işlemde `columnModel` ve `lineModel` ile `rememberCartesianChart(rememberColumnCartesianLayer(), rememberLineCartesianLayer(), …)`.
 
+Mumlar: işlemde `candlestickModel(x, opening, closing, low, high)` (`x` olmadan: 0, 1, 2…), grafikte `rememberCandlestickCartesianLayer()`. Her mumun gövdesi açılış fiyatından kapanış fiyatına, fitilleri en düşüğüne ve en yükseğine uzanır:
+
+```kotlin body
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+#! val modelProducer = remember { CartesianChartModelProducer() }
+LaunchedEffect(Unit) {
+    modelProducer.runTransaction {
+        candlestickModel(
+            opening = listOf(100, 104, 103, 107),
+            closing = listOf(104, 103, 107, 106),
+            low = listOf(98, 101, 102, 104),
+            high = listOf(106, 106, 109, 109),
+        )
+    }
+}
+CartesianChartHost(
+    rememberCartesianChart(
+        rememberCandlestickCartesianLayer(CandlestickCartesianLayer.CandleProvider.absoluteRelative()),
+        startAxis = VerticalAxis.rememberStart(),
+        bottomAxis = HorizontalAxis.rememberBottom(),
+    ),
+    modelProducer,
+)
+```
+
+Her kayıt fiyatının nasıl değiştiğini söyler: `absoluteChange` açılışından, `relativeChange` bir önceki kapanıştan (`Change.Bullish`, `Bearish`, `Neutral`). `CandleProvider` bunlara göre bir `Candle` seçer (bir `body` ile `topWick` ve `bottomWick`'i, `LineComponent`'ler; fitiller varsayılan olarak gövdenin renginde, 1 dp): `CandleProvider.absolute(bullish, neutral, bearish)` (varsayılan: temanın yeşili, metin rengi ve kırmızısı, dolu, 8 dp) ya da `CandleProvider.absoluteRelative(…)` (fiyat açılıştan yükseldiyse ya da aynı kaldıysa boş, düştüyse dolu; renkleri bir önceki güne göre değişimden). `minCandleBodyHeight` aynı kalan bir gövdeyi görünür tutar (1 dp), `candleSpacing` iki mum arasındaki yerdir (4 dp), `scaleCandleWicks` fitilleri de yakınlaştırmayla kalınlaştırır; `rangeProvider` ve `verticalAxisPosition` diğer katmanlarınkiler gibidir.
+
 Eksenler, `VerticalAxis.rememberStart()` ve `rememberEnd()`, `HorizontalAxis.rememberTop()` ve `rememberBottom()`, varsayılan olarak temanın bileşenleriyle çizilir (`rememberAxisLineComponent()`, `rememberAxisTickComponent()`, `rememberAxisGuidelineComponent()`: kesikli, `rememberAxisLabelComponent()`); `line`, `tick`, `guideline` ve `label` başkalarını ya da `null` alır. `valueFormatter` etiketleri yazar (`CartesianValueFormatter.decimal(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix)`, `yPercent()` ya da kendi yazdığınız: `CartesianValueFormatter { context, value, verticalAxisPosition -> … }`), `itemPlacer` hangi değerlerin etiketi olacağını söyler: `VerticalAxis.ItemPlacer.step(step)` ve `count(count)`, `HorizontalAxis.ItemPlacer.aligned(spacing, offset)`, `segmented()` (etiketler x değerlerinin arasında) ve `extremes()`. `size` (`BaseAxis.Size.Auto(min, max)`, `Fixed`, `Text`), `labelRotationDegrees`, `tickLength`, `tickPosition`, `lineDrawingOrder`, `titleComponent` ve `title` (`titlePosition` ile), dikey eksenlerin `horizontalLabelPosition`'ı ve `verticalLabelPosition`'ı da Vico'nunkilerdir. Bileşenler: `rememberLineComponent`, `rememberShapeComponent` (`fill`, `shape`, `margins`, `strokeFill`, `strokeThickness`) ve `rememberTextComponent` (`style`, `lineCount`, `overflow`, `margins`, `padding`, `background`, `minWidth`). `ProvideVicoTheme(VicoTheme(…))` varsayılanların aldığı renkleri ayarlar (`VicoTheme.Light()` ve `Dark()`: varsayılan olarak sistemin).
 
 ## Diğer bileşenler
