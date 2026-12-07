@@ -19004,3 +19004,70 @@ TEST(vico_chart_host_draws_candles_bodies_and_wicks) {
     CHECK(near(canvas.rects[1].width, 1) && near(canvas.rects[1].height, 1 * unit) && near(canvas.rects[2].height, 1 * unit));  // to 13, to 9
     CHECK(near(canvas.rects[3].height, 1));  // (held at 12: the minimum body height)
 }
+
+TEST(vico_markers_decorations_and_legends_draw_as_vicos) {
+    vico::CartesianChartModelProducer producer;
+    std::vector<std::string> heard;
+    KompozTestRule rule([&] {
+        LaunchedEffect(0, [=]() -> Task { co_await producer.runTransaction([](vico::CartesianChartModelProducer::Transaction& t) {
+            t.lineModel([](vico::LineCartesianLayerModel::BuilderScope& s) { s.series(1, 2, 3); });
+        }); });
+        vico::TextComponent label = vico::rememberTextComponent();
+        vico::DefaultCartesianMarker marker = vico::rememberDefaultCartesianMarker(label);
+        vico::DefaultCartesianMarker pinned = vico::rememberDefaultCartesianMarker(label, arg::labelPosition = vico::DefaultCartesianMarker::LabelPosition::AbovePoint);
+        vico::VerticalLegend legend = vico::rememberVerticalLegend([](vico::AdditionScope<vico::LegendItem>& s, const vico::ExtraStore&) {
+            s.add(vico::LegendItem(vico::ShapeComponent(vico::Fill(colors::Blue)), vico::TextComponent(), "Seri 1"));
+        });
+        vico::CartesianMarkerVisibilityListener listener;
+        listener.onShown = [&](const vico::CartesianMarker&, const vico::CartesianMarker::Targets& t) { heard.push_back("shown " + std::to_string(t.size())); };
+        listener.onHidden = [&](const vico::CartesianMarker&) { heard.push_back("hidden"); };
+        vico::CartesianChartHost(
+            vico::rememberCartesianChart(
+                vico::rememberLineCartesianLayer(), arg::marker = marker, arg::markerVisibilityListener = listener,
+                arg::markerController = vico::CartesianMarkerController::rememberToggleOnTap(), arg::legend = legend,
+                arg::decorations = std::vector<vico::HorizontalLine>{vico::HorizontalLine([](const vico::ExtraStore&) { return 1.5; },
+                                                                                      vico::LineComponent(vico::Fill(colors::Red)), label)},
+                arg::persistentMarkers = vico::PersistentMarkers([=](vico::PersistentMarkerScope& s, const vico::ExtraStore&) { s.at(pinned, 2); })),
+            producer, arg::modifier = Modifier().testTag("chart"));
+    }, {360, 640});
+    rule.waitForIdle();
+    auto texts = rule.drawnTexts();
+    auto has = [&](const std::vector<std::string>& t, const std::string& s) { return std::find(t.begin(), t.end(), s) != t.end(); };
+    // The line's label (its y), the persistent marker's value at x 2 (3), the legend's item; no marker yet.
+    CHECK(has(texts, "1.5") && has(texts, "3") && has(texts, "Seri 1") && !has(texts, "2"));
+    // A tap in the middle: the marker at x 1, its value 2 (toggled off by the next tap there).
+    Rect bounds = rule.onNodeWithTag("chart").node()->contentBounds();
+    Offset middle{bounds.x + bounds.width / 2, bounds.y + bounds.height / 3};
+    rule.swipe(middle, middle, 1);
+    rule.waitForIdle();
+    CHECK(has(rule.drawnTexts(), "2"));
+    CHECK((heard == std::vector<std::string>{"shown 1"}));
+    rule.swipe(middle, middle, 1);
+    rule.waitForIdle();
+    CHECK(!has(rule.drawnTexts(), "2") && (heard == std::vector<std::string>{"shown 1", "hidden"}));
+}
+
+TEST(vico_marker_shapes_point_their_tick_and_values_are_colored) {
+    vico::MarkerCornerBasedShape shape(RoundedCornerShape(4), 6);
+    Shape s = shape;
+    CHECK(vico::MarkerCornerBasedShape::of(s) == shape && !vico::MarkerCornerBasedShape::of(RoundedCornerShape(4)));
+    Outline plain = s.createOutline({100, 30}, LayoutDirection::Ltr);  // (no tick yet: the base's)
+    shape.setTickX(20.f);
+    Outline ticked = s.createOutline({100, 30}, LayoutDirection::Ltr);
+    CHECK(plain.kind == Outline::Kind::Rounded && ticked.kind == Outline::Kind::Generic);
+    Rect r = ticked.path.bounds();
+    CHECK(near(r.height, 36) && near(r.x, 0));  // (the tick 6 below, its tip at 50 + 20)
+    // The default formatter: the values in their points' colors, a stack's sum first.
+    auto line = std::make_shared<vico::LineCartesianLayerMarkerTarget>();
+    line->x = 1, line->points = {{{1, 2.5}, 0, colors::Red}, {{1, 4}, 0, colors::Blue}};
+    vico::CartesianDrawingContext context;
+    vico::CharSequence text = vico::DefaultCartesianMarker::ValueFormatter::default_().format(context, {line});
+    CHECK(text.text() == "2.5, 4" && text.annotated().spans().size() == 2 && text.annotated().spans()[1].style.color == colors::Blue);
+    auto column = std::make_shared<vico::ColumnCartesianLayerMarkerTarget>();
+    column->columns = {{{0, 3}, 0, colors::Red}, {{0, 4}, 0, colors::Blue}};
+    CHECK(vico::DefaultCartesianMarker::ValueFormatter::default_(arg::colorCode = false).format(context, {column}).text() == "7 (3, 4)");
+    vico::ColorScaleScope scope(vico::ExtraStore::Empty);
+    scope.at(colors::Red, 30), scope.at(colors::Blue, 0), scope.at(colors::Green, 30);
+    auto built = scope.build();
+    CHECK(built.size() == 2 && built[0].first == 30 && built[0].second == colors::Green);  // (a value given again: its latest color, its place)
+}

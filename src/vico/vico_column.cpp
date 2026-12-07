@@ -133,6 +133,10 @@ struct ColumnLayerImpl : CartesianLayer::Impl {
         return g;
     }
 
+    void updateMarkerTargets(CartesianDrawingContext& context, const CartesianChartModel& chartModel, size_t index) override {
+        markerTargets.clear();
+        if (index < chartModel.columnModels.size()) drawColumns(context, chartModel.columnModels[index], false);
+    }
     void draw(CartesianDrawingContext& context, const CartesianChartModel& chartModel, size_t index) override {
         if (index >= chartModel.columnModels.size()) return;
         const ColumnCartesianLayerModel& model = chartModel.columnModels[index];
@@ -140,11 +144,12 @@ struct ColumnLayerImpl : CartesianLayer::Impl {
         const Rect& layer = context.layerBounds;
         canvas.save();
         canvas.clipRect(layer);  // (Vico's BaseCartesianLayer: the layer area, the margins this layer asks for none)
-        drawColumns(context, model);
+        drawColumns(context, model, true);
         canvas.restore();
     }
 
-    void drawColumns(CartesianDrawingContext& context, const ColumnCartesianLayerModel& model) const {
+    // (drawing, or only working out what markers point at)
+    void drawColumns(CartesianDrawingContext& context, const ColumnCartesianLayerModel& model, bool drawing) {
         const CartesianChartRanges& ranges = context.ranges;
         const CartesianLayerDimensions& dims = context.layerDimensions;
         const Rect& layer = context.layerBounds;
@@ -156,8 +161,9 @@ struct ColumnLayerImpl : CartesianLayer::Impl {
         StackGeometry g = geometryOf(model);
         float drawingStart = 0;
         std::map<double, StackInfo> stackInfo;
-        context.canvas->save();
+        if (drawing) context.canvas->save();
         for (int stack = 0; stack < g.layout.stackCount(); ++stack) {
+            std::map<double, std::shared_ptr<ColumnCartesianLayerMarkerTarget>> stackTargets;  // (this stack's, by x)
             float columnThickness = g.thicknesses[size_t(stack)];
             float halfColumnThickness = half(columnThickness);
             for (int series : g.layout.stacks[size_t(stack)]) {
@@ -177,10 +183,21 @@ struct ColumnLayerImpl : CartesianLayer::Impl {
                     float bottom = entry.y >= 0 ? zeroLinePosition - info.topHeight : zeroLinePosition + info.bottomHeight + height;
                     float top = std::min(bottom - height, bottom);
                     info.update(entry.y, height);
-                    column.drawVertical(context, centerX, top, bottom, context.zoom);
+                    if (!drawing && centerX > layer.x - 1 && centerX < layer.right() + 1) {  // (what a marker points at: each column, its color)
+                        float significantY = std::clamp(entry.y < 0 ? bottom : top, layer.y, layer.bottom());
+                        Color color = extractColor(column.effectiveStrokeFill(), column.thickness(), bottom - top, entry.y < 0 ? -1 : 1);
+                        auto& target = stackTargets[entry.x];
+                        if (!target) {
+                            target = std::make_shared<ColumnCartesianLayerMarkerTarget>();
+                            target->x = entry.x, target->canvasX = centerX;
+                            markerTargets[entry.x].push_back(target);
+                        }
+                        target->columns.push_back({entry, significantY, color});
+                    }
+                    if (drawing) column.drawVertical(context, centerX, top, bottom, context.zoom);
                 }
             }
-            for (const auto& [x, info] : stackInfo) {
+            for (const auto& [x, info] : drawing ? stackInfo : std::map<double, StackInfo>{}) {
                 float labelX = drawingStart + (dims.xSpacing * float((x - ranges.minX) / ranges.xStep) + halfColumnThickness * context.zoom) * direction;
                 bool isFirst = stack == 0 && x == ranges.minX, isLast = stack == g.layout.stackCount() - 1 && x == ranges.maxX;
                 if (info.topY > 0 || info.bottomY == 0)
@@ -191,7 +208,7 @@ struct ColumnLayerImpl : CartesianLayer::Impl {
             }
             stackInfo.clear();
         }
-        context.canvas->restore();
+        if (drawing) context.canvas->restore();
     }
 
     void drawDataLabel(CartesianDrawingContext& context, int stackCount, float columnThickness, double value, float x, float y, bool isFirst,

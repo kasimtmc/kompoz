@@ -697,6 +697,51 @@ CartesianChartHost(
 
 Her kayıt fiyatının nasıl değiştiğini söyler: `absoluteChange` açılışından, `relativeChange` bir önceki kapanıştan (`Change.Bullish`, `Bearish`, `Neutral`). `CandleProvider` bunlara göre bir `Candle` seçer (bir `body` ile `topWick` ve `bottomWick`'i, `LineComponent`'ler; fitiller varsayılan olarak gövdenin renginde, 1 dp): `CandleProvider.absolute(bullish, neutral, bearish)` (varsayılan: temanın yeşili, metin rengi ve kırmızısı, dolu, 8 dp) ya da `CandleProvider.absoluteRelative(…)` (fiyat açılıştan yükseldiyse ya da aynı kaldıysa boş, düştüyse dolu; renkleri bir önceki güne göre değişimden). `minCandleBodyHeight` aynı kalan bir gövdeyi görünür tutar (1 dp), `candleSpacing` iki mum arasındaki yerdir (4 dp), `scaleCandleWicks` fitilleri de yakınlaştırmayla kalınlaştırır; `rangeProvider` ve `verticalAxisPosition` diğer katmanlarınkiler gibidir.
 
+İşaretçiler, açıklamalar ve süslemeler:
+
+```kotlin body
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+#! val modelProducer = remember { CartesianChartModelProducer() }
+val colors = MaterialTheme.colorScheme
+val label = rememberTextComponent(
+    padding = Insets(8.dp, 4.dp),
+    background = rememberShapeComponent(fill = Fill(colors.surfaceContainerHighest), shape = MarkerCornerBasedShape(RoundedCornerShape(6.dp))),
+)
+val marker = rememberDefaultCartesianMarker(
+    label = label,
+    valueFormatter = DefaultCartesianMarker.ValueFormatter.default(decimalCount = 0, suffix = " °C"),
+    indicator = { color -> ShapeComponent(fill = Fill(color), shape = CircleShape) },
+    guideline = rememberAxisGuidelineComponent(),
+)
+CartesianChartHost(
+    rememberCartesianChart(
+        rememberLineCartesianLayer(
+            LineCartesianLayer.LineProvider.series(
+                LineCartesianLayer.rememberLine(fill = LineCartesianLayer.LineFill.colorScale { Color.Red at 30; Color.Blue at 10 })
+            )
+        ),
+        startAxis = VerticalAxis.rememberStart(),
+        bottomAxis = HorizontalAxis.rememberBottom(),
+        marker = marker,
+        persistentMarkers = { _ -> marker at 6 },
+        decorations = listOf(
+            HorizontalLine(y = { 25.0 }, line = rememberLineComponent(fill = Fill(Color.Red)), labelComponent = rememberTextComponent()),
+            HorizontalBox(y = { 18.0..24.0 }, box = rememberShapeComponent(fill = Fill(colors.secondary.copy(alpha = 0.12f)))),
+        ),
+        legend = rememberHorizontalLegend(
+            items = { _ -> add(LegendItem(ShapeComponent(fill = Fill(colors.primary), shape = CircleShape), rememberTextComponent(), "Antalya")) },
+        ),
+        fadingEdges = rememberFadingEdges(),
+    ),
+    modelProducer,
+)
+```
+
+`marker` dokunulan x'teki değerleri gösterir; ne zaman göstereceğini `markerController` söyler: `CartesianMarkerController.rememberShowOnPress()` (varsayılan: basılıyken), `rememberShowOnHover()` (fare neredeyse) ya da `rememberToggleOnTap()` (bir dokunuş gösterir, aynı x'e bir dokunuş gizler). `DefaultCartesianMarker` değerleri `label`'ına yazar (`ValueFormatter.default(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix, colorCode)`: her değer kendi çizgisinin, sütununun ya da mumunun renginde, bir yığının önce toplamı, bir mumun fiyatları "O …, C …, L …, H …" olarak; ya da kendi yazdığınız) `labelPosition`'da (`Top`, `Bottom`, `AroundPoint`, `AbovePoint`, `BelowPoint`), her noktada bir `indicator` (her noktanın rengi için yapılır, `indicatorSize` genişliğinde) ve x boyunca bir `guideline` ile. Arka planı `MarkerCornerBasedShape` biçimli bir etiket değerlere doğru bir uç gösterir. `markerVisibilityListener` gösterildiğini, kaydığını ve gizlendiğini duyar (`onShown`, `onUpdated`, `onHidden`); `persistentMarkers` işaretçileri x değerlerinde tutar (`marker at x`), dokunmadan çizilir.
+
+`decorations` katmanların üstüne çizer: `HorizontalLine(y, line, labelComponent, label, …)` bir y'de boydan boya bir çizgi, `HorizontalBox(y, box, labelComponent, label, …)` iki y arasında bir şerit (etiketleri varsayılan olarak değer, "18–24"; `horizontalLabelPosition`, `verticalLabelPosition`, `labelRotationDegrees`, `verticalAxisPosition`). Kendi yazdığınız bir `Decoration` `drawUnderLayers` ve `drawOverLayers` ile çizer. `legend` grafiğin altına gelir: `rememberHorizontalLegend` öğelerini satırlara dizer, sığmayanı alt satıra geçirir, `rememberVerticalLegend` alt alta; her `LegendItem` bir `icon`, bir `labelComponent` ve bir `label`'dır (`iconSize`, `iconLabelSpacing`, `rowSpacing`, `columnSpacing`, `padding`). `fadingEdges` içeriği kaydırılabildiği kenarlarda soldurur (`rememberFadingEdges(width)` ya da `(startWidth, endWidth)`, kaydırmayla). `LineFill.colorScale { renk at y; … }` ve `AreaFill.colorScale { … }` bir çizgiyi ve altındaki alanı değerlerine göre renklendirir; verilen y'lerin arasındaki renkler karıştırılır.
+
 Eksenler, `VerticalAxis.rememberStart()` ve `rememberEnd()`, `HorizontalAxis.rememberTop()` ve `rememberBottom()`, varsayılan olarak temanın bileşenleriyle çizilir (`rememberAxisLineComponent()`, `rememberAxisTickComponent()`, `rememberAxisGuidelineComponent()`: kesikli, `rememberAxisLabelComponent()`); `line`, `tick`, `guideline` ve `label` başkalarını ya da `null` alır. `valueFormatter` etiketleri yazar (`CartesianValueFormatter.decimal(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix)`, `yPercent()` ya da kendi yazdığınız: `CartesianValueFormatter { context, value, verticalAxisPosition -> … }`), `itemPlacer` hangi değerlerin etiketi olacağını söyler: `VerticalAxis.ItemPlacer.step(step)` ve `count(count)`, `HorizontalAxis.ItemPlacer.aligned(spacing, offset)`, `segmented()` (etiketler x değerlerinin arasında) ve `extremes()`. `size` (`BaseAxis.Size.Auto(min, max)`, `Fixed`, `Text`), `labelRotationDegrees`, `tickLength`, `tickPosition`, `lineDrawingOrder`, `titleComponent` ve `title` (`titlePosition` ile), dikey eksenlerin `horizontalLabelPosition`'ı ve `verticalLabelPosition`'ı da Vico'nunkilerdir. Bileşenler: `rememberLineComponent`, `rememberShapeComponent` (`fill`, `shape`, `margins`, `strokeFill`, `strokeThickness`) ve `rememberTextComponent` (`style`, `lineCount`, `overflow`, `margins`, `padding`, `background`, `minWidth`). `ProvideVicoTheme(VicoTheme(…))` varsayılanların aldığı renkleri ayarlar (`VicoTheme.Light()` ve `Dark()`: varsayılan olarak sistemin).
 
 ## Diğer bileşenler

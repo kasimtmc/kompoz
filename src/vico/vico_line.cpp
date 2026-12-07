@@ -45,6 +45,10 @@ struct SingleLineFill : LineCartesianLayer::LineFill::Impl {
         return o && fill == o->fill;
     }
     std::optional<Color> singleColor() const override { return fill.brush() ? std::nullopt : std::optional<Color>(fill.color()); }
+    Color colorAt(CartesianDrawingContext& context, float halfLineThickness, std::optional<AxisPosition>, Point p) const override {
+        const Rect& layer = context.layerBounds;
+        return detail::colorAt(fill, {layer.width, layer.height + 2 * halfLineThickness}, p);  // (its brush made for that size, from the origin)
+    }
 };
 
 struct DoubleLineFill : LineCartesianLayer::LineFill::Impl {
@@ -66,9 +70,66 @@ struct DoubleLineFill : LineCartesianLayer::LineFill::Impl {
         canvas.drawRect(0, 0, layer.width, layer.bottom() - split + halfLineThickness, bottom);
         canvas.restore();
     }
+    Color colorAt(CartesianDrawingContext& context, float halfLineThickness, std::optional<AxisPosition> verticalAxisPosition, Point p) const override {
+        const Rect& layer = context.layerBounds;
+        float split = canvasSplitY(context, splitY, halfLineThickness, verticalAxisPosition);
+        if (p.y < split) return detail::colorAt(topFill, {layer.width, split - layer.y - halfLineThickness}, {p.x - layer.x, p.y - layer.y});
+        return detail::colorAt(bottomFill, {layer.width, layer.bottom() - split + halfLineThickness}, {p.x - layer.x, p.y - split});
+    }
     bool equals(const Impl& other) const override {
         auto* o = dynamic_cast<const DoubleLineFill*>(&other);
         return o && topFill == o->topFill && bottomFill == o->bottomFill && !splitY && !o->splitY;
+    }
+};
+
+// A color scale's gradient (Vico's ColorScaleShader): its colors from the top value's down, each at
+// where its value is between `from` and `to` (the layer area's top and bottom).
+struct ColorScale {
+    std::function<void(ColorScaleScope&)> colors;
+    std::optional<AxisPosition> verticalAxisPosition;
+    Brush brush(CartesianDrawingContext& context, float translationY = 0) const {
+        ColorScaleScope scope(context.model.extraStore);
+        if (colors) colors(scope);
+        std::vector<std::pair<double, Color>> entries = scope.build();
+        std::vector<std::pair<double, Color>> sorted = entries;
+        std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        CartesianChartRanges::YRange yRange = context.ranges.getYRange(verticalAxisPosition);
+        std::vector<float> positions;
+        if (yRange.length() == 0) {
+            for (size_t i = 0; i < entries.size(); ++i) positions.push_back(entries.size() == 1 ? 0.f : float(i) / float(entries.size() - 1));
+        } else {
+            for (const auto& [value, color] : entries) positions.push_back(1 - float((value - yRange.minY) / yRange.length()));
+            std::sort(positions.begin(), positions.end());
+        }
+        std::vector<ColorStop> stops;
+        if (sorted.size() >= 2 && positions.size() >= 2) {
+            for (size_t i = 0; i < sorted.size(); ++i) stops.push_back({positions[i], sorted[i].second});
+        } else if (!sorted.empty()) {
+            float at = positions.empty() ? 0.f : positions.front();
+            stops = {{positions.empty() ? 0.f : at, sorted.front().second}, {positions.empty() ? 1.f : at, sorted.front().second}};
+        } else {
+            stops = {{0, colors::Transparent}, {1, colors::Transparent}};
+        }
+        const Rect& layer = context.layerBounds;
+        return Brush::linearGradient(stops, {0, layer.y - translationY}, {0, layer.bottom() - translationY});
+    }
+    bool sameAs(const ColorScale& o) const { return !colors && !o.colors && verticalAxisPosition == o.verticalAxisPosition; }
+};
+
+struct ColorScaleLineFill : LineCartesianLayer::LineFill::Impl {
+    ColorScale scale;
+    void draw(CartesianDrawingContext& context, float halfLineThickness, std::optional<AxisPosition>) const override {
+        const Rect& layer = context.layerBounds;
+        Paint paint;
+        paint.shader = scale.brush(context).createShader({context.canvasSize.width, context.canvasSize.height}), paint.color = colors::Black;
+        context.canvas->drawRect(layer.x, layer.y - halfLineThickness, layer.right(), layer.bottom() + halfLineThickness, paint);
+    }
+    Color colorAt(CartesianDrawingContext& context, float, std::optional<AxisPosition>, Point p) const override {
+        return scale.brush(context).colorAt(p, {0, 0, context.canvasSize.width, context.canvasSize.height});
+    }
+    bool equals(const Impl& other) const override {
+        auto* o = dynamic_cast<const ColorScaleLineFill*>(&other);
+        return o && scale.sameAs(o->scale);
     }
 };
 
@@ -131,6 +192,21 @@ struct DoubleAreaFill : BaseAreaFill {
     bool equals(const Impl& other) const override {
         auto* o = dynamic_cast<const DoubleAreaFill*>(&other);
         return o && topFill == o->topFill && bottomFill == o->bottomFill && !splitY && !o->splitY;
+    }
+};
+
+struct ColorScaleAreaFill : BaseAreaFill {
+    ColorScale scale;
+    void drawAreas(CartesianDrawingContext& context, const Path& areaPath, float) const override {
+        const Rect& layer = context.layerBounds;
+        Paint paint;
+        // (the gradient in the area's own coordinates, as fillArea draws it from the layer's top left)
+        paint.shader = scale.brush(context, layer.y).createShader({layer.width, layer.height}), paint.color = colors::Black;
+        fillArea(context, areaPath, paint, layer);
+    }
+    bool equals(const Impl& other) const override {
+        auto* o = dynamic_cast<const ColorScaleAreaFill*>(&other);
+        return o && scale.sameAs(o->scale);
     }
 };
 
@@ -212,7 +288,37 @@ struct LineLayerImpl : CartesianLayer::Impl {
         canvas.restore();
     }
 
-    void drawInternal(CartesianDrawingContext& context, const LineCartesianLayerModel& model) const {
+    void updateMarkerTargets(CartesianDrawingContext& context, const CartesianChartModel& chartModel, size_t index) override {
+        markerTargets.clear();
+        if (index >= chartModel.lineModels.size()) return;
+        const LineCartesianLayerModel& model = chartModel.lineModels[index];
+        bool ltr = context.isLtr();
+        const Rect& layer = context.layerBounds;
+        std::map<double, std::shared_ptr<LineCartesianLayerMarkerTarget>> targets;  // (one at an x: each series' point there)
+        for (size_t seriesIndex = 0; seriesIndex < model.series().size(); ++seriesIndex) {
+            const auto& series = model.series()[seriesIndex];
+            LineCartesianLayer::Line line = lineOf(model, seriesIndex);
+            float drawingStart = (ltr ? layer.x : layer.right()) + context.layoutDirectionMultiplier() * context.layerDimensions.startPadding() - context.scroll;
+            float halfThickness = half(line.stroke.thickness);
+            // (each point in view, its line's color there)
+            std::optional<Color> single = line.fill.impl ? line.fill.impl->singleColor() : std::nullopt;
+            forEachPointInBounds(context, series, drawingStart, [&](const LineCartesianLayerEntry& entry, float x, float y, auto, auto) {
+                if (x <= layer.x - 1 || x >= layer.right() + 1) return;
+                float limitedY = std::clamp(y, layer.y, layer.bottom());
+                Color color = single ? *single
+                              : line.fill.impl
+                                  ? line.fill.impl->colorAt(context, halfThickness, verticalAxisPosition,
+                                                            {std::clamp(std::round(x), std::ceil(layer.x), std::floor(layer.right() - 1)), std::round(limitedY)})
+                                  : colors::Transparent;
+                auto& target = targets[entry.x];
+                if (!target) target = std::make_shared<LineCartesianLayerMarkerTarget>(), target->x = entry.x, target->canvasX = x;
+                target->points.push_back({entry, limitedY, color});
+            });
+        }
+        for (auto& [x, target] : targets) markerTargets[x] = {target};
+    }
+
+    void drawInternal(CartesianDrawingContext& context, const LineCartesianLayerModel& model) {
         graphics::Canvas& canvas = *context.canvas;
         bool ltr = context.isLtr();
         const Rect& layer = context.layerBounds;
@@ -420,6 +526,18 @@ struct LineLayerImpl : CartesianLayer::Impl {
 LineCartesianLayer::LineFill LineCartesianLayer::LineFill::single(Fill fill) { return {std::make_shared<SingleLineFill>(std::move(fill))}; }
 LineCartesianLayer::LineFill LineCartesianLayer::LineFill::double_(Fill topFill, Fill bottomFill, std::function<double(const ExtraStore&)> splitY) {
     return {std::make_shared<DoubleLineFill>(std::move(topFill), std::move(bottomFill), std::move(splitY))};
+}
+LineCartesianLayer::LineFill LineCartesianLayer::LineFill::colorScale(std::optional<AxisPosition> verticalAxisPosition,
+                                                                     std::function<void(ColorScaleScope&)> colors) {
+    auto f = std::make_shared<ColorScaleLineFill>();
+    f->scale = {std::move(colors), verticalAxisPosition};
+    return {f};
+}
+LineCartesianLayer::AreaFill LineCartesianLayer::AreaFill::colorScale(std::optional<AxisPosition> verticalAxisPosition,
+                                                                     std::function<void(ColorScaleScope&)> colors) {
+    auto f = std::make_shared<ColorScaleAreaFill>();
+    f->scale = {std::move(colors), verticalAxisPosition};
+    return {f};
 }
 LineCartesianLayer::AreaFill LineCartesianLayer::AreaFill::single(Fill fill, std::function<double(const ExtraStore&)> splitY) {
     auto f = std::make_shared<SingleAreaFill>(std::move(fill));

@@ -1,6 +1,6 @@
 // Vico's common parts (vico.hpp): fills, the theme, components, text, the value formatting.
 
-#include <kompoz/vico.hpp>
+#include "vico_internal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -154,6 +154,10 @@ Fill ShapeComponent::strokeFill() const { return data().strokeFill; }
 Insets ShapeComponent::margins() const { return data().margins; }
 float ShapeComponent::strokeThickness() const { return data().strokeThickness; }
 std::vector<Shadow> ShapeComponent::shadows() const { return data().shadows; }
+std::optional<Shape> shapeOf(const Component& component) {
+    if (auto* d = dynamic_cast<const ShapeComponent::Data*>(component.impl())) return d->shape;
+    return std::nullopt;
+}
 Fill ShapeComponent::effectiveStrokeFill() const { return data().strokeFill.color().alpha() == 0 ? data().fill : data().strokeFill; }
 ShapeComponent ShapeComponent::copy(std::optional<Fill> fill, std::optional<Shape> shape, std::optional<Insets> margins, std::optional<Fill> strokeFill,
                                     std::optional<float> strokeThickness, std::optional<std::vector<Shadow>> shadows) const {
@@ -242,13 +246,13 @@ struct Laid {
 
 // (the text laid out as Vico's getTextLayoutResult does: in whole pixels, its margins and padding
 // taken off the room; cached in the context's store while it stays the same)
-Laid layoutOf(MeasuringContext& context, const TextComponent::Data& d, const std::string& text, int width, int height, float rotationDegrees) {
+Laid layoutOf(MeasuringContext& context, const TextComponent::Data& d, const CharSequence& text, int width, int height, float rotationDegrees) {
     int widthWithoutMargins = width - int(d.margins.horizontal()), heightWithoutMargins = height - int(d.margins.vertical());
     TextStyle style = d.textStyle;
     style.maxLines = d.lineCount;
     style.overflow = d.textOverflow;
     auto measure = [&](float w) {
-        return context.textMeasurer ? context.textMeasurer->measure(text, style, w, float(height)) : TextLayoutResult{};
+        return context.textMeasurer ? context.textMeasurer->measure(text.annotated(), style, w, float(height)) : TextLayoutResult{};
     };
     int corrected;
     if (std::fmod(rotationDegrees, kPiRad) == 0) {
@@ -263,9 +267,9 @@ Laid layoutOf(MeasuringContext& context, const TextComponent::Data& d, const std
         corrected = int(std::min((widthWithoutMargins - cumulatedHeight * sinA) / cosA, (heightWithoutMargins - cumulatedHeight * cosA) / sinA));
     }
     corrected = std::max(0, corrected - int(d.padding.horizontal()));
-    if (!context.cache) return {measure(float(corrected)), float(corrected)};
+    if (!context.cache || text.styled()) return {measure(float(corrected)), float(corrected)};  // (styled text: not cached by its text)
     std::ostringstream key;
-    key << "text|" << &d << '|' << text << '|' << corrected << '|' << height;
+    key << "text|" << &d << '|' << text.text() << '|' << corrected << '|' << height;
     auto it = context.cache->find(key.str());
     if (it != context.cache->end()) return {std::any_cast<TextLayoutResult>(it->second), float(corrected)};
     TextLayoutResult r = measure(float(corrected));
@@ -300,6 +304,8 @@ TextComponent::TextComponent(TextStyle textStyle, int lineCount, TextOverflow te
     data_ = d;
 }
 
+Component TextComponent::background() const { return data_ ? data_->background : Component(); }
+
 bool operator==(const TextComponent& a, const TextComponent& b) {
     if (a.data_ == b.data_) return true;
     const auto &x = *a.data_, &y = *b.data_;
@@ -307,9 +313,9 @@ bool operator==(const TextComponent& a, const TextComponent& b) {
            x.padding == y.padding && x.background == y.background && x.minWidth == y.minWidth;
 }
 
-void TextComponent::draw(DrawingContext& context, const std::string& text, float x, float y, Position::Horizontal horizontalPosition,
+void TextComponent::draw(DrawingContext& context, const CharSequence& text, float x, float y, Position::Horizontal horizontalPosition,
                          Position::Vertical verticalPosition, int maxWidth, int maxHeight, float rotationDegrees) const {
-    if (text.find_first_not_of(" \t\n") == std::string::npos) return;
+    if (text.isBlank()) return;
     const Data& d = *data_;
     Laid laid = layoutOf(context, d, text, maxWidth, maxHeight, rotationDegrees);
     const TextLayoutResult& layout = laid.layout;
@@ -358,13 +364,18 @@ void TextComponent::draw(DrawingContext& context, const std::string& text, float
     canvas.restore();
 }
 
-Rect TextComponent::getBounds(MeasuringContext& context, const std::optional<std::string>& text, int maxWidth, int maxHeight, float rotationDegrees,
+Rect TextComponent::getBounds(MeasuringContext& context, const std::optional<CharSequence>& text, int maxWidth, int maxHeight, float rotationDegrees,
                               std::optional<bool> pad) const {
     const Data& d = *data_;
-    std::string measured = text.value_or("");
+    CharSequence measured = text.value_or(CharSequence());
     if (pad.value_or(!text.has_value())) {
-        int lines = int(std::count(measured.begin(), measured.end(), '\n')) + 1;
-        for (int i = lines; i < d.lineCount; ++i) measured += '\n';
+        const std::string& t = measured.text();
+        int lines = int(std::count(t.begin(), t.end(), '\n')) + 1;
+        if (lines < d.lineCount) {  // (the lines it may have, the spans kept)
+            AnnotatedString padded(t + std::string(size_t(d.lineCount - lines), '\n'));
+            for (const auto& span : measured.annotated().spans()) padded.addStyle(span.style, span.start, span.end);
+            measured = CharSequence(std::move(padded));
+        }
     }
     Laid laid = layoutOf(context, d, measured, maxWidth, maxHeight, rotationDegrees);
     const TextLayoutResult& layout = laid.layout;
@@ -374,11 +385,11 @@ Rect TextComponent::getBounds(MeasuringContext& context, const std::optional<std
     r.width += d.margins.horizontal(), r.height += d.margins.vertical();
     return r;
 }
-float TextComponent::getWidth(MeasuringContext& context, const std::optional<std::string>& text, int maxWidth, int maxHeight, float rotationDegrees,
+float TextComponent::getWidth(MeasuringContext& context, const std::optional<CharSequence>& text, int maxWidth, int maxHeight, float rotationDegrees,
                               std::optional<bool> pad) const {
     return getBounds(context, text, maxWidth, maxHeight, rotationDegrees, pad).width;
 }
-float TextComponent::getHeight(MeasuringContext& context, const std::optional<std::string>& text, int maxWidth, int maxHeight, float rotationDegrees,
+float TextComponent::getHeight(MeasuringContext& context, const std::optional<CharSequence>& text, int maxWidth, int maxHeight, float rotationDegrees,
                                std::optional<bool> pad) const {
     return getBounds(context, text, maxWidth, maxHeight, rotationDegrees, pad).height;
 }
@@ -467,6 +478,272 @@ std::string formatVicoValue(double value, int decimalCount, const std::string& d
     std::string out = prefix + (negative ? minus : "") + integer;
     if (!fraction.empty()) out += decimalSeparator + fraction;
     return out + suffix;
+}
+
+} // namespace kompoz::vico
+
+namespace kompoz::vico {
+
+// ---- Layered components ----
+
+namespace {
+
+struct LayeredData : Component::Impl {
+    Component back, front;
+    Insets padding, margins;
+    void draw(DrawingContext& context, float left, float top, float right, float bottom) const override {
+        bool ltr = context.isLtr();
+        float l = left + margins.left(ltr), t = top + margins.top, r = right - margins.right(ltr), b = bottom - margins.bottom;
+        back.draw(context, l, t, r, b);
+        front.draw(context, l + padding.left(ltr), t + padding.top, r - padding.right(ltr), b - padding.bottom);
+    }
+    bool equals(const Component::Impl& other) const override {
+        auto* o = dynamic_cast<const LayeredData*>(&other);
+        return o && back == o->back && front == o->front && padding == o->padding && margins == o->margins;
+    }
+};
+
+} // namespace
+
+LayeredComponent::LayeredComponent(Component back, Component front, Insets padding, Insets margins) {
+    auto d = std::make_shared<LayeredData>();
+    d->back = std::move(back), d->front = std::move(front), d->padding = padding, d->margins = margins;
+    impl_ = d;
+}
+
+// ---- The marker's shape ----
+
+struct MarkerCornerBasedShape::State {
+    Shape base;
+    float tickSize = 6;
+    std::optional<float> tickX;
+    TickPosition tickPosition = TickPosition::Bottom;
+};
+
+namespace {
+
+// (what a marker shape's outline is made by: found again in a Shape by its type)
+struct MarkerOutline {
+    std::shared_ptr<MarkerCornerBasedShape::State> state;
+    Outline operator()(Size size, LayoutDirection direction) const;
+};
+
+// A corner's size in `size`: 0 topStart, 1 topEnd, 2 bottomEnd, 3 bottomStart.
+float cornerOf(const Shape& s, int corner, Size size) {
+    float shorter = std::min(size.width, size.height);
+    if (s.kind == Shape::Kind::Circle) return shorter / 2;
+    if (s.perCorner) {
+        CornerSize c = s.corners[size_t(corner)];
+        return std::max(0.f, c.dp + c.percent / 100 * shorter);
+    }
+    if (s.kind == Shape::Kind::Rounded) return std::min(s.radius + s.percent / 100 * shorter, shorter / 2);
+    return 0;
+}
+
+Outline MarkerOutline::operator()(Size size, LayoutDirection direction) const {
+    const MarkerCornerBasedShape::State& st = *state;
+    Outline baseOutline = st.base.createOutline(size, direction);
+    if (!st.tickX) return baseOutline;
+    float tickTipX = size.width / 2 + *st.tickX;
+    // (where the tick's base may be: between the corners on its side)
+    bool top = st.tickPosition == MarkerCornerBasedShape::TickPosition::Top;
+    float startSize = cornerOf(st.base, top ? 0 : 3, size), endSize = cornerOf(st.base, top ? 1 : 2, size);
+    bool ltr = direction == LayoutDirection::Ltr;
+    float minTickBaseX = ltr ? startSize : endSize, maxTickBaseX = size.width - (ltr ? endSize : startSize);
+    if (minTickBaseX >= maxTickBaseX) return baseOutline;
+    Path path = baseOutline.asPath();
+    float coercedTickSize = std::min(st.tickSize, (maxTickBaseX - minTickBaseX) / 2);
+    float tickBaseLeft = std::clamp(tickTipX - coercedTickSize, minTickBaseX, maxTickBaseX - 2 * coercedTickSize);
+    float tickBaseY = top ? 0 : size.height;
+    float tickDirection = top ? -1 : 1;
+    Path tick;
+    tick.moveTo(tickBaseLeft, tickBaseY);
+    tick.lineTo(tickTipX, tickBaseY + tickDirection * st.tickSize);
+    tick.lineTo(tickBaseLeft + 2 * coercedTickSize, tickBaseY);
+    return Outline::Generic(Path::combine(PathOperation::Union, path, tick));
+}
+
+} // namespace
+
+MarkerCornerBasedShape::MarkerCornerBasedShape(Shape base, float tickSize) : state_(std::make_shared<State>()) {
+    state_->base = std::move(base), state_->tickSize = tickSize;
+}
+Shape MarkerCornerBasedShape::base() const { return state_->base; }
+float MarkerCornerBasedShape::tickSize() const { return state_->tickSize; }
+std::optional<float> MarkerCornerBasedShape::tickX() const { return state_->tickX; }
+void MarkerCornerBasedShape::setTickX(std::optional<float> x) const { state_->tickX = x; }
+MarkerCornerBasedShape::TickPosition MarkerCornerBasedShape::tickPosition() const { return state_->tickPosition; }
+void MarkerCornerBasedShape::setTickPosition(TickPosition position) const { state_->tickPosition = position; }
+MarkerCornerBasedShape::operator Shape() const {
+    Shape s = OutlineShape(MarkerOutline{state_});
+    return s;
+}
+std::optional<MarkerCornerBasedShape> MarkerCornerBasedShape::of(const Shape& shape) {
+    if (shape.kind != Shape::Kind::Generic || !shape.generic) return std::nullopt;
+    if (const MarkerOutline* m = shape.generic->target<MarkerOutline>()) return MarkerCornerBasedShape(m->state);
+    return std::nullopt;
+}
+
+// ---- Fills' colors ----
+
+Color detail::colorAt(const Fill& fill, Size size, Offset point) {
+    if (!fill.brush()) return fill.color();
+    return fill.brush()->colorAt(point, Rect{0, 0, std::max(size.width, 1.f), std::max(size.height, 1.f)});
+}
+
+// ---- Legends ----
+
+float LegendItem::getLabelHeight(MeasuringContext& context, float iconSize, float iconLabelSpacing, float maxWidth) const {
+    return labelComponent.getHeight(context, label, int(maxWidth - iconSize - iconLabelSpacing));
+}
+float LegendItem::getLabelWidth(MeasuringContext& context, float iconSize, float iconLabelSpacing, float maxWidth) const {
+    return labelComponent.getWidth(context, label, int(maxWidth - iconSize - iconLabelSpacing));
+}
+float LegendItem::getWidth(MeasuringContext& context, float iconSize, float iconLabelSpacing, float maxWidth) const {
+    return getLabelWidth(context, iconSize, iconLabelSpacing, maxWidth) + iconSize + iconLabelSpacing;
+}
+
+namespace {
+
+// The items, made again where the chart's extras changed (Vico's LegendItemManager).
+struct LegendItemManager {
+    LegendItems items;
+    std::vector<LegendItem> itemList;
+    std::optional<ExtraStore> previous;
+    void addItems(MeasuringContext& context) {
+        const ExtraStore& extras = context.modelExtraStore();
+        if (previous && *previous == extras && !itemList.empty()) return;
+        itemList.clear();
+        AdditionScope<LegendItem> scope([this](LegendItem item) { itemList.push_back(std::move(item)); });
+        if (items) items(scope, extras);
+        previous = extras;
+    }
+};
+
+struct HorizontalLegendImpl : Legend::Impl {
+    LegendItemManager manager;
+    float iconSize = 8, iconLabelSpacing = 8, rowSpacing = 10, columnSpacing = 16;
+    Insets padding;
+    std::vector<float> heights;
+    std::vector<std::vector<LegendItem>> lines;
+
+    void buildLines(MeasuringContext& context, float availableWidth, const std::function<void(const LegendItem&)>& callback) {
+        float remainWidth = availableWidth;
+        lines.assign(1, {});
+        for (const LegendItem& item : manager.itemList) {
+            remainWidth -= item.getWidth(context, iconSize, iconLabelSpacing, availableWidth) + columnSpacing;
+            if (remainWidth >= 0 || remainWidth == availableWidth) {
+                lines.back().push_back(item);
+                continue;
+            }
+            remainWidth = availableWidth - item.getWidth(context, iconSize, iconLabelSpacing, availableWidth) - columnSpacing;
+            lines.push_back({item});
+            callback(item);
+        }
+    }
+    float getHeight(MeasuringContext& context, float maxWidth) override {
+        manager.addItems(context);
+        if (manager.itemList.empty()) return 0;
+        heights.clear();  // (Vico's adds to them each time; drawn from the first: the same where nothing changes)
+        float height = std::max(manager.itemList.front().getLabelHeight(context, iconSize, iconLabelSpacing, maxWidth), iconSize);
+        heights.push_back(height);
+        buildLines(context, maxWidth, [&](const LegendItem& item) {
+            float h = std::max(item.getLabelHeight(context, iconSize, iconLabelSpacing, maxWidth), iconSize);
+            heights.push_back(h);
+            height += h;
+        });
+        return height + float(lines.size() - 1) * rowSpacing + padding.vertical();
+    }
+    void draw(DrawingContext& context) override {
+        bool ltr = context.isLtr();
+        float currentTop = bounds.y + padding.top;
+        float startX = ltr ? bounds.x + padding.start : bounds.right() - padding.start - iconSize;
+        float availableWidth = bounds.width;
+        for (size_t index = 0; index < lines.size(); ++index) {
+            const auto& line = lines[index];
+            if (line.empty()) continue;
+            float currentStart = 0;
+            float lineHeight = index < heights.size() ? heights[index] : line.front().getLabelHeight(context, iconSize, iconLabelSpacing, availableWidth);
+            float centerY = currentTop + lineHeight / 2;
+            for (const LegendItem& item : line) {
+                item.icon.draw(context, startX + currentStart, centerY - iconSize / 2, startX + iconSize + currentStart, centerY + iconSize / 2);
+                currentStart += ltr ? iconSize + iconLabelSpacing : -iconLabelSpacing;
+                item.labelComponent.draw(context, item.label, startX + currentStart, centerY, Position::Horizontal::End, Position::Vertical::Center,
+                                         int(bounds.width - (iconSize + iconLabelSpacing + padding.horizontal())));
+                float labelWidth = item.getLabelWidth(context, iconSize, iconLabelSpacing, availableWidth);
+                currentStart += ltr ? labelWidth + columnSpacing : -(labelWidth + columnSpacing + iconSize);
+            }
+            currentTop += lineHeight + rowSpacing;
+        }
+    }
+};
+
+struct VerticalLegendImpl : Legend::Impl {
+    LegendItemManager manager;
+    float iconSize = 8, iconLabelSpacing = 8, rowSpacing = 10;
+    Insets padding;
+    std::vector<float> heights;  // (each item's)
+
+    float getHeight(MeasuringContext& context, float maxWidth) override {
+        manager.addItems(context);
+        if (manager.itemList.empty()) return 0;
+        heights.clear();
+        float sum = 0;
+        for (const LegendItem& item : manager.itemList) {
+            float h = std::max(iconSize, item.getLabelHeight(context, iconSize, iconLabelSpacing, maxWidth));
+            heights.push_back(h);
+            sum += h;
+        }
+        return sum + padding.vertical() + rowSpacing * float(manager.itemList.size() - 1);
+    }
+    void draw(DrawingContext& context) override {
+        bool ltr = context.isLtr();
+        float currentTop = bounds.y + padding.top;
+        for (size_t i = 0; i < manager.itemList.size() && i < heights.size(); ++i) {
+            const LegendItem& item = manager.itemList[i];
+            float centerY = currentTop + heights[i] / 2;
+            float startX = ltr ? bounds.x + padding.start : bounds.right() - padding.start - iconSize;
+            item.icon.draw(context, startX, centerY - iconSize / 2, startX + iconSize, centerY + iconSize / 2);
+            startX += ltr ? iconSize + iconLabelSpacing : -iconLabelSpacing;
+            item.labelComponent.draw(context, item.label, startX, centerY, Position::Horizontal::End, Position::Vertical::Center,
+                                     int(bounds.width - (iconSize + iconLabelSpacing + padding.horizontal())));
+            currentTop += heights[i] + rowSpacing;
+        }
+    }
+};
+
+} // namespace
+
+HorizontalLegend::HorizontalLegend(LegendItems items, float iconSize, float iconLabelSpacing, float rowSpacing, float columnSpacing, Insets padding) {
+    auto l = std::make_shared<HorizontalLegendImpl>();
+    l->manager.items = std::move(items), l->iconSize = iconSize, l->iconLabelSpacing = iconLabelSpacing, l->rowSpacing = rowSpacing;
+    l->columnSpacing = columnSpacing, l->padding = padding;
+    impl_ = l;
+}
+VerticalLegend::VerticalLegend(LegendItems items, float iconSize, float iconLabelSpacing, float rowSpacing, Insets padding) {
+    auto l = std::make_shared<VerticalLegendImpl>();
+    l->manager.items = std::move(items), l->iconSize = iconSize, l->iconLabelSpacing = iconLabelSpacing, l->rowSpacing = rowSpacing, l->padding = padding;
+    impl_ = l;
+}
+
+// (remembered while its sizes stay the same: its items, a function, are taken as they come)
+HorizontalLegend detail::rememberHorizontalLegend(LegendItems items, float iconSize, float iconLabelSpacing, float rowSpacing, float columnSpacing,
+                                                  Insets padding, CallSite site) {
+    KompozableScope scope(site);
+    auto& kept = remember(std::tuple(iconSize, iconLabelSpacing, rowSpacing, columnSpacing, padding),
+                          [&] { return HorizontalLegend(items, iconSize, iconLabelSpacing, rowSpacing, columnSpacing, padding); });
+    auto& manager = static_cast<HorizontalLegendImpl*>(kept.impl())->manager;
+    manager.items = std::move(items), manager.previous.reset();  // (items made again: what they give may have changed)
+    return kept;
+}
+VerticalLegend detail::rememberVerticalLegend(LegendItems items, float iconSize, float iconLabelSpacing, float rowSpacing, Insets padding,
+                                              CallSite site) {
+    KompozableScope scope(site);
+    auto& kept = remember(std::tuple(iconSize, iconLabelSpacing, rowSpacing, padding),
+                          [&] { return VerticalLegend(items, iconSize, iconLabelSpacing, rowSpacing, padding); });
+    auto& manager = static_cast<VerticalLegendImpl*>(kept.impl())->manager;
+    manager.items = std::move(items), manager.previous.reset();  // (items made again: what they give may have changed)
+    return kept;
 }
 
 } // namespace kompoz::vico

@@ -106,3 +106,37 @@ fun PriceCandles() {
         modifier = Modifier.testTag("mumlar"),
     )
 }
+
+// A marker, a legend and decorations as Vico's samples write them: the line's colors scaled by value, a box between
+// two y's, a line at one, the legend's items from the extras' keys.
+@Kompozable
+fun MarkedChart() {
+    val modelProducer = remember { CartesianChartModelProducer() }
+    LaunchedEffect(Unit) { modelProducer.runTransaction { lineModel { series(0, 10, 20, 30) } } }
+    val label = rememberTextComponent(background = ShapeComponent(fill = Fill(Color.White), shape = MarkerCornerBasedShape(RoundedCornerShape(4.dp))))
+    val marker = rememberDefaultCartesianMarker(
+        label = label,
+        indicator = { color -> ShapeComponent(fill = Fill(color), shape = CircleShape) },
+        guideline = rememberAxisGuidelineComponent(),
+    )
+    CartesianChartHost(
+        rememberCartesianChart(
+            rememberLineCartesianLayer(
+                LineCartesianLayer.LineProvider.series(
+                    LineCartesianLayer.rememberLine(
+                        fill = LineCartesianLayer.LineFill.colorScale { Color.Red at 30; Color.Blue at 0 },
+                        areaFill = LineCartesianLayer.AreaFill.colorScale { Color.Red.copy(alpha = 0.3f) at 30; Color.Transparent at 0 },
+                    )
+                )
+            ),
+            marker = marker,
+            persistentMarkers = { _ -> marker at 3 },
+            decorations = listOf(
+                HorizontalLine(y = { 25.0 }, line = rememberLineComponent(fill = Fill(Color.Red)), labelComponent = label),
+                HorizontalBox(y = { 5.0..15.0 }, box = rememberShapeComponent(fill = Fill(Color.Green.copy(alpha = 0.2f))), labelComponent = label),
+            ),
+            legend = rememberHorizontalLegend(items = { _ -> add(LegendItem(ShapeComponent(fill = Fill(Color.Red)), label, "Sıcaklık")) }),
+        ),
+        modelProducer,
+    )
+}

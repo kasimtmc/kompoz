@@ -697,6 +697,51 @@ CartesianChartHost(
 
 Each entry says how its price changed: `absoluteChange` from its opening, `relativeChange` from the closing before (`Change.Bullish`, `Bearish`, `Neutral`). The `CandleProvider` chooses a `Candle` (a `body` and its `topWick` and `bottomWick`, `LineComponent`s; the wicks by default the body's color, 1 dp) by them: `CandleProvider.absolute(bullish, neutral, bearish)` (the default: the theme's green, its text color and its red, filled, 8 dp) or `CandleProvider.absoluteRelative(…)` (hollow where the price rose from the opening or held, filled where it fell, colored by the change from the day before). `minCandleBodyHeight` keeps a body that held visible (1 dp), `candleSpacing` is the room between two candles (4 dp), `scaleCandleWicks` widens the wicks with the zoom too; `rangeProvider` and `verticalAxisPosition` are as the other layers'.
 
+Markers, legends and decorations:
+
+```kotlin body
+#! #include <kompoz/vico.hpp>
+#! using namespace kompoz::vico;
+#! val modelProducer = remember { CartesianChartModelProducer() }
+val colors = MaterialTheme.colorScheme
+val label = rememberTextComponent(
+    padding = Insets(8.dp, 4.dp),
+    background = rememberShapeComponent(fill = Fill(colors.surfaceContainerHighest), shape = MarkerCornerBasedShape(RoundedCornerShape(6.dp))),
+)
+val marker = rememberDefaultCartesianMarker(
+    label = label,
+    valueFormatter = DefaultCartesianMarker.ValueFormatter.default(decimalCount = 0, suffix = " °C"),
+    indicator = { color -> ShapeComponent(fill = Fill(color), shape = CircleShape) },
+    guideline = rememberAxisGuidelineComponent(),
+)
+CartesianChartHost(
+    rememberCartesianChart(
+        rememberLineCartesianLayer(
+            LineCartesianLayer.LineProvider.series(
+                LineCartesianLayer.rememberLine(fill = LineCartesianLayer.LineFill.colorScale { Color.Red at 30; Color.Blue at 10 })
+            )
+        ),
+        startAxis = VerticalAxis.rememberStart(),
+        bottomAxis = HorizontalAxis.rememberBottom(),
+        marker = marker,
+        persistentMarkers = { _ -> marker at 6 },
+        decorations = listOf(
+            HorizontalLine(y = { 25.0 }, line = rememberLineComponent(fill = Fill(Color.Red)), labelComponent = rememberTextComponent()),
+            HorizontalBox(y = { 18.0..24.0 }, box = rememberShapeComponent(fill = Fill(colors.secondary.copy(alpha = 0.12f)))),
+        ),
+        legend = rememberHorizontalLegend(
+            items = { _ -> add(LegendItem(ShapeComponent(fill = Fill(colors.primary), shape = CircleShape), rememberTextComponent(), "Antalya")) },
+        ),
+        fadingEdges = rememberFadingEdges(),
+    ),
+    modelProducer,
+)
+```
+
+The `marker` shows the values at the x touched; the `markerController` says when: `CartesianMarkerController.rememberShowOnPress()` (the default: while pressed), `rememberShowOnHover()` (where a mouse is) or `rememberToggleOnTap()` (a tap shows it, a tap at the same x hides it). `DefaultCartesianMarker` writes the values in its `label` (`ValueFormatter.default(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix, colorCode)`: each value in its line's, column's or candle's color, a stack's sum first, a candle's prices as "O …, C …, L …, H …"; or your own) at the `labelPosition` (`Top`, `Bottom`, `AroundPoint`, `AbovePoint`, `BelowPoint`), with an `indicator` (made for each point's color, `indicatorSize` across) on each point and a `guideline` down the x. A label's background shaped by a `MarkerCornerBasedShape` points a tick at the values. `markerVisibilityListener` hears it shown, moved and hidden (`onShown`, `onUpdated`, `onHidden`); `persistentMarkers` keeps markers at x-values (`marker at x`), drawn without a touch.
+
+`decorations` draw over the layers: `HorizontalLine(y, line, labelComponent, label, …)` a line across at a y, `HorizontalBox(y, box, labelComponent, label, …)` a band between two (their labels by default the value, "18–24"; `horizontalLabelPosition`, `verticalLabelPosition`, `labelRotationDegrees`, `verticalAxisPosition`). A `Decoration` of your own draws with `drawUnderLayers` and `drawOverLayers`. A `legend` goes under the chart: `rememberHorizontalLegend` puts its items in rows, wrapping where they don't fit, `rememberVerticalLegend` one under another; each `LegendItem` is an `icon`, a `labelComponent` and a `label` (`iconSize`, `iconLabelSpacing`, `rowSpacing`, `columnSpacing`, `padding`). `fadingEdges` fade the content out at the edges it can be scrolled past (`rememberFadingEdges(width)` or `(startWidth, endWidth)`, with scrolling). `LineFill.colorScale { color at y; … }` and `AreaFill.colorScale { … }` color a line and the area under it by its values, the colors between the y's given blended.
+
 The axes, `VerticalAxis.rememberStart()` and `rememberEnd()`, `HorizontalAxis.rememberTop()` and `rememberBottom()`, are drawn with the theme's components by default (`rememberAxisLineComponent()`, `rememberAxisTickComponent()`, `rememberAxisGuidelineComponent()`: dashed, `rememberAxisLabelComponent()`); `line`, `tick`, `guideline` and `label` take others or `null`. `valueFormatter` writes the labels (`CartesianValueFormatter.decimal(decimalCount, decimalSeparator, thousandsSeparator, prefix, suffix)`, `yPercent()`, or your own: `CartesianValueFormatter { context, value, verticalAxisPosition -> … }`), `itemPlacer` says which values have one: `VerticalAxis.ItemPlacer.step(step)` and `count(count)`, `HorizontalAxis.ItemPlacer.aligned(spacing, offset)`, `segmented()` (labels between the x-values) and `extremes()`. `size` (`BaseAxis.Size.Auto(min, max)`, `Fixed`, `Text`), `labelRotationDegrees`, `tickLength`, `tickPosition`, `lineDrawingOrder`, `titleComponent` and `title` (with `titlePosition`), and the vertical axes' `horizontalLabelPosition` and `verticalLabelPosition`, are Vico's too. Components: `rememberLineComponent`, `rememberShapeComponent` (`fill`, `shape`, `margins`, `strokeFill`, `strokeThickness`) and `rememberTextComponent` (`style`, `lineCount`, `overflow`, `margins`, `padding`, `background`, `minWidth`). `ProvideVicoTheme(VicoTheme(…))` sets the colors the defaults take (`VicoTheme.Light()` and `Dark()`: the system's, by default).
 
 ## Other components

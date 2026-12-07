@@ -24,6 +24,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace kompoz {
 
@@ -116,6 +117,11 @@ constexpr size_t indexOf = [] {
 // A composable's parameters, in order (Block last if it takes one), as Kotlin's: the arguments given
 // without a name fill them in that order, then come named ones in any order, each at most once and
 // only names it has, then the block. Anything else is a compile error.
+// A std::vector<E> going where a std::vector<U> is taken, each E a U (a subtype's list as its supertype's).
+template <class T, class V>
+inline constexpr bool covariantList = false;
+template <class U, class UA, class E, class EA>
+inline constexpr bool covariantList<std::vector<U, UA>, std::vector<E, EA>> = !std::is_same_v<U, E> && std::is_convertible_v<const E&, U>;
 template <class... P>
 struct Params {
     static constexpr bool takesBlock = (isBlockParam<P> || ...);
@@ -146,6 +152,14 @@ struct Params {
         static_assert(((!isNamed<A> || indexOf<TagOf<A>, P...> >= pos) && ...), "kompoz: a named argument also given without its name");
         return true;
     }
+    // An argument as a T: a list as a list of a supertype too (Kotlin's List<out E>: a List<HorizontalLine> is a List<Decoration>).
+    template <class T, class V>
+    static constexpr bool convertible = std::is_convertible_v<V, T> || covariantList<T, std::remove_cvref_t<V>>;
+    template <class T, class V>
+    static T convert(V&& v) {
+        if constexpr (std::is_convertible_v<V, T>) return T(std::forward<V>(v));
+        else return T(std::begin(v), std::end(v));
+    }
     // The argument for `Tag` (by its name, or by its place), as a T; `fallback` if not given.
     template <class Tag, class T, class... A>
     static T get(T fallback, A&&... args) {
@@ -157,12 +171,12 @@ struct Params {
                 [&] {
                     using Ai = std::tuple_element_t<I, std::tuple<A...>>;
                     if constexpr (std::is_same_v<TagOf<Ai>, Tag>) {
-                        static_assert(std::is_convertible_v<decltype((std::get<I>(all).value)), T>,
+                        static_assert(convertible<T, decltype((std::get<I>(all).value))>,
                                       "kompoz: a named argument of a type this composable can't take");
-                        out = T(std::forward<Ai>(std::get<I>(all)).value);
+                        out = convert<T>(std::forward<Ai>(std::get<I>(all)).value);
                     } else if constexpr (I < pos && I == k) {
-                        static_assert(std::is_convertible_v<Ai, T>, "kompoz: an argument without a name of a type its place can't take");
-                        out = T(std::forward<Ai>(std::get<I>(all)));
+                        static_assert(convertible<T, Ai>, "kompoz: an argument without a name of a type its place can't take");
+                        out = convert<T>(std::forward<Ai>(std::get<I>(all)));
                     }
                 }(),
                 ...);
@@ -1135,6 +1149,30 @@ struct DashLength {};
 struct GapLength {};
 struct Component {};
 struct FitStrategy {};
+struct Marker {};
+struct MarkerVisibilityListener {};
+struct Legend {};
+struct FadingEdges {};
+struct Decorations {};
+struct PersistentMarkers {};
+struct MarkerController {};
+struct IndicatorSize {};
+struct ColorCode {};
+struct IconSize {};
+struct IconLabelSpacing {};
+struct RowSpacing {};
+struct ColumnSpacing {};
+struct Back {};
+struct Front {};
+struct Base {};
+struct TickSize {};
+struct LabelComponent {};
+struct Box {};
+struct StartWidth {};
+struct EndWidth {};
+struct VisibilityThreshold {};
+struct VisibilityEasing {};
+struct ConsumeMoveEvents {};
 struct Opening {};
 struct Closing {};
 struct Low {};
@@ -2024,6 +2062,30 @@ inline constexpr Param<detail::names::DashLength> dashLength;
 inline constexpr Param<detail::names::GapLength> gapLength;
 inline constexpr Param<detail::names::Component> component;
 inline constexpr Param<detail::names::FitStrategy> fitStrategy;
+inline constexpr Param<detail::names::Marker> marker;
+inline constexpr Param<detail::names::MarkerVisibilityListener> markerVisibilityListener;
+inline constexpr Param<detail::names::Legend> legend;
+inline constexpr Param<detail::names::FadingEdges> fadingEdges;
+inline constexpr Param<detail::names::Decorations> decorations;
+inline constexpr Param<detail::names::PersistentMarkers> persistentMarkers;
+inline constexpr Param<detail::names::MarkerController> markerController;
+inline constexpr Param<detail::names::IndicatorSize> indicatorSize;
+inline constexpr Param<detail::names::ColorCode> colorCode;
+inline constexpr Param<detail::names::IconSize> iconSize;
+inline constexpr Param<detail::names::IconLabelSpacing> iconLabelSpacing;
+inline constexpr Param<detail::names::RowSpacing> rowSpacing;
+inline constexpr Param<detail::names::ColumnSpacing> columnSpacing;
+inline constexpr Param<detail::names::Back> back;
+inline constexpr Param<detail::names::Front> front;
+inline constexpr Param<detail::names::Base> base;
+inline constexpr Param<detail::names::TickSize> tickSize;
+inline constexpr Param<detail::names::LabelComponent> labelComponent;
+inline constexpr Param<detail::names::Box> box;
+inline constexpr Param<detail::names::StartWidth> startWidth;
+inline constexpr Param<detail::names::EndWidth> endWidth;
+inline constexpr Param<detail::names::VisibilityThreshold> visibilityThreshold;
+inline constexpr Param<detail::names::VisibilityEasing> visibilityEasing;
+inline constexpr Param<detail::names::ConsumeMoveEvents> consumeMoveEvents;
 inline constexpr Param<detail::names::Opening> opening;
 inline constexpr Param<detail::names::Closing> closing;
 inline constexpr Param<detail::names::Low> low;

@@ -4854,6 +4854,15 @@ TEST(vico_candles_as_its_samples_write_them) {
     CHECK(rule.onNodeWithTag("mumlar").node()->contentBounds().height > 192);
 }
 
+TEST(vico_markers_legends_and_decorations_as_its_samples_write_them) {
+    KompozTestRule rule([] { MarkedChart(); }, {360, 640});
+    rule.waitForIdle();
+    std::vector<std::string> texts = rule.drawnTexts();
+    auto has = [&](const std::string& t) { return std::find(texts.begin(), texts.end(), t) != texts.end(); };
+    // The line's label, the box's ("5–15"), the persistent marker's value at x 3, the legend's item.
+    CHECK(has("25") && has("5\xe2\x80\x93" "15") && has("30") && has("Sıcaklık"));
+}
+
 int main(int argc, char** argv) {
     for (auto& [name, fn] : registry()) {
         if (argc > 1 && std::string_view(name).find(argv[1]) == std::string_view::npos) continue;

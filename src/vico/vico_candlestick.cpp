@@ -65,6 +65,10 @@ struct CandlestickLayerImpl : CartesianLayer::Impl {
 
     ModelKind modelKind() const override { return ModelKind::Candlestick; }
 
+    void updateMarkerTargets(CartesianDrawingContext& context, const CartesianChartModel& chartModel, size_t index) override {
+        markerTargets.clear();
+        if (index < chartModel.candlestickModels.size()) drawCandles(context, chartModel.candlestickModels[index], false);
+    }
     void draw(CartesianDrawingContext& context, const CartesianChartModel& chartModel, size_t index) override {
         if (index >= chartModel.candlestickModels.size()) return;
         const CandlestickCartesianLayerModel& model = chartModel.candlestickModels[index];
@@ -72,11 +76,12 @@ struct CandlestickLayerImpl : CartesianLayer::Impl {
         const Rect& layer = context.layerBounds;
         canvas.save();
         canvas.clipRect(layer);  // (Vico's BaseCartesianLayer: the layer area, this layer asking for no margins)
-        drawCandles(context, model);
+        drawCandles(context, model, true);
         canvas.restore();
     }
 
-    void drawCandles(CartesianDrawingContext& context, const CandlestickCartesianLayerModel& model) const {
+    // (drawing, or only working out what markers point at)
+    void drawCandles(CartesianDrawingContext& context, const CandlestickCartesianLayerModel& model, bool drawing) {
         const CartesianChartRanges& ranges = context.ranges;
         const CartesianLayerDimensions& dims = context.layerDimensions;
         const Rect& layer = context.layerBounds;
@@ -111,6 +116,20 @@ struct CandlestickLayerImpl : CartesianLayer::Impl {
                 bodyBottomY = half(bodyBottomY + bodyTopY) + half(minCandleBodyHeight);
                 bodyTopY = bodyBottomY - minCandleBodyHeight;
             }
+            if (!drawing && bodyCenterX > layer.x - 1 && bodyCenterX < layer.right() + 1) {  // (what a marker points at: the candle, its prices' colors)
+                float limitedBottom = std::clamp(bodyBottomY, layer.y, layer.bottom()), limitedTop = std::clamp(bodyTopY, layer.y, layer.bottom());
+                bool bullish = entry.absoluteChange == Change::Bullish, bearish = entry.absoluteChange == Change::Bearish;
+                Fill bodyFill = candle.body.effectiveStrokeFill();
+                float bodyHeight = limitedBottom - limitedTop;
+                markerTargets[entry.x] = {std::make_shared<CandlestickCartesianLayerMarkerTarget>(
+                    entry.x, bodyCenterX, entry, model.key(), bullish ? limitedBottom : limitedTop, bullish ? limitedTop : limitedBottom,
+                    std::clamp(bottomWickY, layer.y, layer.bottom()), std::clamp(topWickY, layer.y, layer.bottom()),
+                    extractColor(bodyFill, candle.body.thickness(), bodyHeight, bearish ? 1 : -1),
+                    extractColor(bodyFill, candle.body.thickness(), bodyHeight, bearish ? -1 : 1),
+                    extractColor(candle.bottomWick.effectiveStrokeFill(), candle.bottomWick.thickness(), bottomWickY - limitedBottom, -1),
+                    extractColor(candle.topWick.effectiveStrokeFill(), candle.topWick.thickness(), topWickY - limitedTop))};
+            }
+            if (!drawing) continue;
             float wickFactor = scaleCandleWicks ? context.zoom : 1;
             candle.body.drawVertical(context, bodyCenterX, bodyTopY, bodyBottomY, context.zoom);
             candle.topWick.drawVertical(context, bodyCenterX, topWickY, bodyTopY, wickFactor);

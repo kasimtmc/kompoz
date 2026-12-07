@@ -4,6 +4,16 @@
 
 ## Yayımlanmadı
 
+- **Grafikler: işaretçiler, açıklamalar, süslemeler** (Vico 4. aşama): `rememberDefaultCartesianMarker` ve
+  `DefaultCartesianMarker` (dokunulan x'teki değerler bir etikette, `ValueFormatter.default` ile noktalarının renginde;
+  `labelPosition`, `indicator`, `guideline`), `MarkerCornerBasedShape` (etiketin değerlere doğru ucu),
+  `CartesianMarkerController` (`rememberShowOnPress`, `rememberShowOnHover`, `rememberToggleOnTap`; `Interaction`),
+  `markerVisibilityListener`, `persistentMarkers { marker at x }`; `HorizontalLine`, `HorizontalBox` ve `Decoration`;
+  `rememberHorizontalLegend`, `rememberVerticalLegend`, `LegendItem`; `rememberFadingEdges`; `LineFill.colorScale` ve
+  `AreaFill.colorScale`; `LayeredComponent`, `CharSequence` metinler. Ortak türü olmayıp ortak üst türü olan öğelerin
+  `listOf`'u (bir `HorizontalLine` ve bir `HorizontalBox`) gittiği liste olur. Sınandı: çizilen işaretçiler, açıklamalar
+  ve süslemeler, dokunuşlarla açılıp kapanan işaretçi ve dinleyicisine haber, ucun biçimi, renkli değerler, hepsi Kotlin'de
+  yazılmış olarak.
 - **Grafikler: mumlar** (Vico 3. aşama): `rememberCandlestickCartesianLayer` ve `CandlestickCartesianLayer` (açılıştan
   kapanış fiyatına gövdeler, en düşüğe ve en yükseğe fitiller; `minCandleBodyHeight`, `candleSpacing`,
   `scaleCandleWicks`), `Candle`, `CandleProvider.absolute` ve `absoluteRelative` (her fiyatın açılışından ve bir önceki

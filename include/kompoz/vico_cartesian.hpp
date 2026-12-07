@@ -21,6 +21,8 @@ struct RememberHorizontalAxis;
 struct RememberLine;
 struct RememberAbsoluteCandles;
 struct RememberAbsoluteRelativeCandles;
+template <int Which>
+struct RememberMarkerController;
 } // namespace detail
 
 // A series' key (Vico's Any): a number, a text or Unit; by default the series' index. A column
@@ -377,6 +379,8 @@ public:
     bool scrollEnabled = false, zoomEnabled = false;
     CartesianLayerPadding layerPadding;
     std::optional<double> markerX;
+    std::optional<int> markerSeriesIndex;  // (the series the marker shows alone, where its points were apart)
+    const ExtraStore& modelExtraStore() const override { return model.extraStore; }
     // The x-values the layers span, their paddings added.
     kt::Range<double> getFullXRange(const CartesianLayerDimensions& layerDimensions) const;
 };
@@ -596,6 +600,88 @@ LineComponent rememberAxisGuidelineComponent(std::optional<Fill> fill, float thi
                                              float strokeThickness, std::vector<Shadow> shadows, CallSite site);
 } // namespace detail
 
+// ---- Markers' targets ----
+
+// What shows a value where the chart is touched (Vico's CartesianMarker): drawn under and over the
+// layers at its targets, the room it needs in the margins. An app's own derives from Impl.
+class CartesianMarker {
+public:
+    // What a marker points at (Vico's CartesianMarker.Target): an x, where it is, and what a layer
+    // has there (LineCartesianLayerMarkerTarget, ColumnCartesianLayerMarkerTarget,
+    // CandlestickCartesianLayerMarkerTarget).
+    struct Target {
+        virtual ~Target() = default;
+        double x = 0;
+        float canvasX = 0;
+    };
+    using Targets = std::vector<std::shared_ptr<const Target>>;
+    struct Impl {
+        virtual ~Impl() = default;
+        virtual void drawUnderLayers(CartesianDrawingContext&, const Targets&) {}
+        virtual void drawOverLayers(CartesianDrawingContext&, const Targets&) {}
+        virtual void updateLayerMargins(CartesianMeasuringContext&, CartesianLayerMargins&, const CartesianLayerDimensions&) {}
+        virtual void updateHorizontalLayerMargins(CartesianMeasuringContext&, CartesianLayerMargins&, float /*layerHeight*/) {}
+        virtual bool equals(const Impl& other) const { return this == &other; }
+    };
+    CartesianMarker() = default;
+    explicit CartesianMarker(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
+    explicit operator bool() const { return impl_ != nullptr; }
+    Impl* impl() const { return impl_.get(); }
+    friend bool operator==(const CartesianMarker& a, const CartesianMarker& b) {
+        return a.impl_ == b.impl_ || (a.impl_ && b.impl_ && a.impl_->equals(*b.impl_));
+    }
+
+protected:
+    std::shared_ptr<Impl> impl_;
+};
+// A line layer's points at an x, each with its line's color there.
+struct LineCartesianLayerMarkerTarget : CartesianMarker::Target {
+    struct Point {
+        LineCartesianLayerEntry entry;
+        float canvasY = 0;
+        Color color;
+        friend bool operator==(const Point&, const Point&) = default;
+    };
+    std::vector<Point> points;
+};
+// A column layer's columns at an x (a stack's), each with its color.
+struct ColumnCartesianLayerMarkerTarget : CartesianMarker::Target {
+    struct Column {
+        ColumnCartesianLayerEntry entry;
+        float canvasY = 0;
+        Color color;
+        friend bool operator==(const Column&, const Column&) = default;
+    };
+    std::vector<Column> columns;
+};
+// A candle at an x: where its prices are, and their colors.
+struct CandlestickCartesianLayerMarkerTarget : CartesianMarker::Target {
+    CandlestickCartesianLayerMarkerTarget(double x, float canvasX, CandlestickCartesianLayerModel::Entry entry, SeriesKey modelKey, float openingCanvasY,
+                                          float closingCanvasY, float lowCanvasY, float highCanvasY, Color openingColor, Color closingColor,
+                                          Color lowColor, Color highColor)
+        : entry(entry), modelKey(std::move(modelKey)), openingCanvasY(openingCanvasY), closingCanvasY(closingCanvasY), lowCanvasY(lowCanvasY),
+          highCanvasY(highCanvasY), openingColor(openingColor), closingColor(closingColor), lowColor(lowColor), highColor(highColor) {
+        this->x = x, this->canvasX = canvasX;
+    }
+    CandlestickCartesianLayerModel::Entry entry;
+    SeriesKey modelKey;
+    float openingCanvasY, closingCanvasY, lowCanvasY, highCanvasY;
+    Color openingColor, closingColor, lowColor, highColor;
+};
+
+// What colors a color scale gives values (Vico's ColorScaleScope): `color at value`, in
+// LineFill.colorScale { … } and AreaFill.colorScale { … }.
+class ColorScaleScope {
+public:
+    explicit ColorScaleScope(const ExtraStore& extraStore) : extraStore(extraStore) {}
+    const ExtraStore& extraStore;
+    void at(Color color, double value) { entries_.emplace_back(value, color); }
+    std::vector<std::pair<double, Color>> build() const;
+
+private:
+    std::vector<std::pair<double, Color>> entries_;  // (a value given again: its latest color)
+};
+
 // ---- Layers ----
 
 // A layer of the chart (Vico's CartesianLayer): measured, ranged and drawn with its model.
@@ -614,6 +700,10 @@ public:
         // kind (`index`), as Vico's gives each the first model of its type not yet taken.
         enum class ModelKind { Line, Column, Candlestick };
         virtual ModelKind modelKind() const = 0;
+        // What a marker can point at, by x (Vico's markerTargets): worked out where the layer draws
+        // its model, before it is drawn (a marker's parts under the layers are drawn first).
+        std::map<double, CartesianMarker::Targets> markerTargets;
+        virtual void updateMarkerTargets(CartesianDrawingContext&, const CartesianChartModel&, size_t) { markerTargets.clear(); }
     };
     CartesianLayer() = default;
     explicit CartesianLayer(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -638,6 +728,8 @@ public:
             virtual void draw(CartesianDrawingContext& context, float halfLineThickness, std::optional<AxisPosition> verticalAxisPosition) const = 0;
             virtual bool equals(const Impl& other) const { return this == &other; }
             virtual std::optional<Color> singleColor() const { return std::nullopt; }  // (single(Fill(color)): the line drawn in it directly)
+            // The color it paints at a point (a marker's indicator's there: Vico reads its fill's bitmap).
+            virtual Color colorAt(CartesianDrawingContext&, float /*halfLineThickness*/, std::optional<AxisPosition>, Point) const { return colors::Transparent; }
         };
         std::shared_ptr<const Impl> impl;
         void draw(CartesianDrawingContext& context, float halfLineThickness, std::optional<AxisPosition> verticalAxisPosition) const {
@@ -648,6 +740,10 @@ public:
         template <class... A>
             requires(::kompoz::detail::anyNamedArgument<A...>)
         static LineFill double_(A&&... args);  // (vico_named.hpp)
+        // A color scale (Vico's LineFill.colorScale): each y the color the scope gives it, colors
+        // between the values blended (colorScale(Axis.Position.Vertical.End) { Color.Red at 30; … }).
+        static LineFill colorScale(std::optional<AxisPosition> verticalAxisPosition, std::function<void(ColorScaleScope&)> colors);
+        static LineFill colorScale(std::function<void(ColorScaleScope&)> colors) { return colorScale(std::nullopt, std::move(colors)); }
         friend bool operator==(const LineFill& a, const LineFill& b) { return a.impl == b.impl || (a.impl && b.impl && a.impl->equals(*b.impl)); }
     };
     // What fills the area under a line (Vico's AreaFill): one fill; a top and a bottom one, split at
@@ -671,6 +767,8 @@ public:
         template <class... A>
             requires(::kompoz::detail::anyNamedArgument<A...>)
         static AreaFill double_(A&&... args);
+        static AreaFill colorScale(std::optional<AxisPosition> verticalAxisPosition, std::function<void(ColorScaleScope&)> colors);
+        static AreaFill colorScale(std::function<void(ColorScaleScope&)> colors) { return colorScale(std::nullopt, std::move(colors)); }
         friend bool operator==(const AreaFill& a, const AreaFill& b) { return a.impl == b.impl || (a.impl && b.impl && a.impl->equals(*b.impl)); }
     };
     // How a line is stroked (Vico's LineStroke): continuous or dashed, `thickness` dp.
@@ -872,19 +970,192 @@ CandlestickCartesianLayer::CandleProvider rememberAbsoluteRelativeCandles(std::a
                                                                           CallSite site);
 } // namespace detail
 
+// ---- Markers, decorations, fading edges ----
+
+// What the user does to the chart (Vico's Interaction): a press, a tap, a long press, a move, a
+// release, a zoom, the pointer entering or leaving; each at a point.
+struct Interaction {
+    struct Press { Point point; friend bool operator==(const Press&, const Press&) = default; };
+    struct Tap { Point point; friend bool operator==(const Tap&, const Tap&) = default; };
+    struct LongPress { Point point; friend bool operator==(const LongPress&, const LongPress&) = default; };
+    struct Move { Point point; friend bool operator==(const Move&, const Move&) = default; };
+    struct Release { Point point; friend bool operator==(const Release&, const Release&) = default; };
+    struct Zoom { Point point; friend bool operator==(const Zoom&, const Zoom&) = default; };
+    struct Enter { Point point; friend bool operator==(const Enter&, const Enter&) = default; };
+    struct Exit {
+        Point point;
+        bool isInBounds = false;
+        friend bool operator==(const Exit&, const Exit&) = default;
+    };
+    std::variant<Press, Tap, LongPress, Move, Release, Zoom, Enter, Exit> kompoz_value;  // (Kotlin's sealed class: `is` asks it)
+    template <class A>
+        requires(std::is_constructible_v<std::variant<Press, Tap, LongPress, Move, Release, Zoom, Enter, Exit>, A>)
+    Interaction(A alternative) : kompoz_value(std::move(alternative)) {}
+    Point point() const {
+        return std::visit([](const auto& a) { return a.point; }, kompoz_value);
+    }
+    template <class T>
+    bool is() const { return std::holds_alternative<T>(kompoz_value); }
+    friend bool operator==(const Interaction&, const Interaction&) = default;
+};
+
+// When a marker shows (Vico's CartesianMarkerController): rememberShowOnPress (the default: while
+// pressed), rememberShowOnHover, rememberToggleOnTap; `lock` Position keeps it where it was as the
+// chart scrolls, X at the x it showed. An app's own derives from Impl.
+class CartesianMarkerController {
+public:
+    enum class Lock { X, Position };
+    struct Impl {
+        virtual ~Impl() = default;
+        virtual bool acceptsLongPress() const { return true; }
+        virtual Lock lock() const { return Lock::X; }
+        virtual bool consumeMoveEvents() const { return false; }
+        virtual bool shouldAcceptInteraction(const Interaction&, const CartesianMarker::Targets&) { return true; }
+        virtual bool shouldShowMarker(const Interaction& interaction, const CartesianMarker::Targets& targets) = 0;
+    };
+    CartesianMarkerController() = default;
+    explicit CartesianMarkerController(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
+    Impl* impl() const { return impl_.get(); }
+    static CartesianMarkerController showOnPress(bool consumeMoveEvents = false);
+    static CartesianMarkerController showOnHover();
+    static CartesianMarkerController toggleOnTap();
+    static constexpr Composable<detail::RememberMarkerController<0>> rememberShowOnPress{};
+    static constexpr Composable<detail::RememberMarkerController<1>> rememberShowOnHover{};
+    static constexpr Composable<detail::RememberMarkerController<2>> rememberToggleOnTap{};
+    friend bool operator==(const CartesianMarkerController& a, const CartesianMarkerController& b) { return a.impl_ == b.impl_; }
+
+private:
+    std::shared_ptr<Impl> impl_;
+};
+
+// Hears a marker show, change and hide (Vico's CartesianMarkerVisibilityListener).
+struct CartesianMarkerVisibilityListener {
+    std::function<void(const CartesianMarker&, const CartesianMarker::Targets&)> onShown, onUpdated;
+    std::function<void(const CartesianMarker&)> onHidden;
+};
+
+// Vico's marker: its targets' values in a label over the chart (or by the points), indicators on
+// the points, a guideline down the x.
+class DefaultCartesianMarker : public CartesianMarker {
+public:
+    enum class LabelPosition { Top, Bottom, AroundPoint, AbovePoint, BelowPoint };
+    // What the label says (Vico's DefaultCartesianMarker.ValueFormatter): default() the values in
+    // their series' colors (colorCode), several x's the last values, a column stack's sum first.
+    struct ValueFormatter {
+        std::function<CharSequence(CartesianDrawingContext&, const CartesianMarker::Targets&)> format;
+        std::string key;  // (default()'s: equal ones are the same; an app's own only itself)
+        ValueFormatter() = default;
+        template <class F>
+            requires std::is_invocable_v<F&, CartesianDrawingContext&, const CartesianMarker::Targets&>
+        ValueFormatter(F f) : format([f](CartesianDrawingContext& c, const CartesianMarker::Targets& t) { return CharSequence(f(c, t)); }) {}
+        static ValueFormatter default_(int decimalCount = 2, std::string decimalSeparator = ".", std::string thousandsSeparator = "",
+                                       std::string prefix = "", std::string suffix = "", bool colorCode = true);
+        template <class... A>
+            requires(::kompoz::detail::anyNamedArgument<A...>)
+        static ValueFormatter default_(A&&... args);  // (vico_named.hpp)
+        friend bool operator==(const ValueFormatter& a, const ValueFormatter& b) { return !a.key.empty() && a.key == b.key; }
+    };
+    DefaultCartesianMarker(TextComponent label, ValueFormatter valueFormatter = ValueFormatter::default_(), LabelPosition labelPosition = LabelPosition::Top,
+                           std::function<Component(Color)> indicator = nullptr, float indicatorSize = 16,
+                           std::optional<LineComponent> guideline = std::nullopt);
+    template <class... A>
+        requires(::kompoz::detail::anyNamedArgument<A...>)
+    explicit DefaultCartesianMarker(A&&... args);  // (vico_named.hpp)
+};
+namespace detail {
+DefaultCartesianMarker rememberDefaultCartesianMarker(TextComponent label, DefaultCartesianMarker::ValueFormatter valueFormatter,
+                                                      DefaultCartesianMarker::LabelPosition labelPosition, std::function<Component(Color)> indicator,
+                                                      float indicatorSize, std::optional<LineComponent> guideline, CallSite site);
+} // namespace detail
+
+// Drawn with the chart, under or over its layers (Vico's Decoration): HorizontalLine,
+// HorizontalBox, or an app's own (deriving from Impl).
+class Decoration {
+public:
+    struct Impl {
+        virtual ~Impl() = default;
+        virtual void drawUnderLayers(CartesianDrawingContext&) {}
+        virtual void drawOverLayers(CartesianDrawingContext&) {}
+    };
+    Decoration() = default;
+    explicit Decoration(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
+    Impl* impl() const { return impl_.get(); }
+    friend bool operator==(const Decoration& a, const Decoration& b) { return a.impl_ == b.impl_; }
+
+protected:
+    std::shared_ptr<Impl> impl_;
+};
+// A line across the chart at a y (Vico's HorizontalLine), labeled (by default with the y).
+class HorizontalLine : public Decoration {
+public:
+    HorizontalLine(std::function<double(const ExtraStore&)> y, LineComponent line, std::optional<TextComponent> labelComponent = std::nullopt,
+                   std::function<CharSequence(const ExtraStore&)> label = nullptr, Position::Horizontal horizontalLabelPosition = Position::Horizontal::Start,
+                   Position::Vertical verticalLabelPosition = Position::Vertical::Top, float labelRotationDegrees = 0,
+                   std::optional<AxisPosition> verticalAxisPosition = std::nullopt);
+    template <class... A>
+        requires(::kompoz::detail::anyNamedArgument<A...>)
+    explicit HorizontalLine(A&&... args);  // (vico_named.hpp)
+};
+// A box across the chart between two y's (Vico's HorizontalBox), labeled (by default "a–b").
+class HorizontalBox : public Decoration {
+public:
+    HorizontalBox(std::function<kt::Range<double>(const ExtraStore&)> y, ShapeComponent box, std::optional<TextComponent> labelComponent = std::nullopt,
+                  std::function<CharSequence(const ExtraStore&)> label = nullptr, Position::Horizontal horizontalLabelPosition = Position::Horizontal::Start,
+                  Position::Vertical verticalLabelPosition = Position::Vertical::Top, float labelRotationDegrees = 0,
+                  std::optional<AxisPosition> verticalAxisPosition = std::nullopt);
+    template <class... A>
+        requires(::kompoz::detail::anyNamedArgument<A...>)
+    explicit HorizontalBox(A&&... args);  // (vico_named.hpp)
+};
+
+// The layer area's ends faded where there is more to scroll to (Vico's FadingEdges): `startWidth`
+// and `endWidth` wide, showing as the scroll nears `visibilityThreshold`, eased.
+class FadingEdges {
+public:
+    explicit FadingEdges(float startWidth = 32, float endWidth = 32, float visibilityThreshold = 16, Easing visibilityEasing = FastOutSlowInEasing);
+    float startWidth = 32, endWidth = 32, visibilityThreshold = 16;
+    Easing visibilityEasing = FastOutSlowInEasing;
+    void draw(CartesianDrawingContext& context) const;
+    friend bool operator==(const FadingEdges& a, const FadingEdges& b) {
+        return a.startWidth == b.startWidth && a.endWidth == b.endWidth && a.visibilityThreshold == b.visibilityThreshold &&
+               a.visibilityEasing == b.visibilityEasing;
+    }
+};
+namespace detail {
+struct RememberFadingEdges;
+} // namespace detail
+
+// Where persistent markers go (Vico's persistentMarkers block's receiver): `marker at x`.
+class PersistentMarkerScope {
+public:
+    explicit PersistentMarkerScope(std::function<void(const CartesianMarker&, double)> add) : add_(std::move(add)) {}
+    void at(const CartesianMarker& marker, double x) { add_(marker, x); }
+
+private:
+    std::function<void(const CartesianMarker&, double)> add_;
+};
+
 // ---- The chart ----
 
-// Layers between axes (Vico's CartesianChart).
+// Layers between axes (Vico's CartesianChart): a marker showing where it is touched (when its
+// controller says), persistent markers at x's, decorations, a legend under it, fading edges.
+using PersistentMarkers = std::function<void(PersistentMarkerScope&, const ExtraStore&)>;
 class CartesianChart {
 public:
     CartesianChart(std::vector<CartesianLayer> layers, Axis startAxis = {}, Axis topAxis = {}, Axis endAxis = {}, Axis bottomAxis = {},
-                   std::function<CartesianLayerPadding(const ExtraStore&)> layerPadding = nullptr,
-                   std::function<double(const CartesianChartModel&, double minX, double maxX)> getXStep = nullptr);
+                   CartesianMarker marker = {}, std::optional<CartesianMarkerVisibilityListener> markerVisibilityListener = std::nullopt,
+                   std::function<CartesianLayerPadding(const ExtraStore&)> layerPadding = nullptr, Legend legend = {},
+                   std::optional<FadingEdges> fadingEdges = std::nullopt, std::vector<Decoration> decorations = {},
+                   PersistentMarkers persistentMarkers = nullptr,
+                   std::function<double(const CartesianChartModel&, double minX, double maxX)> getXStep = nullptr,
+                   CartesianMarkerController markerController = CartesianMarkerController::showOnPress());
     const std::vector<CartesianLayer>& layers() const;
     Axis startAxis() const;
     Axis topAxis() const;
     Axis endAxis() const;
     Axis bottomAxis() const;
+    CartesianMarker marker() const;
+    CartesianMarkerController markerController() const;
     friend bool operator==(const CartesianChart& a, const CartesianChart& b) { return a.data_ == b.data_; }
 
     // (the host's: measuring, ranging and drawing)
@@ -894,6 +1165,8 @@ public:
     Rect layerBounds() const;
     void draw(CartesianDrawingContext& context) const;
     CartesianLayerPadding layerPadding(const ExtraStore& extraStore) const;
+    // The targets nearest to x of the last draw's in the visible x-range (Vico's getMarkerTargets).
+    CartesianMarker::Targets getMarkerTargets(std::optional<double> x, kt::Range<double> visibleXRange) const;
 
     struct Data;
     std::shared_ptr<Data> data_;
@@ -902,9 +1175,20 @@ public:
 // rememberCartesianChart(rememberLineCartesianLayer(), startAxis = VerticalAxis.rememberStart(), …):
 // the chart remembered while what it is made of stays the same.
 namespace detail {
-CartesianChart rememberCartesianChart(std::vector<CartesianLayer> layers, Axis startAxis, Axis topAxis, Axis endAxis, Axis bottomAxis,
-                                      std::function<CartesianLayerPadding(const ExtraStore&)> layerPadding,
-                                      std::function<double(const CartesianChartModel&, double minX, double maxX)> getXStep, CallSite site);
+struct CartesianChartParts {
+    std::vector<CartesianLayer> layers;
+    Axis startAxis, topAxis, endAxis, bottomAxis;
+    CartesianMarker marker;
+    std::optional<CartesianMarkerVisibilityListener> markerVisibilityListener;
+    std::function<CartesianLayerPadding(const ExtraStore&)> layerPadding;
+    Legend legend;
+    std::optional<FadingEdges> fadingEdges;
+    std::vector<Decoration> decorations;
+    PersistentMarkers persistentMarkers;
+    std::function<double(const CartesianChartModel&, double, double)> getXStep;
+    std::optional<CartesianMarkerController> markerController;
+};
+CartesianChart rememberCartesianChart(CartesianChartParts parts, CallSite site);
 } // namespace detail
 
 // ---- The producer ----

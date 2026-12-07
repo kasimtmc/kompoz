@@ -1009,10 +1009,29 @@ auto varargOf(A&&... args) {
     return out;
 }
 
+namespace detail {
+// listOf(HorizontalLine(…), HorizontalBox(…)): elements with no type in common but a supertype
+// (Kotlin's List<Decoration>): a list of whatever the list goes to that each element makes.
+template <class... T>
+struct MixedList {
+    std::tuple<T...> items;
+    template <class U, class A>
+        requires(std::is_constructible_v<U, const T&> && ...)
+    operator std::vector<U, A>() const {
+        return std::apply([](const T&... e) { return std::vector<U, A>{U(e)...}; }, items);
+    }
+};
+}  // namespace detail
 template <class E = void, class T, class... R>  // (E: the element type written or wanted, listOf<Step>(Start, Finish(3)))
 auto listOf(T&& first, R&&... rest) {
     using V = std::conditional_t<std::is_void_v<E>, std::decay_t<T>, E>;
-    return std::vector<V>{V(std::forward<T>(first)), V(std::forward<R>(rest))...};
+    if constexpr (!std::is_void_v<E> || (std::is_constructible_v<V, R&&> && ...))
+        return std::vector<V>{V(std::forward<T>(first)), V(std::forward<R>(rest))...};
+    else if constexpr (requires { typename std::common_type_t<std::decay_t<T>, std::decay_t<R>...>; }) {
+        using C = std::common_type_t<std::decay_t<T>, std::decay_t<R>...>;
+        return std::vector<C>{C(std::forward<T>(first)), C(std::forward<R>(rest))...};
+    } else
+        return detail::MixedList<std::decay_t<T>, std::decay_t<R>...>{{std::forward<T>(first), std::forward<R>(rest)...}};
 }
 // floatArrayOf(8f, 6f), intArrayOf(1, 2): a vector (what takes a span takes it).
 template <class... T>

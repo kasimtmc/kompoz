@@ -241,7 +241,8 @@ std::vector<double> doubles(const C& c) {
 
 // rememberCartesianChart(layers…, startAxis = …, …): the layers without names first, then the rest by name.
 struct RememberCartesianChartImpl {
-    using P = Params<n::StartAxis, n::TopAxis, n::EndAxis, n::BottomAxis, n::LayerPadding, n::GetXStep>;
+    using P = Params<n::StartAxis, n::TopAxis, n::EndAxis, n::BottomAxis, n::Marker, n::MarkerVisibilityListener, n::LayerPadding, n::Legend,
+                     n::FadingEdges, n::Decorations, n::PersistentMarkers, n::GetXStep, n::MarkerController>;
     template <class... A>
     static constexpr size_t layerCount() {
         constexpr bool named[] = {::kompoz::detail::isNamed<A>..., true};
@@ -254,11 +255,22 @@ struct RememberCartesianChartImpl {
         static_assert(P::check<N...>());
         static_assert(P::template positional<N...>() == 0, "rememberCartesianChart: its axes and the rest by name (startAxis = …)");
         auto axis = [](std::optional<Axis> a) { return a.value_or(Axis()); };
-        return rememberCartesianChart(std::move(layers), axis(P::get<n::StartAxis>(std::optional<Axis>(), args...)),
-                                      axis(P::get<n::TopAxis>(std::optional<Axis>(), args...)), axis(P::get<n::EndAxis>(std::optional<Axis>(), args...)),
-                                      axis(P::get<n::BottomAxis>(std::optional<Axis>(), args...)),
-                                      P::get<n::LayerPadding>(std::function<CartesianLayerPadding(const ExtraStore&)>(), args...),
-                                      P::get<n::GetXStep>(std::function<double(const CartesianChartModel&, double, double)>(), args...), site);
+        CartesianChartParts parts;
+        parts.layers = std::move(layers);
+        parts.startAxis = axis(P::get<n::StartAxis>(std::optional<Axis>(), args...));
+        parts.topAxis = axis(P::get<n::TopAxis>(std::optional<Axis>(), args...));
+        parts.endAxis = axis(P::get<n::EndAxis>(std::optional<Axis>(), args...));
+        parts.bottomAxis = axis(P::get<n::BottomAxis>(std::optional<Axis>(), args...));
+        parts.marker = P::get<n::Marker>(std::optional<CartesianMarker>(), args...).value_or(CartesianMarker());
+        parts.markerVisibilityListener = P::get<n::MarkerVisibilityListener>(std::optional<CartesianMarkerVisibilityListener>(), args...);
+        parts.layerPadding = P::get<n::LayerPadding>(std::function<CartesianLayerPadding(const ExtraStore&)>(), args...);
+        parts.legend = P::get<n::Legend>(std::optional<Legend>(), args...).value_or(Legend());
+        parts.fadingEdges = P::get<n::FadingEdges>(std::optional<FadingEdges>(), args...);
+        parts.decorations = P::get<n::Decorations>(std::vector<Decoration>(), args...);
+        parts.persistentMarkers = P::get<n::PersistentMarkers>(PersistentMarkers(), args...);
+        parts.getXStep = P::get<n::GetXStep>(std::function<double(const CartesianChartModel&, double, double)>(), args...);
+        parts.markerController = P::get<n::MarkerController>(std::optional<CartesianMarkerController>(), args...);
+        return rememberCartesianChart(std::move(parts), site);
     }
     template <class... A>
     static CartesianChart call(CallSite site, A&&... args) {
@@ -269,6 +281,80 @@ struct RememberCartesianChartImpl {
             (layers.push_back(CartesianLayer(std::get<L>(all))), ...);  // (a vector of them too, as Vico's vararg spread)
             return named(site, std::move(layers), std::get<k + R>(std::move(all))...);
         }(std::make_index_sequence<k>{}, std::make_index_sequence<sizeof...(A) - k>{});
+    }
+};
+
+// ---- Markers, legends, fading edges ----
+
+template <int Which>  // (0 show on press, 1 show on hover, 2 toggle on tap)
+struct RememberMarkerController {
+    using P = Params<n::ConsumeMoveEvents>;
+    template <class... A>
+    static CartesianMarkerController call(CallSite site, A&&... args) {
+        static_assert(P::check<A...>());
+        static_assert(Which == 0 || sizeof...(A) == 0, "only rememberShowOnPress takes consumeMoveEvents");
+        bool consume = P::get<n::ConsumeMoveEvents>(false, args...);
+        KompozableScope scope(site);
+        auto& kept = remember(consume, [&] {
+            return Which == 0 ? CartesianMarkerController::showOnPress(consume)
+                   : Which == 1 ? CartesianMarkerController::showOnHover()
+                                : CartesianMarkerController::toggleOnTap();
+        });
+        return kept;
+    }
+};
+struct RememberDefaultCartesianMarker {
+    using P = Params<n::Label, n::ValueFormatter, n::LabelPosition, n::Indicator, n::IndicatorSize, n::Guideline>;
+    template <class... A>
+    static DefaultCartesianMarker call(CallSite site, A&&... args) {
+        static_assert(P::check<A...>());
+        return rememberDefaultCartesianMarker(TextComponent(P::arg<n::Label>(args...)),
+                                              P::get<n::ValueFormatter>(DefaultCartesianMarker::ValueFormatter::default_(), args...),
+                                              P::get<n::LabelPosition>(DefaultCartesianMarker::LabelPosition::Top, args...),
+                                              P::get<n::Indicator>(std::function<Component(Color)>(), args...), P::get<n::IndicatorSize>(16.f, args...),
+                                              P::get<n::Guideline>(std::optional<LineComponent>(), args...), site);
+    }
+};
+struct RememberHorizontalLegend {
+    using P = Params<n::Items, n::IconSize, n::IconLabelSpacing, n::RowSpacing, n::ColumnSpacing, n::Padding>;
+    template <class... A>
+    static HorizontalLegend call(CallSite site, A&&... args) {
+        static_assert(P::check<A...>());
+        return rememberHorizontalLegend(LegendItems(P::arg<n::Items>(args...)), P::get<n::IconSize>(8.f, args...), P::get<n::IconLabelSpacing>(8.f, args...),
+                                        P::get<n::RowSpacing>(10.f, args...), P::get<n::ColumnSpacing>(16.f, args...), P::get<n::Padding>(Insets(), args...),
+                                        site);
+    }
+};
+struct RememberVerticalLegend {
+    using P = Params<n::Items, n::IconSize, n::IconLabelSpacing, n::RowSpacing, n::Padding>;
+    template <class... A>
+    static VerticalLegend call(CallSite site, A&&... args) {
+        static_assert(P::check<A...>());
+        return rememberVerticalLegend(LegendItems(P::arg<n::Items>(args...)), P::get<n::IconSize>(8.f, args...), P::get<n::IconLabelSpacing>(8.f, args...),
+                                      P::get<n::RowSpacing>(10.f, args...), P::get<n::Padding>(Insets(), args...), site);
+    }
+};
+// rememberFadingEdges(startWidth, endWidth, …) or rememberFadingEdges(width = …, …).
+struct RememberFadingEdges {
+    using Both = Params<n::StartWidth, n::EndWidth, n::VisibilityThreshold, n::VisibilityEasing>;
+    using One = Params<n::Width, n::VisibilityThreshold, n::VisibilityEasing>;
+    template <class... A>
+    static FadingEdges call(CallSite site, A&&... args) {
+        FadingEdges made = [&] {
+            if constexpr (::kompoz::detail::countOf<n::Width, A...> > 0) {
+                static_assert(One::check<A...>());
+                float w = One::get<n::Width>(32.f, args...);
+                return FadingEdges(w, w, One::get<n::VisibilityThreshold>(16.f, args...), One::get<n::VisibilityEasing>(FastOutSlowInEasing, args...));
+            } else {
+                static_assert(Both::check<A...>());
+                return FadingEdges(Both::get<n::StartWidth>(32.f, args...), Both::get<n::EndWidth>(32.f, args...),
+                                   Both::get<n::VisibilityThreshold>(16.f, args...), Both::get<n::VisibilityEasing>(FastOutSlowInEasing, args...));
+            }
+        }();
+        KompozableScope scope(site);
+        auto& slot = remember([] { return std::optional<FadingEdges>(); });
+        if (!slot || !(*slot == made)) slot = made;
+        return *slot;
     }
 };
 
@@ -313,6 +399,10 @@ inline constexpr Composable<detail::RememberColumnCartesianLayerImpl> rememberCo
 inline constexpr Composable<detail::RememberCandlestickCartesianLayerImpl> rememberCandlestickCartesianLayer;
 inline constexpr Composable<detail::RememberCartesianChartImpl> rememberCartesianChart;
 inline constexpr Composable<detail::CartesianChartHostImpl> CartesianChartHost;
+inline constexpr Composable<detail::RememberDefaultCartesianMarker> rememberDefaultCartesianMarker;
+inline constexpr Composable<detail::RememberHorizontalLegend> rememberHorizontalLegend;
+inline constexpr Composable<detail::RememberVerticalLegend> rememberVerticalLegend;
+inline constexpr Composable<detail::RememberFadingEdges> rememberFadingEdges;
 
 // ---- Constructors and factories by name ----
 
@@ -667,6 +757,72 @@ CandlestickCartesianLayer::CandlestickCartesianLayer(A&&... args) : CandlestickC
                                       P::get<n::CandleSpacing>(4.f, args...), P::get<n::ScaleCandleWicks>(false, args...),
                                       P::get<n::RangeProvider>(CartesianLayerRangeProvider::auto_(), args...),
                                       P::get<n::VerticalAxisPosition>(std::optional<AxisPosition>(), args...));
+}
+
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+LayeredComponent::LayeredComponent(A&&... args) : LayeredComponent(Component(), Component()) {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::Back, n::Front, n::Padding, n::Margins>;
+    static_assert(P::check<A...>());
+    *this = LayeredComponent(Component(P::arg<n::Back>(args...)), Component(P::arg<n::Front>(args...)), P::get<n::Padding>(Insets(), args...),
+                             P::get<n::Margins>(Insets(), args...));
+}
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+LegendItem::LegendItem(A&&... args) : LegendItem(Component(), TextComponent(), CharSequence()) {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::Icon, n::LabelComponent, n::Label>;
+    static_assert(P::check<A...>());
+    *this = LegendItem(Component(P::arg<n::Icon>(args...)), TextComponent(P::arg<n::LabelComponent>(args...)), CharSequence(P::arg<n::Label>(args...)));
+}
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+DefaultCartesianMarker::ValueFormatter DefaultCartesianMarker::ValueFormatter::default_(A&&... args) {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::DecimalCount, n::DecimalSeparator, n::ThousandsSeparator, n::Prefix, n::Suffix, n::ColorCode>;
+    static_assert(P::check<A...>());
+    using S = std::string;
+    return default_(P::get<n::DecimalCount>(2, args...), P::get<n::DecimalSeparator>(S("."), args...), P::get<n::ThousandsSeparator>(S(), args...),
+                    P::get<n::Prefix>(S(), args...), P::get<n::Suffix>(S(), args...), P::get<n::ColorCode>(true, args...));
+}
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+DefaultCartesianMarker::DefaultCartesianMarker(A&&... args) : DefaultCartesianMarker(TextComponent()) {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::Label, n::ValueFormatter, n::LabelPosition, n::Indicator, n::IndicatorSize, n::Guideline>;
+    static_assert(P::check<A...>());
+    *this = DefaultCartesianMarker(TextComponent(P::arg<n::Label>(args...)), P::get<n::ValueFormatter>(ValueFormatter::default_(), args...),
+                                   P::get<n::LabelPosition>(LabelPosition::Top, args...), P::get<n::Indicator>(std::function<Component(Color)>(), args...),
+                                   P::get<n::IndicatorSize>(16.f, args...), P::get<n::Guideline>(std::optional<LineComponent>(), args...));
+}
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+HorizontalLine::HorizontalLine(A&&... args) : HorizontalLine([](const ExtraStore&) { return 0.0; }, LineComponent(Fill::Black)) {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::Y, n::Line, n::LabelComponent, n::Label, n::HorizontalLabelPosition, n::VerticalLabelPosition,
+                                       n::LabelRotationDegrees, n::VerticalAxisPosition>;
+    static_assert(P::check<A...>());
+    *this = HorizontalLine(std::function<double(const ExtraStore&)>(P::arg<n::Y>(args...)), LineComponent(P::arg<n::Line>(args...)),
+                           P::get<n::LabelComponent>(std::optional<TextComponent>(), args...),
+                           P::get<n::Label>(std::function<CharSequence(const ExtraStore&)>(), args...),
+                           P::get<n::HorizontalLabelPosition>(Position::Horizontal::Start, args...),
+                           P::get<n::VerticalLabelPosition>(Position::Vertical::Top, args...), P::get<n::LabelRotationDegrees>(0.f, args...),
+                           P::get<n::VerticalAxisPosition>(std::optional<AxisPosition>(), args...));
+}
+template <class... A>
+    requires(::kompoz::detail::anyNamedArgument<A...>)
+HorizontalBox::HorizontalBox(A&&... args) : HorizontalBox([](const ExtraStore&) { return kt::Range<double>{0, 0}; }, ShapeComponent()) {
+    namespace n = ::kompoz::detail::names;
+    using P = ::kompoz::detail::Params<n::Y, n::Box, n::LabelComponent, n::Label, n::HorizontalLabelPosition, n::VerticalLabelPosition,
+                                       n::LabelRotationDegrees, n::VerticalAxisPosition>;
+    static_assert(P::check<A...>());
+    *this = HorizontalBox(std::function<kt::Range<double>(const ExtraStore&)>(P::arg<n::Y>(args...)), ShapeComponent(P::arg<n::Box>(args...)),
+                          P::get<n::LabelComponent>(std::optional<TextComponent>(), args...),
+                          P::get<n::Label>(std::function<CharSequence(const ExtraStore&)>(), args...),
+                          P::get<n::HorizontalLabelPosition>(Position::Horizontal::Start, args...),
+                          P::get<n::VerticalLabelPosition>(Position::Vertical::Top, args...), P::get<n::LabelRotationDegrees>(0.f, args...),
+                          P::get<n::VerticalAxisPosition>(std::optional<AxisPosition>(), args...));
 }
 
 } // namespace kompoz::vico

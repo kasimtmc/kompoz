@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- **Charts: markers, legends, decorations** (Vico stage 4): `rememberDefaultCartesianMarker` and `DefaultCartesianMarker`
+  (the values at the x touched in a label, colored as their points by `ValueFormatter.default`; `labelPosition`,
+  `indicator`, `guideline`), `MarkerCornerBasedShape` (the label's tick toward the values), `CartesianMarkerController`
+  (`rememberShowOnPress`, `rememberShowOnHover`, `rememberToggleOnTap`; `Interaction`), `markerVisibilityListener`,
+  `persistentMarkers { marker at x }`; `HorizontalLine`, `HorizontalBox` and `Decoration`; `rememberHorizontalLegend`,
+  `rememberVerticalLegend`, `LegendItem`; `rememberFadingEdges`; `LineFill.colorScale` and `AreaFill.colorScale`;
+  `LayeredComponent`, `CharSequence` texts. `listOf` of elements with no type in common but a supertype (a
+  `HorizontalLine` and a `HorizontalBox`) becomes the list it goes to. Tested: markers, legends and decorations drawn, a
+  marker toggled by taps and its listener told, the tick's shape, colored values, all of it written in Kotlin.
 - **Charts: candlesticks** (Vico stage 3): `rememberCandlestickCartesianLayer` and `CandlestickCartesianLayer` (bodies from
   the opening to the closing price, wicks to the low and the high; `minCandleBodyHeight`, `candleSpacing`,
   `scaleCandleWicks`), `Candle`, `CandleProvider.absolute` and `absoluteRelative` (the theme's candles by each price's

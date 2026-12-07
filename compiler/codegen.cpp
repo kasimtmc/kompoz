@@ -52,7 +52,7 @@ const std::set<std::string, std::less<>> kValueLambdas = {
     "removeIf", "removeAll", "ifEmpty", "ifBlank", "byValue", "rememberScrollableState", "rememberScrollable2DState",
     "staticKompozitionLocalOf", "CustomAccessibilityAction", "setProgress", "onKeyEvent", "onPreviewKeyEvent", "mediaQuery",
     "derivedMediaQuery", "SubkompozLayout", "rememberPagerState", "rememberCarouselState", "contentReceiver", "consume",
-    "CartesianValueFormatter", "StackKeyProvider"};  // (Vico's: CartesianValueFormatter { context, value, position -> … })
+    "CartesianValueFormatter", "StackKeyProvider", "ValueFormatter"};  // (Vico's: CartesianValueFormatter { context, value, position -> … })
 
 // Functions whose lambda gives a nullable of what it is given (Compose's contentReceiver { content ->
 // gives what it left of it, null for nothing}): its returns of the two kinds made one type.
@@ -133,7 +133,9 @@ const std::set<std::string, std::less<>> kValueArguments = {"key", "contentType"
                                                             // item placers' step, count, spacing and offset, the fills' splitY)
                                                             "rememberStart.title", "rememberEnd.title", "rememberTop.title", "rememberBottom.title",
                                                             "step.step", "count.count", "aligned.spacing", "aligned.offset", "single.splitY",
-                                                            "double.splitY", "rememberCartesianChart.layerPadding", "rememberCartesianChart.getXStep"};
+                                                            "double.splitY", "rememberCartesianChart.layerPadding", "rememberCartesianChart.getXStep",
+                                                            "rememberDefaultCartesianMarker.indicator", "DefaultCartesianMarker.indicator",
+                                                            "HorizontalLine.y", "HorizontalLine.label", "HorizontalBox.y", "HorizontalBox.label"};
 
 // Properties of a class's own that are functions here, read by their bare name in its body (Kotlin's
 // viewModelScope in a ViewModel).
@@ -237,7 +239,8 @@ const std::map<std::string, std::string, std::less<>> kReceiverLambdas = {
     {"vico::CartesianChartModelProducer::Transaction.lineModel", "vico::LineCartesianLayerModel::BuilderScope"},
     {"vico::CartesianChartModelProducer::Transaction.columnModel", "vico::ColumnCartesianLayerModel::BuilderScope"},
     {"LineCartesianLayerModel.build", "vico::LineCartesianLayerModel::BuilderScope"},
-    {"ColumnCartesianLayerModel.build", "vico::ColumnCartesianLayerModel::BuilderScope"}};
+    {"ColumnCartesianLayerModel.build", "vico::ColumnCartesianLayerModel::BuilderScope"},
+    {"colorScale", "vico::ColorScaleScope"}};  // (LineFill.colorScale { Color.Red at 30 })
 
 // Calls whose arguments by name are the fields of one C++ struct they take (Compose's parameters are
 // its fields): addPath(pathData = …, fill = …) is addPath(VectorPath{.pathData = …, .fill = …}).
@@ -270,6 +273,10 @@ const std::map<std::string, std::string, std::less<>> kReceiverArguments = {
     {"NavHost.popEnterTransition", "auto AnimatedContentTransitionScope"}, {"NavHost.popExitTransition", "auto AnimatedContentTransitionScope"},
     {"BreadcrumbBar.overflowAction", "const OverflowActionScope"},
     {"HsvColorPicker.drawOnPosSelected", "DrawScope"}, {"ImageColorPicker.drawOnPosSelected", "DrawScope"},
+    // (Vico's: persistentMarkers = { extraStore -> marker at 3 }, a legend's items = { extraStore -> add(LegendItem(…)) })
+    {"rememberCartesianChart.persistentMarkers", "vico::PersistentMarkerScope, it"},
+    {"rememberHorizontalLegend.items", "vico::AdditionScope<vico::LegendItem>, it"},
+    {"rememberVerticalLegend.items", "vico::AdditionScope<vico::LegendItem>, it"},
     {"rememberWebViewState.extraSettings", "WebSettings"}};
 
 // Calls whose lambda is a coroutine (Kotlin's suspend lambdas): [=]() -> Task { ...; co_return; }.

@@ -29,6 +29,7 @@ fun ChartsSection() {
         modelProducer.runTransaction { lineModel { series(chartTemperatures[city]) } }
     }
     val primary = MaterialTheme.colorScheme.primary
+    val marker = rememberChartMarker()
     Section("CartesianChartHost · LineCartesianLayer (Vico)") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             chartCities.forEachIndexed { index, name ->
@@ -53,13 +54,16 @@ fun ChartsSection() {
                     valueFormatter = CartesianValueFormatter { _, x, _ -> chartMonths[x.toInt() % 12] },
                     guideline = null,
                 ),
+                marker = marker,
             ),
             modelProducer,
         )
+        Text("Grafiğe basılı tutun: o ayın değeri.", style = MaterialTheme.typography.bodySmall)
     }
     ChartsTwoLinesSection()
     ChartsColumnsSection()
     ChartsCandlesSection()
+    ChartsColorScaleSection()
 }
 
 // Both cities at once: points on the lines, the second dashed and on the end axis's scale, the
@@ -78,7 +82,11 @@ fun ChartsTwoLinesSection() {
     val colors = MaterialTheme.colorScheme
     val dot = rememberShapeComponent(fill = Fill(colors.tertiary), shape = CircleShape)
     val valueLabel = rememberTextComponent(style = TextStyle(fontSize = 9.sp, color = colors.onSurfaceVariant))
-    Section("İki seri · noktalar · kesikli çizgi · değer etiketleri") {
+    val legendLabel = rememberTextComponent(style = TextStyle(fontSize = 12.sp, color = colors.onSurface))
+    val boxLabel = rememberTextComponent(style = TextStyle(fontSize = 10.sp, color = colors.secondary), padding = Insets(4.dp, 2.dp))
+    val comfort = rememberShapeComponent(fill = Fill(colors.secondary.copy(alpha = 0.12f)))
+    val lineColors = listOf(colors.primary, colors.tertiary)
+    Section("İki seri · noktalar · kesikli çizgi · değer etiketleri · açıklama") {
         CartesianChartHost(
             rememberCartesianChart(
                 rememberLineCartesianLayer(
@@ -101,6 +109,15 @@ fun ChartsTwoLinesSection() {
                 bottomAxis = HorizontalAxis.rememberBottom(
                     valueFormatter = CartesianValueFormatter { _, x, _ -> chartMonths[x.toInt() % 12] },
                     itemPlacer = HorizontalAxis.ItemPlacer.aligned(spacing = { 2 }),
+                ),
+                decorations = listOf(HorizontalBox(y = { 18.0..24.0 }, box = comfort, labelComponent = boxLabel, label = { "konfor" })),
+                legend = rememberHorizontalLegend(
+                    items = { _ ->
+                        chartCities.forEachIndexed { index, name ->
+                            add(LegendItem(ShapeComponent(fill = Fill(lineColors[index]), shape = CircleShape), legendLabel, name))
+                        }
+                    },
+                    padding = Insets(top = 12.dp),
                 ),
             ),
             modelProducer,
@@ -187,6 +204,74 @@ fun ChartsCandlesSection() {
                 bottomAxis = HorizontalAxis.rememberBottom(
                     valueFormatter = CartesianValueFormatter { _, x, _ -> "${x.toInt() + 1}" },
                     itemPlacer = HorizontalAxis.ItemPlacer.aligned(spacing = { 5 }),
+                ),
+            ),
+            modelProducer,
+        )
+    }
+}
+
+// Vico's marker for these charts: the values in a rounded label with a tick toward them, a dot on
+// each point, a dashed line down the month.
+@Kompozable
+fun rememberChartMarker(): CartesianMarker {
+    val colors = MaterialTheme.colorScheme
+    val label = rememberTextComponent(
+        style = TextStyle(fontSize = 12.sp, color = colors.onSurface),
+        padding = Insets(8.dp, 4.dp),
+        background = rememberShapeComponent(
+            fill = Fill(colors.surface),
+            shape = MarkerCornerBasedShape(RoundedCornerShape(6.dp)),
+            strokeFill = Fill(colors.outline),
+            strokeThickness = 1.dp,
+        ),
+    )
+    return rememberDefaultCartesianMarker(
+        label = label,
+        valueFormatter = DefaultCartesianMarker.ValueFormatter.default(decimalCount = 0, suffix = " °C"),
+        indicator = { color -> LayeredComponent(back = ShapeComponent(fill = Fill(color.copy(alpha = 0.25f)), shape = CircleShape),
+                                                front = ShapeComponent(fill = Fill(color), shape = CircleShape), padding = Insets(4.dp)) },
+        guideline = rememberAxisGuidelineComponent(),
+    )
+}
+
+// Antalya's year in a line colored by its value (LineFill.colorScale: blue at 10 °C, red at 30), the
+// area under it too, a marker kept at the hottest month and a line at 25 °C.
+@Kompozable
+fun ChartsColorScaleSection() {
+    val modelProducer = remember { CartesianChartModelProducer() }
+    LaunchedEffect(Unit) { modelProducer.runTransaction { lineModel { series(chartTemperatures[1]) } } }
+    val marker = rememberChartMarker()
+    val hotLabel = rememberTextComponent(style = TextStyle(fontSize = 10.sp, color = Color(0xFFD32F2F)), padding = Insets(4.dp, 2.dp))
+    Section("LineFill.colorScale · persistentMarkers · HorizontalLine (Vico)") {
+        CartesianChartHost(
+            rememberCartesianChart(
+                rememberLineCartesianLayer(
+                    LineCartesianLayer.LineProvider.series(
+                        LineCartesianLayer.rememberLine(
+                            fill = LineCartesianLayer.LineFill.colorScale { Color(0xFFD32F2F) at 30; Color(0xFF1976D2) at 10 },
+                            stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 3.dp),
+                            areaFill = LineCartesianLayer.AreaFill.colorScale { Color(0x55D32F2F) at 30; Color(0x101976D2) at 10 },
+                            interpolator = LineCartesianLayer.Interpolator.cubic(),
+                        )
+                    ),
+                    rangeProvider = CartesianLayerRangeProvider.fixed(minY = 5.0, maxY = 35.0),
+                ),
+                startAxis = VerticalAxis.rememberStart(valueFormatter = CartesianValueFormatter.decimal(decimalCount = 0, suffix = " °C")),
+                bottomAxis = HorizontalAxis.rememberBottom(
+                    valueFormatter = CartesianValueFormatter { _, x, _ -> chartMonths[x.toInt() % 12] },
+                    itemPlacer = HorizontalAxis.ItemPlacer.aligned(spacing = { 2 }),
+                ),
+                marker = marker,
+                persistentMarkers = { _ -> marker at 6 },
+                decorations = listOf(
+                    HorizontalLine(
+                        y = { 25.0 },
+                        line = rememberLineComponent(fill = Fill(Color(0xFFD32F2F)), thickness = 1.dp, shape = DashedShape()),
+                        labelComponent = hotLabel,
+                        label = { "sıcak" },
+                        horizontalLabelPosition = Position.Horizontal.End,
+                    )
                 ),
             ),
             modelProducer,
