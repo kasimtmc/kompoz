@@ -1,6 +1,6 @@
 # Resources
 
-Files your app ships (fonts, images, vectors), the library's own texts and how they follow the system language, and the platform services an app uses: the clipboard, haptics and opening links.
+Files your app ships (fonts, images, vectors), the framework's own texts and how they follow the system language, and the platform services an app uses: the clipboard, haptics and opening links.
 
 ## Assets
 
@@ -48,7 +48,7 @@ For a single path, `ImageVector.fromSvgPath("M12,2…")` takes SVG path data dir
 
 `FontFamily.fromFiles` makes a family from font assets; see [Text](text.md#fonts). The bundled Noto Sans and the licenses must ship with every app, which `kompoz_copy_assets` and the Android and web setups above take care of.
 
-## The library's own texts
+## The framework's own texts
 
 Some components show or announce texts of their own: a text field's Cut, Copy and Paste, "More options" on an overflow button, the date picker's month names, "Selected" read out by screen readers. These are in `Strings`, which `LocalStrings` provides, like Compose's string resources.
 

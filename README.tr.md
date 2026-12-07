@@ -6,7 +6,7 @@
 
 [English](README.md) · **Türkçe**
 
-C++20 için Jetpack Compose tarzı, deklaratif ve çok platformlu bir arayüz kütüphanesi: aynı düşünme biçimi
+C++20 için Jetpack Compose tarzı, deklaratif ve çok platformlu bir arayüz framework'ü: aynı düşünme biçimi
 (composable fonksiyonlar, durum, recomposition, modifier'lar), aynı isimler ve Compose'unkiler gibi görünen ve
 davranan Material 3 bileşenleri. Composable'lar Compose'un yazdığı gibi, `.cpp` dosyalarının içinde Kotlin söz
 dizimiyle `@Kompozable fun` olarak yazılır: Kompoz'un derleyicisi kompozc, Compose'un derleyici eklentisinin
@@ -93,7 +93,7 @@ kompoz::Application kompoz::createApplication(int, char**) {
   canlı bölgeler.
 - **Platformla bütünleşme**: sistemin koyu modu; kaynağını uygulamanın (ya da kullanıcısının) seçtiği dinamik renk:
   sistemin paleti (Android 12+'da duvar kağıdınınki, Linux ve Windows'ta masaüstünün vurgu rengi) ya da duvar kağıdının kendisi
-  (Linux masaüstleri, Windows, Android 8.1+); sistem yazı ölçeği; sistemin dili (kütüphanenin kendi metinleri İngilizce ya da Türkçe, `LocalStrings`,
+  (Linux masaüstleri, Windows, Android 8.1+); sistem yazı ölçeği; sistemin dili (framework'ün kendi metinleri İngilizce ya da Türkçe, `LocalStrings`,
   ve sağdan sola yerleşim); pano, titreşim, URI'ler, IME.
 - **Araçlar**: pencere açmadan UI testleri (`KompozTestRule`), önizlemeler (`KOMPOZ_PREVIEW`), kaydedince uygulamanın
   durumunu koruyarak yeniden derleyip başlatma (`scripts/dev.sh`), betikle ekran görüntüsü, kare profili, her platform
@@ -391,7 +391,7 @@ Deponun düzeni:
 | `scripts/` | `fetch-deps.sh` (kaynaktan derlenen bağımlılıklar), `dev.sh`, `package.sh` |
 | `docs/` | [components.tr.md](docs/components.tr.md) (her API ve durumu, yapılış günlüğü), ekran görüntüleri |
 
-Vitrinin metinleri Türkçe; kütüphanenin kendi metinlerini de Türkçe verir (`LocalStrings`).
+Vitrinin metinleri Türkçe; framework'ün kendi metinlerini de Türkçe verir (`LocalStrings`).
 
 ## Geliştirme
 
@@ -560,7 +560,7 @@ zaman: başka iş parçacıklarının işi için), `shot dosya.png`, `quit`. Ort
 `KOMPOZ_FONT_SCALE=1.3` masaüstünde sistem yazı ölçeğini, `KOMPOZ_SCALE=2.625` bir telefonun yoğunluğunu taklit eder;
 `KOMPOZ_NO_DESKTOP_ACCENT=1` ve `KOMPOZ_NO_WALLPAPER_COLORS=1` masaüstünün vurgu rengini ve duvar kağıdının renklerini
 almaz (her makinede aynı ekran görüntüsü için);
-`KOMPOZ_LANGUAGE=tr|en` kütüphanenin kendi metinleri için sistemin dilinin yerine geçer;
+`KOMPOZ_LANGUAGE=tr|en` framework'ün kendi metinleri için sistemin dilinin yerine geçer;
 `KOMPOZ_STATE_FILE=dosya` kayıtlı durumu çalıştırmalar arasında korur; `KOMPOZ_PREVIEW=ad` bir önizleme gösterir.
 
 `KOMPOZ_PROFILE=1` kare sürelerini loglar: yavaş her kare için girdi, compose + layout, çizim ve present süreleri,
@@ -600,7 +600,7 @@ bir de baştan çizip pikselleri karşılaştırır (fark varsa loglar), `KOMPOZ
 4. Recomposition vurgulayıcısının sayaçları snippet'lerdeki gibi 3 saniye sonra sıfırlanmıyor, birikiyor.
 5. Lazy listeler öğelerin kompozisyonunu `contentType`'a göre yeniden kullanmıyor (Compose'un SubcomposeLayout havuzu);
    ölçüldü, şimdilik gerek görülmedi.
-6. Kütüphanenin kendi metinleri (`LocalStrings`) yalnız İngilizce ve Türkçe; başka dildeki bir uygulama kendi
+6. Framework'ün kendi metinleri (`LocalStrings`) yalnız İngilizce ve Türkçe; başka dildeki bir uygulama kendi
    `Strings`'ini verir.
 
 ## Katkı

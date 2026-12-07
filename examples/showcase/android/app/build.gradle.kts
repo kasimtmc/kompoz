@@ -46,7 +46,7 @@ android {
     sourceSets["main"].java.srcDir(File(kompozRoot, "platform/android/java-media3"))
     // The system's media controls (MediaSessionEffect: Media3's MediaSession; media3-session below).
     sourceSets["main"].java.srcDir(File(kompozRoot, "platform/android/java-media3-session"))
-    sourceSets["main"].assets.srcDir(File(kompozRoot, "assets"))  // the library's fonts
+    sourceSets["main"].assets.srcDir(File(kompozRoot, "assets"))  // the framework's fonts
     sourceSets["main"].assets.srcDir(File(exampleDir, "assets"))  // the showcase's images
 
     compileOptions {

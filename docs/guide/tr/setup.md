@@ -104,7 +104,7 @@ Aynısı, elle; öğrenmek ya da kendiniz yapmak istediğinizde:
 
 Linux'ta bunları dağıtımınızın paketlerinden kurun: `scripts/kompoz-install-tr.sh` (İngilizcesi `scripts/kompoz-install-en.sh`) hangi derleyiciyi, hedefleri ve seçenekleri istediğinizi sorar ve onları pacman, apt ya da dnf ile yapılandırılmış depolarınızdan kurar. Android, web ve Windows için Kompoz FreeType, HarfBuzz, zlib ve libpng'yi kaynaktan derler; `scripts/fetch-deps.sh` onları indirir (aşağıya bakın).
 
-## Kütüphaneyi ve vitrini derlemek
+## Framework'ü ve vitrini derlemek
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

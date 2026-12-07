@@ -84,7 +84,7 @@ Text(query)
 
 Given inputs first, as Compose's `rememberSaveable(inputs)`, it makes the value again when they change, dropping the one it had and its saved one: `rememberSaveable(userId) { mutableStateOf("") }`.
 
-To survive the process ending, the value must be *saveable*. Numbers, `Boolean`, enums, strings, and lists and nullables of saveable types are; so are states of a saveable value and the library's own state objects (scroll and lazy list states, `TextFieldState`, `NavController`). For your own type, specialize `Saver`, next to your composables in C++:
+To survive the process ending, the value must be *saveable*. Numbers, `Boolean`, enums, strings, and lists and nullables of saveable types are; so are states of a saveable value and the framework's own state objects (scroll and lazy list states, `TextFieldState`, `NavController`). For your own type, specialize `Saver`, next to your composables in C++:
 
 ```kotlin
 struct Point {

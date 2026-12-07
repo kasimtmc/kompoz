@@ -190,7 +190,7 @@ fun Modifier.underline(color: Color) = drawBehind {
 
 ### Modifier öğeleri
 
-Perde arkasında bir modifier, `ModifierElement`'lerden oluşan bir listedir. Bir öğe ölçüme, çizime ve girdiye katılabilir; `then(std::make_shared<MyElement>(…))` bir tane ekler. Bu, kütüphanenin kendi modifier'larının kullandığı, C++'ta daha alt düzey bir API'dir (bkz. [C++ ile yazmak](cpp.md)); ihtiyaçların çoğunu yukarıdaki fonksiyonlar karşılar. Bir öğe yazarsanız `equals`'ı da yazın ki eşit bir modifier'la çağrılan bir composable yine atlanabilsin.
+Perde arkasında bir modifier, `ModifierElement`'lerden oluşan bir listedir. Bir öğe ölçüme, çizime ve girdiye katılabilir; `then(std::make_shared<MyElement>(…))` bir tane ekler. Bu, framework'ün kendi modifier'larının kullandığı, C++'ta daha alt düzey bir API'dir (bkz. [C++ ile yazmak](cpp.md)); ihtiyaçların çoğunu yukarıdaki fonksiyonlar karşılar. Bir öğe yazarsanız `equals`'ı da yazın ki eşit bir modifier'la çağrılan bir composable yine atlanabilsin.
 
 ## Ayrıca bakın
 

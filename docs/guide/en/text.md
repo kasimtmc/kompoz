@@ -345,6 +345,6 @@ Text in Arabic, Hebrew or Persian is laid out right to left, and mixed text is o
 
 ## See also
 
-- [Resources](resources.md): font files and the library's own texts.
+- [Resources](resources.md): font files and the framework's own texts.
 - [Theming](theming.md): the type scale.
 - [Accessibility](accessibility.md): how text is read out.

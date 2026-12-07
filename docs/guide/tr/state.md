@@ -84,7 +84,7 @@ Text(query)
 
 Compose'un `rememberSaveable(inputs)`'u gibi önce girdiler verilirse, girdiler değiştiğinde değeri yeniden yapar; elindekini de kaydedilmiş olanı da bırakır: `rememberSaveable(userId) { mutableStateOf("") }`.
 
-Sürecin sonlanmasından sağ çıkmak için değerin *kaydedilebilir* olması gerekir. Sayılar, `Boolean`, enum'lar, string'ler ve kaydedilebilir türlerin listeleri ve null olabilenleri kaydedilebilirdir; kaydedilebilir bir değerin durumları ve kütüphanenin kendi durum nesneleri de (kaydırma ve tembel liste durumları, `TextFieldState`, `NavController`) öyledir. Kendi türünüz için composable'larınızın yanında, C++'ta `Saver`'ı özelleştirin:
+Sürecin sonlanmasından sağ çıkmak için değerin *kaydedilebilir* olması gerekir. Sayılar, `Boolean`, enum'lar, string'ler ve kaydedilebilir türlerin listeleri ve null olabilenleri kaydedilebilirdir; kaydedilebilir bir değerin durumları ve framework'ün kendi durum nesneleri de (kaydırma ve tembel liste durumları, `TextFieldState`, `NavController`) öyledir. Kendi türünüz için composable'larınızın yanında, C++'ta `Saver`'ı özelleştirin:
 
 ```kotlin
 struct Point {

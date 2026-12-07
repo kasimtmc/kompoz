@@ -1,6 +1,6 @@
 # Kaynaklar
 
-Uygulamanızla birlikte dağıtılan dosyalar (fontlar, resimler, vektörler), kütüphanenin kendi metinleri ve bunların sistem dilini nasıl izlediği, bir uygulamanın kullandığı platform hizmetleri: pano, dokunsal geri bildirim ve bağlantı açmak.
+Uygulamanızla birlikte dağıtılan dosyalar (fontlar, resimler, vektörler), framework'ün kendi metinleri ve bunların sistem dilini nasıl izlediği, bir uygulamanın kullandığı platform hizmetleri: pano, dokunsal geri bildirim ve bağlantı açmak.
 
 ## Asset'ler
 
@@ -48,7 +48,7 @@ Tek bir path için `ImageVector.fromSvgPath("M12,2…")` SVG path verisini doğr
 
 `FontFamily.fromFiles` font asset'lerinden bir aile oluşturur; bkz. [Metin](text.md#fontlar). Paketlenmiş Noto Sans ve lisanslar her uygulamayla birlikte dağıtılmalıdır; bunu `kompoz_copy_assets` ile yukarıdaki Android ve web kurulumları halleder.
 
-## Kütüphanenin kendi metinleri
+## Framework'ün kendi metinleri
 
 Bazı bileşenler kendilerine ait metinler gösterir ya da seslendirir: bir metin alanının Kes, Kopyala ve Yapıştır'ı, bir taşma butonundaki "More options", tarih seçicinin ay adları, ekran okuyucuların okuduğu "Selected". Bunlar, Compose'un string kaynakları gibi, `LocalStrings`'in sağladığı `Strings` içindedir.
 
