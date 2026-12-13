@@ -151,11 +151,14 @@ struct Win32Tray::State {
         for (Shown& s : shown) {
             if (s.uid != uid) continue;
             auto request = s.request;  // (its callbacks may take the icon away)
-            if (event == WM_LBUTTONUP || event == NIN_SELECT || event == NIN_KEYSELECT) {
+            // (version 4 sends a click as WM_LBUTTONUP and then NIN_SELECT, and a right click as
+            // WM_RBUTTONUP and then WM_CONTEXTMENU: one of each, or the action runs twice and a
+            // toggled popup opens and closes at once)
+            if (event == NIN_SELECT || event == NIN_KEYSELECT) {
                 // Where: version 4 gives the click's (the icon's for the keyboard's) screen point in wParam.
                 IntOffset at{short(LOWORD(w)), short(HIWORD(w))};
                 if (request->onAction) request->onAction(at);
-            } else if (event == WM_CONTEXTMENU || event == WM_RBUTTONUP) {
+            } else if (event == WM_CONTEXTMENU) {
                 showMenu(request);
             }
             break;
