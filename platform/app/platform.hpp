@@ -82,6 +82,10 @@ public:
     // The app's window hidden (off the screen and the taskbar, the app going on) or shown again and
     // raised (Application::onCloseRequest with a Tray). False where the platform can't.
     virtual bool setWindowShown(bool shown) { (void)shown; return false; }
+    // Whether a frame drawn now would reach the screen: false while the window manager has the
+    // window suspended (Wayland's minimized one: no frame callbacks come, a wait for its next image
+    // would not end). The composition goes on meanwhile (its Tray, the windows it opens).
+    virtual bool presenting() const { return true; }
     // The app's tray icons (Tray) as the composition asks for them now: shown, updated (each one's
     // version), the others taken away. Its clicks call the requests' callbacks on the platform's
     // thread, between turns. False where the platform has no tray (or no host for one now).
