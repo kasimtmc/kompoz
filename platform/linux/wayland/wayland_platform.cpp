@@ -179,10 +179,10 @@ public:
             if (next.quit) return false;
             busy_ = next.busy;
             armTimer(next.busy ? -1 : next.wakeAt);
-        } else if (hidden_ && needFrame_) {
-            // The app's window hidden (setAppWindowVisible(false)): no frame callbacks come, yet its
-            // composition goes on (its Tray, its effects, the windows it opens: a tray popup); the
-            // core draws nothing for it. Busy, at a display's beat.
+        } else if ((hidden_ || state_.suspended) && needFrame_) {
+            // The app's window hidden (setAppWindowVisible(false)) or suspended (minimized): no frame
+            // callbacks come, yet its composition goes on (its Tray, its effects, the windows it
+            // opens: a tray popup); the core draws nothing for it. Busy, at a display's beat.
             needFrame_ = false;
             Next next = core.frame();
             if (next.quit) return false;
@@ -191,7 +191,8 @@ public:
         }
         return true;
     }
-    bool frameDueNow() const { return needFrame_ && ((!awaitingCallback_ && configured_) || hidden_); }
+    bool frameDueNow() const { return needFrame_ && ((!awaitingCallback_ && configured_) || hidden_ || state_.suspended); }
+    bool presenting() const override { return !state_.suspended; }
 
     // ---- Platform ------------------------------------------------------------------------
 
@@ -622,6 +623,7 @@ private:
     // configure); tiled: on which sides (Edge's order) it meets another window or the screen's edge.
     struct WindowState {
         bool maximized = false, fullscreen = false, activated = false;
+        bool suspended = false;  // the compositor shows it nowhere (minimized): no frame callbacks
         std::array<bool, 4> tiled{};
         bool operator==(const WindowState&) const = default;
     };
@@ -1261,7 +1263,16 @@ const xdg_surface_listener WaylandPlatform::kXdgSurface = {
             resized = true;
         }
         bool stateChanged = p.pendingState_ != p.state_;
+        bool resumed = p.state_.suspended && !p.pendingState_.suspended;
+        if (p.pendingState_.suspended != p.state_.suspended) p.needFrame_ = true;
         p.state_ = p.pendingState_;
+        if (resumed && p.configured_) {
+            // Back from minimized: the frame callback asked for before may never come; a new frame
+            // asked for, all of it drawn again.
+            if (p.frameCallback_) wl_callback_destroy(std::exchange(p.frameCallback_, nullptr));
+            p.awaitingCallback_ = false;
+            p.events_.push_back({.type = EventType::Shown});
+        }
         if (p.placementAsked_) {
             p.placementAsked_ = false;
             if (p.configured_) p.events_.push_back({.type = EventType::MetricsChanged});  // (its placement read back: what it gave)
@@ -1332,6 +1343,7 @@ const xdg_toplevel_listener WaylandPlatform::kToplevel = {
             case XDG_TOPLEVEL_STATE_TILED_BOTTOM: state.tiled[kBottom] = true; break;
             case XDG_TOPLEVEL_STATE_TILED_LEFT: state.tiled[kLeft] = true; break;
             case XDG_TOPLEVEL_STATE_TILED_RIGHT: state.tiled[kRight] = true; break;
+            case XDG_TOPLEVEL_STATE_SUSPENDED: state.suspended = true; break;
             default: break;
             }
         p.pendingState_ = state;

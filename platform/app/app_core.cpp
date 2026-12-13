@@ -1271,9 +1271,9 @@ Next AppCore::frame(int64_t displayTime) {
     Drawn drawn;
     uint64_t waited = 0;  // in beginFrame: for the GPU to be done with a frame before
     // A hidden window (setAppWindowVisible(false)) composes on, its effects and Tray running, but draws
-    // nothing: it has no surface on the screen (a wait for its next image would never end). All of it
-    // is drawn again as it is shown.
-    if (!app.windowShown && !app.window) redraw = false, app.showFrame = false;
+    // nothing: it has no surface on the screen (a wait for its next image would never end). So does a
+    // suspended one (minimized, on Wayland). All of it is drawn again as it is shown.
+    if ((!app.windowShown && !app.window) || !app.platform.presenting()) redraw = false, app.showFrame = false;
     if (redraw || !shot.empty() || app.showFrame) {
         uint64_t before = app.now();
         app.gpu->beginFrame();
